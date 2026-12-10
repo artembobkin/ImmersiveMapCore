@@ -533,6 +533,25 @@ impl MapEngine {
         self.flat_tiles.is_loading()
     }
 
+    /// How long until a tile that could not be fetched may be asked for
+    /// again, `None` with no tile waiting. The engine holds no timer: a
+    /// host that draws on demand reads this after a frame that left
+    /// nothing loading, and draws one frame when the time is up. Without
+    /// it the tile is not asked for until the next gesture, and the map
+    /// stands with its hole.
+    pub fn retry_after(&mut self) -> Option<std::time::Duration> {
+        self.flat_tiles.retry_after()
+    }
+
+    /// The network is back after being away, which the host hears from the
+    /// system: the tiles whose request never reached a server are asked
+    /// for by the next frame, without waiting out a pause that has grown
+    /// to half a minute offline. Returns whether there were any, and the
+    /// host draws a frame then.
+    pub fn network_returned(&mut self) -> bool {
+        self.flat_tiles.network_returned()
+    }
+
     /// Whether labels are fading in or out, or buildings rising out of the
     /// ground: an animation, which the host draws at every vsync until it
     /// ends (not a little later, as it waits on loading tiles).

@@ -683,6 +683,7 @@ dependencies = [
  "pmtiles",
  "pollster",
  "text-layout",
+ "tile-loading",
  "tile-parse",
  "ureq",
  "wgpu",
@@ -1429,6 +1430,10 @@ dependencies = [
 
 [[package]]
 name = "tile-flattening"
+version = "0.1.0"
+
+[[package]]
+name = "tile-loading"
 version = "0.1.0"
 
 [[package]]

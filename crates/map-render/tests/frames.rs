@@ -847,3 +847,44 @@ fn the_buildings_stand_on_the_plane_from_their_zoom() {
     let far = frame_with_tiles(&mut engine);
     assert_eq!(far.tile_stats.buildings, 0, "{far:?}");
 }
+
+/// Frames until nothing is loading and nothing landed: where a host that draws on demand stops.
+fn frames_until_idle(engine: &mut MapEngine) {
+    let started = Instant::now();
+    loop {
+        let stats = engine.render().expect("a frame");
+        if !engine.is_loading() && stats.tile_stats.landed == 0 {
+            return;
+        }
+        assert!(started.elapsed() < Duration::from_secs(60), "the loader did not come to rest in a minute: {stats:?}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn a_tile_that_failed_is_asked_for_again_when_its_pause_ends_or_the_network_returns() {
+    // An archive that cannot be reached: every tile fails as it does offline.
+    let tiles = TileSettings { archive: TileArchiveLocation::File(PathBuf::from("no-archive.pmtiles")), cache_dir: None, loader_threads: Some(2), ..TileSettings::hosted(None) };
+    let Some(mut engine) = engine_with(&tiles) else {
+        return;
+    };
+    engine.set_camera_position(55.7539, 37.6208, 12.0, 0.0, 0.0).expect("a camera");
+    frames_until_idle(&mut engine);
+
+    // Nothing is loading, so the host has stopped drawing: the engine says when to draw again.
+    let pause = engine.retry_after().expect("a tile waits to be asked for again");
+    assert!(pause <= Duration::from_secs(30), "{pause:?}");
+    std::thread::sleep(pause + Duration::from_millis(20));
+    engine.render().expect("a frame");
+    assert!(engine.is_loading(), "the frame after the pause asks for the tile again");
+    frames_until_idle(&mut engine);
+
+    // The pauses have grown, and a frame drawn now asks for nothing.
+    engine.render().expect("a frame");
+    assert!(!engine.is_loading());
+    // The network is back: the next frame asks at once.
+    assert!(engine.network_returned());
+    engine.render().expect("a frame");
+    assert!(engine.is_loading(), "the frame after the network's return asks for the tiles again");
+    assert!(!engine.network_returned(), "nothing waits on the network twice");
+}

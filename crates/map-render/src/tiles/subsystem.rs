@@ -44,6 +44,7 @@ use std::time::{Duration, Instant};
 
 use map_frame::planner::{self, NoRelief, Placement, PlannerInput, Rules, Slot, T};
 use map_geo::matrix;
+use tile_loading::retry::{FailureReason, TileRetryController};
 use tile_parse::unification::{GroundStyleRun, RUN_ALPHA_OPAQUE, RUN_FLATTENED, RUN_LINES_CLASS};
 use wgpu::util::DeviceExt;
 
@@ -93,8 +94,6 @@ mod depth_rank {
     pub const ROAD_EDGE_LINE_ALPHA: f32 = 0.5;
 }
 
-/// How long a tile that could not be fetched waits before it is asked for again.
-const RETRY_AFTER: Duration = Duration::from_secs(5);
 /// The GPU bytes the resident tiles may hold before the least recently drawn go.
 const RESIDENT_BYTE_BUDGET: u64 = 192 << 20;
 /// The tiles subdivided for the sphere: their roads are baked into the lines class (`ground-subdivision.ts`).
@@ -254,8 +253,10 @@ pub struct FlatTilesSubsystem {
     pipelines: FlatTilePipelines,
     loader: TileLoader,
     resident: HashMap<TileKey, Resident>,
-    /// Tiles that could not be read: when, and whether another try could help.
-    failed: HashMap<TileKey, (Instant, bool)>,
+    /// The tiles that could not be read, and when each is asked for again.
+    retry: TileRetryController<TileKey>,
+    /// Where the retry windows' seconds are counted from.
+    started: Instant,
     previous: Vec<Placement>,
     use_clock: u64,
 
@@ -518,7 +519,8 @@ impl FlatTilesSubsystem {
             pipelines,
             loader,
             resident: HashMap::new(),
-            failed: HashMap::new(),
+            retry: TileRetryController::default(),
+            started: Instant::now(),
             previous: Vec::new(),
             use_clock: 0,
             camera_buffer,
@@ -613,7 +615,30 @@ impl FlatTilesSubsystem {
             }
         }
         // A tile that failed may well parse with other settings.
-        self.failed.clear();
+        self.retry.reset();
+    }
+
+    /// The retry windows' clock, in seconds.
+    fn now(&self) -> f64 {
+        self.started.elapsed().as_secs_f64()
+    }
+
+    /// How long until a tile that failed may be asked for again, `None`
+    /// with no tile waiting. A tile is asked for by the frame that wants
+    /// it, so a host that draws on demand draws one frame then: without it
+    /// the hole stays until the next gesture. Read after a frame, which
+    /// keeps the windows of the tiles it wanted and no others.
+    pub fn retry_after(&mut self) -> Option<Duration> {
+        let now = self.now();
+        self.retry.earliest_next_retry(now).map(|at| Duration::from_secs_f64((at - now).max(0.0)))
+    }
+
+    /// The network is back after being away: the tiles whose request never
+    /// reached a server are asked for by the next frame, without waiting
+    /// out a pause that has grown while the device was offline. Returns
+    /// whether there were any: the host draws a frame then.
+    pub fn network_returned(&mut self) -> bool {
+        self.retry.retry_network_failures_now()
     }
 
     /// Whether the loader has tiles to bring in: the host draws again when they land.
@@ -626,6 +651,7 @@ impl FlatTilesSubsystem {
         self.stats.landed = 0;
         self.stats.slowest_load = 0.0;
         let revision = self.loader.style_revision();
+        let now = self.now();
         for landed in self.loader.landed() {
             let tile_key = key(landed.tile);
             // Parsed in a style the map has left: a stand-in where nothing is held, else of no use.
@@ -637,20 +663,19 @@ impl FlatTilesSubsystem {
                 Outcome::Ready(prepared) => match create_gpu_tile(&self.device, &self.pipelines.styles_layout, &self.building_pipelines.styles_layout, &prepared.arena, prepared.meta) {
                     Ok(gpu) => {
                         self.resident.insert(tile_key, Resident { gpu: Some(gpu), last_used: self.use_clock, stale });
-                        self.failed.remove(&tile_key);
+                        self.retry.register_success(&tile_key, now);
                     }
                     Err(why) => {
                         log::warn!("tile {tile_key:?} is unreadable: {}", why.0);
-                        self.failed.insert(tile_key, (Instant::now(), false));
+                        self.retry.register_failure(tile_key, FailureReason::ParseFailed, now);
                     }
                 },
                 Outcome::Missing => {
                     self.resident.insert(tile_key, Resident { gpu: None, last_used: self.use_clock, stale: false });
                 }
                 Outcome::Failed(error) => {
-                    let retry = matches!(error, super::archive::ArchiveError::Unreachable(_));
                     log::warn!("tile {tile_key:?}: {error}");
-                    self.failed.insert(tile_key, (Instant::now(), retry));
+                    self.retry.register_failure(tile_key, error.failure_reason(), now);
                 }
             }
             self.stats.landed += 1;
@@ -660,18 +685,20 @@ impl FlatTilesSubsystem {
 
     /// Asks the loader for the targets not in yet, or in only as stale stand-ins, in the coverage's order.
     fn want(&mut self, targets: &[(Slot, Rules)]) {
-        let now = Instant::now();
+        let now = self.now();
         let mut seen = std::collections::HashSet::new();
-        let wanted: Vec<T> = targets
+        let mut wanted: Vec<T> = targets
             .iter()
             .map(|(slot, _)| slot.tile)
             .filter(|tile| seen.insert(key(*tile)))
             .filter(|tile| self.resident.get(&key(*tile)).is_none_or(|resident| resident.stale))
-            .filter(|tile| match self.failed.get(&key(*tile)) {
-                Some(&(when, retry)) => retry && now.duration_since(when) >= RETRY_AFTER,
-                None => true,
-            })
             .collect();
+        // Nothing has failed nearly always, and then no tile is asked about.
+        if !self.retry.is_idle() {
+            // A tile the camera has left keeps no window: it would wake a frame that does not want it.
+            self.retry.retain_only(|tile| seen.contains(tile), now);
+            wanted.retain(|tile| !self.retry.should_block(&key(*tile), now));
+        }
         self.loader.want(wanted);
     }
 
