@@ -129,6 +129,9 @@ pub struct TileSettings {
     /// then draw the tiles' own land cover, with no credit for it.
     pub overview_archive: Option<std::sync::Arc<[u8]>>,
     pub overview: OverviewSettings,
+    /// The tree model the host ships (`map_assets::TREE_MODEL`), or `None`
+    /// for a map without trees.
+    pub tree_model: Option<std::sync::Arc<[u8]>>,
     /// The label images the host ships (`map_assets::TEXT_ATLAS`,
     /// `THIN_TEXT_ATLAS`, `POI_SPRITES`), or `None` for a map without
     /// labels: with them the tiles lay their labels out and the map draws
@@ -148,6 +151,7 @@ impl std::fmt::Debug for TileSettings {
             .field("loader_threads", &self.loader_threads)
             .field("overview_archive", &self.overview_archive.as_ref().map(|bytes| format!("{} bytes", bytes.len())))
             .field("overview", &self.overview)
+            .field("tree_model", &self.tree_model.as_ref().map(|bytes| format!("{} bytes", bytes.len())))
             .field("label_images", &self.label_images)
             .field("attribution", &self.attribution)
             .finish()
@@ -157,12 +161,18 @@ impl std::fmt::Debug for TileSettings {
 impl TileSettings {
     /// The hosted tiles, kept under `cache_dir`, with no overview.
     pub fn hosted(cache_dir: Option<std::path::PathBuf>) -> TileSettings {
-        TileSettings { archive: TileArchiveLocation::Addresses { template: HOSTED_TILE_TEMPLATE.to_owned(), max_zoom: HOSTED_MAX_ZOOM }, cache_dir, loader_threads: None, overview_archive: None, overview: OverviewSettings::default(), label_images: None, attribution: hosted_attribution() }
+        TileSettings { archive: TileArchiveLocation::Addresses { template: HOSTED_TILE_TEMPLATE.to_owned(), max_zoom: HOSTED_MAX_ZOOM }, cache_dir, loader_threads: None, overview_archive: None, overview: OverviewSettings::default(), tree_model: None, label_images: None, attribution: hosted_attribution() }
     }
 
     /// The same tiles with the overview the host ships laid in.
     pub fn with_overview(mut self, archive: std::sync::Arc<[u8]>) -> TileSettings {
         self.overview_archive = Some(archive);
+        self
+    }
+
+    /// The same tiles with the trees of the woods and the parks, drawn with the model the host ships.
+    pub fn with_tree_model(mut self, model: std::sync::Arc<[u8]>) -> TileSettings {
+        self.tree_model = Some(model);
         self
     }
 
@@ -198,7 +208,7 @@ impl TileSettings {
         // Named by the source's identity alone: made without the network, read offline.
         let cache = self.cache_dir.as_ref().and_then(|dir| DiskCache::open(dir, &source.identity(), DISK_CACHE_BYTES).map_err(|why| log::warn!("no tile cache in {}: {why}", dir.display())).ok());
         let overview = self.overview_archive.as_ref().filter(|_| self.overview.is_enabled).map(|bytes| Archive::new(Box::new(MemoryRanges::new("overview", bytes.clone()))));
-        TileLoader::new(source, overview, cache, self.loader_threads.unwrap_or_else(TileLoader::default_threads), ParseSettings { style: TileStyle::Day, labels: LabelSettings::new() }, labels)
+        TileLoader::new(source, overview, cache, self.loader_threads.unwrap_or_else(TileLoader::default_threads), ParseSettings { style: TileStyle::Day, labels: LabelSettings::new(), trees_maximum_per_tile: 0 }, labels)
     }
 }
 /// The style's map colour (`BaseColors::map`, the land's): what shows
@@ -395,7 +405,7 @@ impl MapEngine {
         let tile_grid = TileGridSubsystem::new(&gpu.device, formats);
         // Images that do not decode leave the map without labels, rather than without a map.
         let label_atlases = tiles.label_images.as_ref().and_then(|images| LabelAtlases::new(&gpu.device, &gpu.queue, images).map_err(|why| log::warn!("no labels: {why}")).ok());
-        let mut flat_tiles = FlatTilesSubsystem::new(&gpu.device, &gpu.queue, formats, tiles.loader(label_atlases.is_some()), gpu.capabilities.clip_distances);
+        let mut flat_tiles = FlatTilesSubsystem::new(&gpu.device, &gpu.queue, formats, tiles.loader(label_atlases.is_some()), gpu.capabilities.clip_distances, tiles.tree_model.as_deref());
         let sources = SharedLabelSources::default();
         if label_atlases.is_some() {
             flat_tiles.share_label_sources(sources.clone());
@@ -453,6 +463,10 @@ impl MapEngine {
         self.starfield.set_settings(&self.gpu.device, &scene);
         self.horizon.set_settings(&scene, rgb(self.map_color));
         self.flat_tiles.set_extrusion(scene.extrusion);
+        self.flat_tiles.set_light(scene.light);
+        if scene.trees != self.scene.trees {
+            self.flat_tiles.set_trees(scene.trees);
+        }
         self.scene = scene;
     }
 

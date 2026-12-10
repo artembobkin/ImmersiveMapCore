@@ -117,6 +117,16 @@ impl ExtrudedGeometry {
     }
 }
 
+/// The tile's trees (`TreeInstances`): their instances in the arena, in
+/// quarters sorted by priority.
+pub struct TreeGeometry {
+    /// Bytes into the arena of the first tree.
+    pub byte_offset: u64,
+    pub count: u32,
+    /// Where each quarter's trees start, the last the count: empty for a tile kept whole.
+    pub quarter_starts: Vec<u32>,
+}
+
 pub struct GpuTile {
     pub buffer: wgpu::Buffer,
     pub byte_length: u64,
@@ -126,6 +136,8 @@ pub struct GpuTile {
     pub bridge_overlay: GpuGeometryLayer,
     /// `None` for a tile without buildings, or whose spans are not whole extruded vertices (an arena of another format).
     pub extruded: Option<ExtrudedGeometry>,
+    /// `None` for a tile without trees.
+    pub trees: Option<TreeGeometry>,
     /// The tile's labels: their records, run styles and runs in the arena.
     pub labels: std::sync::Arc<TileLabels>,
 }
@@ -241,6 +253,13 @@ pub fn create_gpu_tile(device: &wgpu::Device, styles_layout: &wgpu::BindGroupLay
         }),
         quarter_index_starts: meta.building_quarter_index_starts.clone(),
     });
+    // The trees' span follows the buildings'.
+    let trees = meta.spans[GEOMETRY_LAYERS * SPANS_PER_LAYER + 3];
+    let trees = (trees.element_count > 0 && trees.byte_count as u64 == trees.element_count as u64 * crate::tiles::trees::TREE_INSTANCE_STRIDE).then(|| TreeGeometry {
+        byte_offset: trees.byte_offset as u64,
+        count: trees.element_count as u32,
+        quarter_starts: meta.tree_quarter_starts.clone(),
+    });
     let labels = TileLabels::new(buffer.clone(), meta.labels, label_runs);
-    Ok(GpuTile { byte_length: contents.len() as u64, buffer, ground, roads, bridge_overlay, extruded, labels })
+    Ok(GpuTile { byte_length: contents.len() as u64, buffer, ground, roads, bridge_overlay, extruded, trees, labels })
 }

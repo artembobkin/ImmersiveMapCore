@@ -848,6 +848,53 @@ fn the_buildings_stand_on_the_plane_from_their_zoom() {
     assert_eq!(far.tile_stats.buildings, 0, "{far:?}");
 }
 
+#[test]
+fn the_trees_stand_in_the_parks_from_their_zoom() {
+    if fixture_archive().is_none() {
+        eprintln!("no fixtures, the tree test is skipped");
+        return;
+    }
+    let tiles = tile_settings().with_tree_model(std::sync::Arc::from(map_assets::TREE_MODEL.bytes));
+    let Some(mut engine) = engine_with(&tiles) else { return };
+    starless(&mut engine);
+    // The Alexander Garden under the Kremlin wall and Zaryadye park, tilted.
+    engine.set_camera_position(55.7520, 37.6200, 16.0, 0.4, 0.9).expect("Moscow");
+    let standing = frame_with_tiles(&mut engine);
+    let standing_pixels = engine.read_pixels().expect("offscreen");
+    keep_frame(&standing_pixels, 1080, 1920, "trees-moscow");
+    assert!(standing.tile_stats.trees > 100, "{standing:?}");
+    assert!(!engine.is_fading(), "risen");
+
+    // Off: parsed again without them, the same frame with none.
+    let mut scene = engine.scene_settings();
+    scene.trees.is_enabled = false;
+    engine.set_scene_settings(scene);
+    let bare = frame_with_tiles(&mut engine);
+    let bare_pixels = engine.read_pixels().expect("offscreen");
+    assert_eq!(bare.tile_stats.trees, 0, "{bare:?}");
+    let differing = standing_pixels.chunks(4).zip(bare_pixels.chunks(4)).filter(|(a, b)| a != b).count();
+    eprintln!("{} trees, pixels they change: {differing}", standing.tile_stats.trees);
+    assert!(differing > 20_000, "the trees stand: {differing}");
+
+    // On again, they rise and stand as before.
+    let mut scene = engine.scene_settings();
+    scene.trees = map_render::TreeSettings::default();
+    engine.set_scene_settings(scene);
+    let again = frame_with_tiles(&mut engine);
+    assert_eq!(again.tile_stats.trees, standing.tile_stats.trees, "{again:?}");
+    let again_pixels = engine.read_pixels().expect("offscreen");
+    let again_differing = standing_pixels.chunks(4).zip(again_pixels.chunks(4)).filter(|(a, b)| a != b).count();
+    assert!(again_differing * 50 < differing, "they stand as before: {again_differing}");
+
+    // A zoom below the full density draws fewer of them, and below their zoom none.
+    engine.set_camera_position(55.7520, 37.6200, 14.5, 0.4, 0.9).expect("farther");
+    let thinner = frame_with_tiles(&mut engine);
+    assert!(thinner.tile_stats.trees > 0, "{thinner:?}");
+    engine.set_camera_position(55.7520, 37.6200, 13.5, 0.4, 0.9).expect("farther still");
+    let far = frame_with_tiles(&mut engine);
+    assert_eq!(far.tile_stats.trees, 0, "{far:?}");
+}
+
 /// Frames until nothing is loading and nothing landed: where a host that draws on demand stops.
 fn frames_until_idle(engine: &mut MapEngine) {
     let started = Instant::now();

@@ -167,6 +167,43 @@ impl Default for ExtrusionSettings {
     }
 }
 
+/// The trees of the woods and the parks on the flat map (the web's
+/// `TreeSettings`): they stand with the buildings, from the tiles the
+/// buildings draw from, and need the tree model the host ships
+/// (`TileSettings::with_tree_model`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TreeSettings {
+    pub is_enabled: bool,
+    /// The camera zoom the trees stand from.
+    pub minimum_zoom: f64,
+    /// The camera zoom a tile draws all its trees from: below it, half as
+    /// many with every zoom, thinned evenly.
+    pub full_density_zoom: f64,
+    /// The camera zoom the model's near level is drawn from, its far one below.
+    pub near_detail_zoom: f64,
+    /// The most trees a tile stands: a change parses the tiles again.
+    pub maximum_per_tile: i32,
+}
+
+impl Default for TreeSettings {
+    fn default() -> Self {
+        TreeSettings { is_enabled: true, minimum_zoom: 14.0, full_density_zoom: 14.0, near_detail_zoom: 16.5, maximum_per_tile: 4000 }
+    }
+}
+
+/// The static sun of the flat map (the web's `SceneLightSettings`): the
+/// direction toward the light, +x east, +y north, +z up. The trees are lit by it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SceneLightSettings {
+    pub direction: [f32; 3],
+}
+
+impl Default for SceneLightSettings {
+    fn default() -> Self {
+        SceneLightSettings { direction: [-0.4, -0.6, 1.0] }
+    }
+}
+
 /// What surrounds the map: the scene group of the map's settings.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct SceneSettings {
@@ -177,6 +214,8 @@ pub struct SceneSettings {
     pub fog: FogSettings,
     pub ground_fog: GroundFogSettings,
     pub extrusion: ExtrusionSettings,
+    pub trees: TreeSettings,
+    pub light: SceneLightSettings,
 }
 
 /// The world pass's clear colour: space for as long as the surface is the

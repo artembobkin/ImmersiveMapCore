@@ -105,6 +105,9 @@ impl Default for LabelSettings {
 pub struct ParseSettings {
     pub style: TileStyle,
     pub labels: LabelSettings,
+    /// The most trees a tile stands, 0 for none: trees off, or no tree
+    /// model to draw them with.
+    pub trees_maximum_per_tile: i32,
 }
 
 pub struct Landed {
@@ -157,7 +160,8 @@ pub struct TileLoader {
 /// The buildings are extruded from `buildings::MINIMUM_SOURCE_ZOOM`, and a
 /// tile coarser than `deepest_zoom`, the tileset's deepest, keeps them by
 /// quarters, its merged buildings standing as groups (the web's
-/// `buildingDeepestSourceZoom`).
+/// `buildingDeepestSourceZoom`). The trees stand from the buildings' zoom,
+/// as many a tile as the settings say.
 fn parser(settings: &ParseSettings, labels: bool, deepest_zoom: i32) -> TileMvtParser {
     let labels = labels && settings.labels.is_enabled;
     let style = match settings.style {
@@ -167,7 +171,12 @@ fn parser(settings: &ParseSettings, labels: bool, deepest_zoom: i32) -> TileMvtP
     let runtime = MapStyleRuntime::new(&AnyMapStyle::new(&style));
     let coverage = if labels { text_layout::bundled().glyph_coverage() } else { GlyphCoverage::new([]) };
     let decisions = TileLabelDecisions::new(runtime.style.as_ref(), coverage, &settings.labels.language, settings.labels.fallback_policy);
-    let options = TileParseOptions { building_deepest_source_zoom: Some(deepest_zoom), ..TileParseOptions::basic(labels, super::buildings::MINIMUM_SOURCE_ZOOM) };
+    let options = TileParseOptions {
+        building_deepest_source_zoom: Some(deepest_zoom),
+        tree_minimum_source_zoom: (settings.trees_maximum_per_tile > 0).then_some(super::buildings::MINIMUM_SOURCE_ZOOM),
+        tree_maximum_per_tile: settings.trees_maximum_per_tile.max(0),
+        ..TileParseOptions::basic(labels, super::buildings::MINIMUM_SOURCE_ZOOM)
+    };
     TileMvtParser::new(runtime, decisions, options)
 }
 
@@ -185,6 +194,15 @@ pub fn label_opacity(style: TileStyle) -> map_style::style::LabelOpacity {
         TileStyle::Night => ProtomapsBasemapMapStyle::night(),
     };
     style.theme.label_opacity
+}
+
+/// The style's tree colours, which the trees' frame reads.
+pub fn tree_palette(style: TileStyle) -> map_style::style::TreePalette {
+    let style = match style {
+        TileStyle::Day => ProtomapsBasemapMapStyle::default(),
+        TileStyle::Night => ProtomapsBasemapMapStyle::night(),
+    };
+    style.theme.tree_palette()
 }
 
 fn load(shared: &Shared, parser: &TileMvtParser, tile: T) -> Outcome {
