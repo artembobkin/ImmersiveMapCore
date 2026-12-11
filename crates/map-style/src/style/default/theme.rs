@@ -53,8 +53,8 @@ pub struct ProtomapsBasemapTheme {
     /// with the globe's air at the end of the unroll
     /// (`LabelTextStyle::sphere_fill_color`, `sphere_stroke_color`). The
     /// size, the weight, the halo's width and the opacity are always those
-    /// of `labels`. The night palette sets the day's here, with
-    /// `globe_layers`. Baked into the prepared tiles, so a change re-parses
+    /// of `labels`. The night (`presets/night.imstyle`) sets the day's
+    /// here, with `globe_layers`. Baked into the prepared tiles, so a change re-parses
     /// them.
     pub globe_labels: Option<LabelStyles>,
     pub label_visibility: LabelVisibility,
@@ -63,7 +63,7 @@ pub struct ProtomapsBasemapTheme {
     /// globe's view, the unroll into the plane included, takes its colours
     /// from here and the plane from `layers`, handed over with the globe's
     /// air at the end of the unroll (`PaletteColor::globe_color`). The night
-    /// palette sets the day's here, so the planet keeps its daylight and its
+    /// (`presets/night.imstyle`) sets the day's here, so the planet keeps its daylight and its
     /// sun while the map in it is dark. The caps past the poles follow it.
     /// Its colours are the palette's, read by the frame, so a change of them
     /// shows at once.
@@ -342,25 +342,6 @@ impl PoiCategoryColors {
             self.worship,
         ]
     }
-
-    /// The plates with `change` applied to each, the way a theme sinks them
-    /// into a night.
-    pub fn map(&self, change: impl Fn(Float3) -> Float3) -> PoiCategoryColors {
-        PoiCategoryColors {
-            food: change(self.food),
-            coffee: change(self.coffee),
-            bar: change(self.bar),
-            shop: change(self.shop),
-            hotel: change(self.hotel),
-            health: change(self.health),
-            education: change(self.education),
-            culture: change(self.culture),
-            leisure: change(self.leisure),
-            transport: change(self.transport),
-            civic: change(self.civic),
-            worship: change(self.worship),
-        }
-    }
 }
 
 /// The zoom a POI category waits for, whatever the basemap ranks the POI
@@ -546,7 +527,6 @@ pub struct RoadLayerStyles {
     pub service: Float4,
     pub path: Float4,
     pub rail: Float4,
-    pub casing: Float4,
     /// The paint on the asphalt: the arrows of a one-way street. Fully
     /// opaque, since two overlapping quads of a translucent colour composite
     /// twice and stamp a denser patch.
@@ -583,7 +563,6 @@ impl Default for RoadLayerStyles {
             // every path invisible until it crossed a park.
             path: [0.898, 0.871, 0.812, 1.0],
             rail: [0.741, 0.741, 0.765, 1.0],
-            casing: [0.718, 0.725, 0.735, 1.0],
             marking: Self::DEFAULT_MARKING,
         }
     }
@@ -1015,7 +994,6 @@ pub struct LayerStyles {
     pub ice: Float4,
     pub sand: Float4,
     pub wetland: Float4,
-    pub park: Float4,
     pub residential: Float4,
     pub industrial: Float4,
     pub boundary: Float4,
@@ -1061,7 +1039,6 @@ impl Default for LayerStyles {
             // near-grey tint made whole regions read as desaturated. A muted
             // green reads as the vegetation it is.
             wetland: [0.741, 0.855, 0.698, 1.0],
-            park: [0.757, 0.886, 0.643, 1.0],
             // The built-up tints sit a hair under the ground: enough that a
             // city reads as a city over a region view, not enough to grey
             // the streets.

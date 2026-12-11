@@ -13,10 +13,10 @@
 //! (`tile_grid`). The map is the plane at every zoom until the globe's draw
 //! is ported.
 //!
-//! The map is drawn by day or by night (`set_night`, the web's
-//! `ImmersiveMapSettings.night`): the built-in style's palettes. A switch
-//! keeps the map on screen while its tiles are parsed again in the other
-//! palette (`FlatTilesSubsystem::set_style`).
+//! The map is drawn in the built-in style, with a theme of its own when the
+//! host sets one (`set_map_style`), a look of a style file such as the
+//! night. A change keeps the map on screen while its tiles are parsed again
+//! in the new style (`FlatTilesSubsystem::set_style`).
 //!
 //! Around the globe is space, with its stars (`starfield`); the frame's
 //! clear colour turns from space into the map's colour as the globe
@@ -24,7 +24,7 @@
 //! surface's edge (`horizon`): the globe's atmosphere, handing over to the
 //! flat map's sky as it unrolls, and the plane's far ground fades into it
 //! under the ground fog (`ground_fog`). Their settings are the scene's
-//! (`set_scene_settings`); the night has its own air.
+//! (`set_scene_settings`).
 //!
 //! The overview of the globe, when the host hands it over
 //! (`TileSettings::with_overview`), is laid into the tiles of zooms 0 to 7,
@@ -52,14 +52,15 @@ use crate::horizon::HorizonSubsystem;
 use crate::labels::atlases::{LabelAtlases, LabelImages};
 use crate::labels::screen::{ScreenLabelSubsystem, SharedLabelSources};
 use crate::labels::surface::SurfaceLabelSubsystem;
-use crate::scene::{FogSettings, SceneSettings, frame_clear_color};
+use crate::scene::{SceneSettings, frame_clear_color};
 use crate::starfield::StarfieldSubsystem;
 use crate::tile_grid::TileGridSubsystem;
 use map_style::style::{Attribution, AttributionCredit};
 
 use crate::tiles::archive::{Archive, FileRanges, HttpRanges, MemoryRanges};
 use crate::tiles::cache::DiskCache;
-use crate::tiles::loader::{LabelSettings, ParseSettings, TileLoader, TileStyle};
+use crate::tiles::loader::{LabelSettings, ParseSettings, TileLoader};
+use map_style::style::default::ProtomapsBasemapMapStyle;
 use crate::tiles::source::{TileAddresses, TileSource};
 use crate::tiles::subsystem::{FlatTilesSubsystem, TileStats};
 
@@ -198,21 +199,16 @@ impl TileSettings {
         // Named by the source's identity alone: made without the network, read offline.
         let cache = self.cache_dir.as_ref().and_then(|dir| DiskCache::open(dir, &source.identity(), DISK_CACHE_BYTES).map_err(|why| log::warn!("no tile cache in {}: {why}", dir.display())).ok());
         let overview = self.overview_archive.as_ref().filter(|_| self.overview.is_enabled).map(|bytes| Archive::new(Box::new(MemoryRanges::new("overview", bytes.clone()))));
-        TileLoader::new(source, overview, cache, self.loader_threads.unwrap_or_else(TileLoader::default_threads), ParseSettings { style: TileStyle::Day, labels: LabelSettings::new() }, labels)
+        TileLoader::new(source, overview, cache, self.loader_threads.unwrap_or_else(TileLoader::default_threads), ParseSettings { style: ProtomapsBasemapMapStyle::default(), labels: LabelSettings::new() }, labels)
     }
 }
 /// The style's map colour (`BaseColors::map`, the land's): what shows
 /// under a tile not in yet, in sRGB as the target takes it, what space
 /// brightens into as the globe unrolls, and the air's colour with the air
 /// off.
-fn map_color(style: TileStyle) -> [f64; 4] {
+fn map_color(style: &ProtomapsBasemapMapStyle) -> [f64; 4] {
     use map_style::style::AnyMapStyle;
-    use map_style::style::default::ProtomapsBasemapMapStyle;
-    let map_style = match style {
-        TileStyle::Day => ProtomapsBasemapMapStyle::default(),
-        TileStyle::Night => ProtomapsBasemapMapStyle::night(),
-    };
-    AnyMapStyle::new(&map_style).vector_tile_style().base_colors().map.map(f64::from)
+    AnyMapStyle::new(style).vector_tile_style().base_colors().map.map(f64::from)
 }
 
 fn rgb(color: [f64; 4]) -> [f64; 3] {
@@ -277,7 +273,7 @@ pub struct MapEngine {
     screen_labels: Option<ScreenLabelSubsystem>,
     /// The names painted on the map, beside them where the device builds their pipelines.
     surface_labels: Option<SurfaceLabelSubsystem>,
-    style: TileStyle,
+    style: ProtomapsBasemapMapStyle,
     /// The style's palette, resolved for each frame.
     palette: map_style::style::Palette,
     tile_grid: TileGridSubsystem,
@@ -407,23 +403,23 @@ impl MapEngine {
                 .map_err(|why| log::warn!("no names painted on the map: {why}"))
                 .ok()
                 .map(|mut labels| {
-                    labels.set_label_opacity(crate::tiles::loader::label_opacity(TileStyle::Day));
+                    labels.set_label_opacity(crate::tiles::loader::label_opacity(&ProtomapsBasemapMapStyle::default()));
                     labels
                 })
         });
         let screen_labels = label_atlases.map(|atlases| {
             let mut labels = ScreenLabelSubsystem::new(&gpu.device, formats, atlases, sources);
-            labels.set_label_opacity(crate::tiles::loader::label_opacity(TileStyle::Day));
+            labels.set_label_opacity(crate::tiles::loader::label_opacity(&ProtomapsBasemapMapStyle::default()));
             labels
         });
         let scene = SceneSettings::default();
         let starfield = StarfieldSubsystem::new(&gpu.device, formats, &scene);
-        let map_color = map_color(TileStyle::Day);
+        let map_color = map_color(&ProtomapsBasemapMapStyle::default());
         let horizon = HorizonSubsystem::new(&gpu.device, formats, &scene, view_settings().presentation, rgb(map_color));
         let mut camera = CameraStateController::new(CameraSettings::default());
         // Moscow's centre, as the engine's other ports start.
         camera.set_camera_position(55.751244, 37.618423, 12.0, 0.0, 0.0).expect("a position within the map");
-        MapEngine { gpu, target, frame_engine: FrameEngine::new(formats), flat_tiles, screen_labels, surface_labels, style: TileStyle::Day, palette: crate::tiles::subsystem::style_palette(TileStyle::Day), tile_grid, show_tile_grid: false, uncovered_color: None, starfield, horizon, scene, map_color, started: std::time::Instant::now(), fixed_time: None, frame_number: 0, camera, view: FrameView::new(), settings: view_settings(), width: width.max(1), height: height.max(1), pixels_per_point: pixels_per_point.max(0.1), flight: CameraFlightAnimator::default(), pan_inertia: PanInertia::new(PanInertiaConfiguration::from_settings(&CameraSettings::default())), attribution: tiles.resolved_attribution() }
+        MapEngine { gpu, target, frame_engine: FrameEngine::new(formats), flat_tiles, screen_labels, surface_labels, style: ProtomapsBasemapMapStyle::default(), palette: crate::tiles::subsystem::style_palette(&ProtomapsBasemapMapStyle::default()), tile_grid, show_tile_grid: false, uncovered_color: None, starfield, horizon, scene, map_color, started: std::time::Instant::now(), fixed_time: None, frame_number: 0, camera, view: FrameView::new(), settings: view_settings(), width: width.max(1), height: height.max(1), pixels_per_point: pixels_per_point.max(0.1), flight: CameraFlightAnimator::default(), pan_inertia: PanInertia::new(PanInertiaConfiguration::from_settings(&CameraSettings::default())), attribution: tiles.resolved_attribution() }
     }
 
     /// Whether the map has its labels: the host shipped their images and
@@ -470,30 +466,35 @@ impl MapEngine {
         self.starfield.draws_encoded()
     }
 
-    /// Draws the map by night, or by day again. The tiles on screen stay
-    /// until the ones in the new palette land, so the map never stands
-    /// blank; the host draws frames while `is_loading` says so.
-    /// The air goes with it: the night's navy sky, or the day's (the
-    /// web's `night`), the ground fog taking the sky's horizon colour.
-    pub fn set_night(&mut self, night: bool) {
-        self.style = if night { TileStyle::Night } else { TileStyle::Day };
-        self.flat_tiles.set_style(self.style);
-        self.palette = crate::tiles::subsystem::style_palette(self.style);
+    /// Draws the map in `style` from now on: the built-in style with a
+    /// theme, the day's or a look of a style file (the night is
+    /// `map_style_file::presets::NIGHT_FILE`). The tiles on screen stay
+    /// until the ones in the new style land, so the map never stands blank,
+    /// and the host draws frames while `is_loading` says so. The air is the
+    /// scene's (`set_scene_settings`): a look sets it there.
+    pub fn set_map_style(&mut self, style: ProtomapsBasemapMapStyle) {
+        if style == self.style {
+            return;
+        }
+        self.flat_tiles.set_style(style.clone());
+        self.palette = crate::tiles::subsystem::style_palette(&style);
+        let opacity = crate::tiles::loader::label_opacity(&style);
         if let Some(labels) = &mut self.screen_labels {
-            labels.set_label_opacity(crate::tiles::loader::label_opacity(self.style));
+            labels.set_label_opacity(opacity.clone());
         }
         if let Some(labels) = &mut self.surface_labels {
-            labels.set_label_opacity(crate::tiles::loader::label_opacity(self.style));
+            labels.set_label_opacity(opacity);
         }
-        self.map_color = map_color(self.style);
-        let mut scene = self.scene.clone();
-        scene.fog = if night { FogSettings::night() } else { FogSettings::day() };
-        scene.ground_fog.color = None;
+        self.map_color = map_color(&style);
+        self.style = style;
+        // The horizon, under no ground fog colour of its own, takes the new map's colour.
+        let scene = self.scene.clone();
         self.set_scene_settings(scene);
     }
 
-    pub fn is_night(&self) -> bool {
-        self.style == TileStyle::Night
+    /// The style the map is drawn in.
+    pub fn map_style(&self) -> &ProtomapsBasemapMapStyle {
+        &self.style
     }
 
     /// The labels from now on (the npm package's `labels`): whether the map

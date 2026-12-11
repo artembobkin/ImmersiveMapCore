@@ -346,7 +346,7 @@ fn the_runtime_asks_the_built_in_style() {
 #[test]
 fn the_nights_ground_wears_the_days_colours_on_the_globe() {
     let day = ProtomapsBasemapTheme::default();
-    let night_theme = ProtomapsBasemapTheme::night();
+    let night_theme = support::night_theme();
     let night = ProtomapsBasemapDefaultMapStyle::new(night_theme.clone());
     let look = |rules: &ProtomapsBasemapDefaultMapStyle, style: FeatureStyle| palette_color(rules, &style);
     let forest = look(&night, night.biome_style(Some("temperate_broadleaf_forest"), 3));
@@ -380,7 +380,7 @@ fn the_nights_ground_wears_the_days_colours_on_the_globe() {
 #[test]
 fn the_nights_names_wear_the_days_lettering_on_the_globe() {
     let day = ProtomapsBasemapTheme::default();
-    let night_theme = ProtomapsBasemapTheme::night();
+    let night_theme = support::night_theme();
     let night = ProtomapsBasemapDefaultMapStyle::new(night_theme.clone());
     let palette = night.palette();
     let none = map_style::schema::FeatureProperties::empty();

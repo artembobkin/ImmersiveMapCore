@@ -18,7 +18,13 @@
       "edgeBehavior": { "kind": "elastic", "maximumStretch": 120, "pullHalfLife": 0.25, "pullProgression": 2 }
     }
   },
-  "pins": { "size": 128, "shape": { "kind": "paths", "paths": ["M0 0H1V1H0Z"] } },
+  "pins": { "size": 128, "shape": {
+      "kind": "paths",
+      "anchor": { "x": 0.5, "y": 1 },
+      "pictureArea": { "x": 0, "y": 0, "width": 1, "height": 1 },
+      "paths": ["M0 0H1V1H0Z"]
+    }
+  },
   "attribution": { "position": "topLeading" },
   "modelArchive": { "archiveURL": null }
 }

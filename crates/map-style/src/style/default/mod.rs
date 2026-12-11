@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 //! The built-in style for the Protomaps basemap: its theme
-//! (`ProtomapsBasemapTheme`, with the night palette and the route signs),
+//! (`ProtomapsBasemapTheme`, with the route signs),
 //! the rules that read the theme (`ProtomapsBasemapDefaultMapStyle`, split
 //! by layer family into the ground, the buildings, the roads and the
 //! labels) and the map style that pairs them with the basemap's reading
@@ -11,7 +11,6 @@
 mod buildings;
 mod ground;
 mod labels;
-mod night;
 pub mod palette;
 mod roads;
 mod route_shields;
@@ -54,11 +53,6 @@ pub struct ProtomapsBasemapMapStyle {
 impl ProtomapsBasemapMapStyle {
     pub fn new(theme: ProtomapsBasemapTheme) -> Self {
         ProtomapsBasemapMapStyle { theme }
-    }
-
-    /// The built-in style in the night palette (`ProtomapsBasemapTheme::night`).
-    pub fn night() -> Self {
-        ProtomapsBasemapMapStyle { theme: ProtomapsBasemapTheme::night() }
     }
 
     /// The same style with the changes the closure makes to its theme.

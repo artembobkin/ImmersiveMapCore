@@ -91,11 +91,6 @@ impl FogSettings {
     pub fn day() -> FogSettings {
         FogSettings { is_enabled: true, sky_color: [0.4, 0.66, 1.0], horizon_color: [0.97, 0.97, 0.98] }
     }
-
-    /// The night's air (the web's `nightFogSettings`): a navy sky and horizon.
-    pub fn night() -> FogSettings {
-        FogSettings { is_enabled: true, sky_color: [0.03, 0.05, 0.11], horizon_color: [0.09, 0.12, 0.22] }
-    }
 }
 
 impl Default for FogSettings {
@@ -173,7 +168,7 @@ pub struct SceneSettings {
     pub space: SpaceSettings,
     pub starfield: StarfieldSettings,
     pub atmosphere: AtmosphereSettings,
-    /// The flat map's sky. `MapEngine::set_night` sets the day's or the night's.
+    /// The flat map's sky.
     pub fog: FogSettings,
     pub ground_fog: GroundFogSettings,
     pub extrusion: ExtrusionSettings,

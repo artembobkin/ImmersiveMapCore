@@ -9,6 +9,8 @@
 use map_style::style::default::{ProtomapsBasemapDefaultMapStyle, ProtomapsBasemapMapStyle, ProtomapsBasemapTheme};
 use map_style::style::{AnyMapStyle, LabelFontWeight, MapStyle, VectorTileStyle};
 
+mod support;
+
 /// The fingerprints the engine computes for the same themes (read off the
 /// Swift build): a port that hashes one value differently, or in another
 /// order, keys the disk cache apart from the engine's. The colours of the
@@ -24,7 +26,7 @@ fn the_fingerprints_are_the_engines() {
         .with_globe_labels(|labels| labels.country.fill_color = [1.0, 0.0, 1.0]);
     assert_eq!(day.cache_fingerprint(), 2723194313);
     assert_eq!(ProtomapsBasemapDefaultMapStyle::new(day.clone()).cache_fingerprint(), 2723194341);
-    assert_eq!(ProtomapsBasemapTheme::night().cache_fingerprint(), 2723194313);
+    assert_eq!(support::night_theme().cache_fingerprint(), 2723194313);
     assert_eq!(day.with_road_metrics(|metrics| metrics.draws_casing = true).cache_fingerprint(), 1993040053);
     assert_eq!(day.with_layers(|layers| layers.biomes.maximum_tile_zoom = -1).cache_fingerprint(), 3133320012);
     assert_eq!(globe.cache_fingerprint(), 2723194313);
@@ -109,7 +111,7 @@ fn label_font_weight_raw_values_are_stable() {
 #[test]
 fn the_night_palette_is_dark_over_the_days_tiles() {
     let day = ProtomapsBasemapTheme::default();
-    let night = ProtomapsBasemapTheme::night();
+    let night = support::night_theme();
     assert_eq!(night.cache_fingerprint(), day.cache_fingerprint());
     assert!(night.layers.land[0] + night.layers.land[1] + night.layers.land[2] < 0.5);
     assert!(night.layers.water[1] < day.layers.water[1]);
@@ -152,7 +154,7 @@ fn the_night_palette_is_dark_over_the_days_tiles() {
 #[test]
 fn the_globe_of_the_night_is_the_days() {
     let day = ProtomapsBasemapTheme::default();
-    let night = ProtomapsBasemapTheme::night();
+    let night = support::night_theme();
     assert_eq!(night.globe_layers, Some(day.layers));
     assert_eq!(night.globe_labels, Some(day.labels), "The globe's names are the day's lettering");
     assert_eq!(day.globe_layers, None, "The day's globe is the day's own palette");
@@ -202,17 +204,17 @@ fn the_base_colours_are_the_themes_land_water_and_ice() {
 /// map style.
 #[test]
 fn the_map_style_hands_back_its_theme() {
-    let night = AnyMapStyle::new(&ProtomapsBasemapMapStyle::night());
-    assert_eq!(night.basemap_theme(), Some(&ProtomapsBasemapTheme::night()));
+    let night = AnyMapStyle::new(&ProtomapsBasemapMapStyle::new(support::night_theme()));
+    assert_eq!(night.basemap_theme(), Some(&support::night_theme()));
     assert_ne!(night, AnyMapStyle::new(&ProtomapsBasemapMapStyle::default()));
-    assert_eq!(ProtomapsBasemapMapStyle::night().schema().cache_fingerprint(), 4);
+    assert_eq!(ProtomapsBasemapMapStyle::new(support::night_theme()).schema().cache_fingerprint(), 4);
 }
 
 /// The theme round-trips through JSON under the engine's property names,
 /// and a partial object fills the rest from the defaults.
 #[test]
 fn the_theme_reads_and_writes_json() {
-    let night = ProtomapsBasemapTheme::night();
+    let night = support::night_theme();
     let json = serde_json::to_value(&night).unwrap();
     assert!(json.get("labelVisibility").is_some());
     assert!(json["roadMetrics"].get("symbolWidthPoints").is_some());

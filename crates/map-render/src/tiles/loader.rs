@@ -8,7 +8,7 @@
 //! call the core directly. The render thread hands over what it wants with
 //! `want` and takes what landed with `landed`; it never waits on a worker.
 //!
-//! The tiles are parsed in a style (`TileStyle`) and with the label
+//! The tiles are parsed in a style (`ProtomapsBasemapMapStyle`) and with the label
 //! settings (`LabelSettings`: whether there are labels, their language and
 //! fallback), which `set_parse_settings` changes while the workers run:
 //! each takes the new ones before its next tile, and every tile lands with
@@ -65,14 +65,6 @@ pub enum Outcome {
     Failed(ArchiveError),
 }
 
-/// The style the tiles are parsed in: the built-in style, by day or by night.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum TileStyle {
-    #[default]
-    Day,
-    Night,
-}
-
 /// The label settings a tile is parsed with (the npm package's
 /// `labels.isEnabled`, `labels.language` and `labels.fallbackPolicy`):
 /// baked into the prepared tiles, so a change parses them again.
@@ -101,9 +93,11 @@ impl Default for LabelSettings {
 }
 
 /// What the workers parse with: the style and the label settings.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ParseSettings {
-    pub style: TileStyle,
+    /// The built-in style with its theme: the day's by default, or a look
+    /// of a style file (the night, `map_style_file::presets`).
+    pub style: ProtomapsBasemapMapStyle,
     pub labels: LabelSettings,
 }
 
@@ -160,11 +154,7 @@ pub struct TileLoader {
 /// `buildingDeepestSourceZoom`).
 fn parser(settings: &ParseSettings, labels: bool, deepest_zoom: i32) -> TileMvtParser {
     let labels = labels && settings.labels.is_enabled;
-    let style = match settings.style {
-        TileStyle::Day => ProtomapsBasemapMapStyle::default(),
-        TileStyle::Night => ProtomapsBasemapMapStyle::night(),
-    };
-    let runtime = MapStyleRuntime::new(&AnyMapStyle::new(&style));
+    let runtime = MapStyleRuntime::new(&AnyMapStyle::new(&settings.style));
     let coverage = if labels { text_layout::bundled().glyph_coverage() } else { GlyphCoverage::new([]) };
     let decisions = TileLabelDecisions::new(runtime.style.as_ref(), coverage, &settings.labels.language, settings.labels.fallback_policy);
     let options = TileParseOptions { building_deepest_source_zoom: Some(deepest_zoom), ..TileParseOptions::basic(labels, super::buildings::MINIMUM_SOURCE_ZOOM) };
@@ -179,12 +169,8 @@ fn deepest_zoom(shared: &Shared) -> i32 {
 }
 
 /// The style's label opacity by zoom, which the label drawers read at frame time.
-pub fn label_opacity(style: TileStyle) -> map_style::style::LabelOpacity {
-    let style = match style {
-        TileStyle::Day => ProtomapsBasemapMapStyle::default(),
-        TileStyle::Night => ProtomapsBasemapMapStyle::night(),
-    };
-    style.theme.label_opacity
+pub fn label_opacity(style: &ProtomapsBasemapMapStyle) -> map_style::style::LabelOpacity {
+    style.theme.label_opacity.clone()
 }
 
 fn load(shared: &Shared, parser: &TileMvtParser, tile: T) -> Outcome {

@@ -49,7 +49,7 @@ use tile_parse::unification::{GroundStyleRun, RUN_ALPHA_OPAQUE, RUN_FLATTENED, R
 use wgpu::util::DeviceExt;
 
 use super::buildings::{self, BuildingPipelines, BuildingSource, ExtrusionRise};
-use super::loader::TileStyle;
+use map_style::style::default::ProtomapsBasemapMapStyle;
 use super::pipelines::SphereTileClass;
 use crate::scene::ExtrusionSettings;
 use crate::globe::{self, GlobeFrameConstants, GlobeLight, GlobeLightSettings};
@@ -143,28 +143,18 @@ struct SphereDraw {
 
 /// The two caps' colours, north and south (`GlobeCapPalette`): the style's
 /// base colours, each made opaque, as the planet past the last tile row.
-fn cap_colors(style: TileStyle) -> [[f32; 4]; 2] {
+fn cap_colors(style: &ProtomapsBasemapMapStyle) -> [[f32; 4]; 2] {
     use map_style::style::AnyMapStyle;
-    use map_style::style::default::ProtomapsBasemapMapStyle;
-    let map_style = match style {
-        TileStyle::Day => ProtomapsBasemapMapStyle::default(),
-        TileStyle::Night => ProtomapsBasemapMapStyle::night(),
-    };
-    let base = AnyMapStyle::new(&map_style).vector_tile_style().base_colors();
+    let base = AnyMapStyle::new(style).vector_tile_style().base_colors();
     let opaque = |color: [f32; 4]| [color[0], color[1], color[2], 1.0];
     [opaque(base.north_cap), opaque(base.south_cap)]
 }
 
 /// The style's palette: the colours its tiles and labels name by place,
 /// resolved for each frame (`TilePaletteRenderSubsystem`).
-pub fn style_palette(style: TileStyle) -> map_style::style::Palette {
+pub fn style_palette(style: &ProtomapsBasemapMapStyle) -> map_style::style::Palette {
     use map_style::style::AnyMapStyle;
-    use map_style::style::default::ProtomapsBasemapMapStyle;
-    let map_style = match style {
-        TileStyle::Day => ProtomapsBasemapMapStyle::default(),
-        TileStyle::Night => ProtomapsBasemapMapStyle::night(),
-    };
-    AnyMapStyle::new(&map_style).palette().clone()
+    AnyMapStyle::new(style).palette().clone()
 }
 
 /// A tile's grid on the GPU (`RasterTileGridMesh`).
@@ -552,7 +542,7 @@ impl FlatTilesSubsystem {
             globe_buffer,
             grids: HashMap::new(),
             caps,
-            cap_colors: cap_colors(TileStyle::Day),
+            cap_colors: cap_colors(&ProtomapsBasemapMapStyle::default()),
             palette_buffer,
             lays_backdrop: true,
             draws_far_rings: true,
@@ -609,7 +599,7 @@ impl FlatTilesSubsystem {
         self.rise.is_animating()
     }
 
-    pub fn set_style(&mut self, style: TileStyle) {
+    pub fn set_style(&mut self, style: ProtomapsBasemapMapStyle) {
         let settings = ParseSettings { style, ..self.loader.parse_settings() };
         self.set_parse_settings(settings);
     }
@@ -627,11 +617,11 @@ impl FlatTilesSubsystem {
 
     fn set_parse_settings(&mut self, settings: ParseSettings) {
         let revision = self.loader.style_revision();
-        let style = settings.style;
+        let style = settings.style.clone();
         if self.loader.set_parse_settings(settings) == revision {
             return;
         }
-        self.cap_colors = cap_colors(style);
+        self.cap_colors = cap_colors(&style);
         for resident in self.resident.values_mut() {
             // A tile the archive does not have is missing in every style.
             if resident.gpu.is_some() {

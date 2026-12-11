@@ -158,3 +158,29 @@ pub fn assert_close(actual: f32, expected: f32, accuracy: f32) {
 pub fn rgb(color: [f32; 4]) -> [f32; 3] {
     [color[0], color[1], color[2]]
 }
+
+/// A group laid over a group field by field, anything else replaced.
+fn lay_patch(base: &mut serde_json::Value, patch: &serde_json::Value) {
+    match (base, patch) {
+        (serde_json::Value::Object(base), serde_json::Value::Object(patch)) => {
+            for (key, value) in patch {
+                match base.get_mut(key) {
+                    Some(slot) if slot.is_object() && value.is_object() => lay_patch(slot, value),
+                    _ => {
+                        base.insert(key.clone(), value.clone());
+                    }
+                }
+            }
+        }
+        (base, patch) => *base = patch.clone(),
+    }
+}
+
+/// The night the engines ship, a style file (`map_style_file::presets`):
+/// its theme, `presets/night.json` laid over the day's.
+pub fn night_theme() -> map_style::style::default::ProtomapsBasemapTheme {
+    let patch: serde_json::Value = serde_json::from_str(include_str!("../../../map-style-file/presets/night.json")).expect("the night's patch");
+    let mut theme = serde_json::to_value(map_style::style::default::ProtomapsBasemapTheme::default()).expect("a theme");
+    lay_patch(&mut theme, &patch["mapStyle"]["theme"]);
+    serde_json::from_value(theme).expect("the night's theme")
+}

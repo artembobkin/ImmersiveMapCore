@@ -7,8 +7,10 @@
 //! package). A setting's range is an option on its field, so the check here,
 //! the web engine's and a studio's slider all take it from one place.
 //!
-//! The settings a file holds are those that differ from the engine's
-//! defaults. This crate has no defaults: it reads, writes and checks a file,
+//! The settings a file holds are those that differ from the defaults, and
+//! the defaults are the standard's, the same in every engine: `DEFAULTS`,
+//! every setting of the schema with its value, which each engine's tests
+//! hold its own defaults to. This crate reads, writes and checks a file,
 //! and turns its settings into the engine's shape (`to_engine_json`), a patch
 //! an engine merges into its defaults.
 
@@ -16,7 +18,7 @@ mod check;
 mod engine_json;
 mod schema;
 
-pub use check::{Problem, check};
+pub use check::{Problem, check, check_whole};
 pub use engine_json::{from_engine_json, to_engine_json};
 pub use schema::{pool, schema_docs_json, schema_json, settings_descriptor, style_file_descriptor};
 
@@ -28,6 +30,24 @@ pub const MAGIC: [u8; 4] = *b"IMST";
 
 /// The layout this crate reads and writes: `StyleFile.format_version`.
 pub const FORMAT_VERSION: u32 = 1;
+
+/// The default of every setting, as the engine's patch written whole
+/// (`defaults/defaults.json`). A file that holds no setting draws this map
+/// in every engine: an engine's own defaults are these, and its tests fail
+/// when they part. A default is changed here, and then in the engines.
+pub const DEFAULTS: &str = include_str!("../defaults/defaults.json");
+
+/// The looks the standard ships, each a style file like any other: a patch
+/// over the defaults, which every engine reads the same. An engine ships
+/// the files and has no look of its own in code: the day is the defaults,
+/// an empty file.
+pub mod presets {
+    /// The night: the dark map and its sky, with the globe kept in the
+    /// day's colours. `presets/night.json` as this crate writes it.
+    pub const NIGHT_FILE: &[u8] = include_bytes!("../presets/night.imstyle");
+    /// The night's settings as the engine's patch.
+    pub const NIGHT_PATCH: &str = include_str!("../presets/night.json");
+}
 
 /// The example of the tests, `tests/data`: a file and the settings in it as
 /// the engine's patch. Every port's tests read this file and write these

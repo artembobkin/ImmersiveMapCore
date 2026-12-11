@@ -9,7 +9,9 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use map_render::scene::FogSettings;
 use map_render::{EngineError, MapEngine, SceneSettings, StarfieldSettings, TileArchiveLocation, TileSettings};
+use map_style::style::default::ProtomapsBasemapMapStyle;
 
 /// The fixture archive, `fixtures.pmtiles` of the fixtures `FIXTURES`
 /// names, else of the workspace's, as the core's other fixture tests read.
@@ -282,6 +284,43 @@ fn middle_light(pixels: &[u8]) -> f64 {
     middle.iter().map(|&at| (pixels[at] as f64 + pixels[at + 1] as f64 + pixels[at + 2] as f64) / 3.0).sum::<f64>() / middle.len() as f64
 }
 
+/// Lays the night over the day's map, or takes it off: the night the
+/// engines ship, a style file (`map_style_file::presets`), whose theme and
+/// air are laid over the day's.
+fn set_night(engine: &mut MapEngine, night: bool) {
+    fn lay(base: &mut serde_json::Value, patch: &serde_json::Value) {
+        match (base, patch) {
+            (serde_json::Value::Object(base), serde_json::Value::Object(patch)) => {
+                for (key, value) in patch {
+                    match base.get_mut(key) {
+                        Some(slot) if slot.is_object() && value.is_object() => lay(slot, value),
+                        _ => {
+                            base.insert(key.clone(), value.clone());
+                        }
+                    }
+                }
+            }
+            (base, patch) => *base = patch.clone(),
+        }
+    }
+    let patch: serde_json::Value = serde_json::from_str(include_str!("../../map-style-file/presets/night.json")).expect("the night's patch");
+    let mut style = ProtomapsBasemapMapStyle::default();
+    let mut scene = engine.scene_settings();
+    scene.fog = FogSettings::day();
+    scene.ground_fog.color = None;
+    if night {
+        let mut theme = serde_json::to_value(&style.theme).expect("a theme");
+        lay(&mut theme, &patch["mapStyle"]["theme"]);
+        style = ProtomapsBasemapMapStyle::new(serde_json::from_value(theme).expect("the night's theme"));
+        let fog = &patch["scene"]["fog"];
+        let rgb = |key: &str| -> [f64; 3] { serde_json::from_value(fog[key].clone()).expect("a colour") };
+        scene.fog.sky_color = rgb("skyColor");
+        scene.fog.horizon_color = rgb("horizonColor");
+    }
+    engine.set_map_style(style);
+    engine.set_scene_settings(scene);
+}
+
 #[test]
 fn night_and_day_switch_with_the_map_kept_on_screen() {
     if fixture_archive().is_none() {
@@ -292,15 +331,13 @@ fn night_and_day_switch_with_the_map_kept_on_screen() {
     engine.set_camera_position(55.7539, 37.6208, 14.2, 0.0, 0.0).expect("Moscow");
     let day = frame_with_tiles(&mut engine);
     let day_pixels = engine.read_pixels().expect("an offscreen frame");
-    assert!(!engine.is_night());
 
     // The first frame after the switch draws every tile it drew: the tiles
     // stay as stand-ins, and none is blank meanwhile. Their colours are the
     // frame's palette's, the night's from this frame on, so the stand-ins
     // are dark already: only what the tiles bake (the labels) waits for
     // the night's tiles.
-    engine.set_night(true);
-    assert!(engine.is_night());
+    set_night(&mut engine, true);
     let switched = validated_frame(&mut engine);
     assert_eq!(switched.tile_stats.placements, day.tile_stats.placements, "{switched:?}");
     assert_eq!(switched.tile_stats.draws, day.tile_stats.draws, "{switched:?}");
@@ -321,7 +358,7 @@ fn night_and_day_switch_with_the_map_kept_on_screen() {
     assert!(night_light < day_light * 0.3, "the night is dark: {night_light:.0} against {day_light:.0} by day");
 
     // And back to day: the very frame the day drew.
-    engine.set_night(false);
+    set_night(&mut engine, false);
     frame_with_tiles(&mut engine);
     assert!(engine.read_pixels().expect("an offscreen frame") == day_pixels, "the day again is the day's frame");
 }
@@ -591,14 +628,14 @@ fn the_air_wraps_the_globe_and_lies_over_the_tilted_plane() {
     let brightness = |y: usize| pixel_at(&day, 540, y).iter().map(|&c| u32::from(c)).sum::<u32>();
     assert!((4..line).step_by(16).collect::<Vec<_>>().windows(2).all(|pair| brightness(pair[0]) <= brightness(pair[1])), "the sky whitens down to the line at {line}");
     // By night the air is navy.
-    airy.set_night(true);
+    set_night(&mut airy, true);
     let night = frame(&mut airy, 13.0, 80.0, "air-tilted-night-z13");
     assert!(near(pixel_at(&night, 540, 4), [8, 13, 28], 3), "the night's sky at the top: {:?}", pixel_at(&night, 540, 4));
     assert!(near(pixel_at(&night, 540, line), [23, 31, 56], 3), "the night's horizon: {:?}", pixel_at(&night, 540, line));
 
     // What the air costs over the tilted city, the same camera with and
     // without it (sky, haze and ground fog off): measured, not asserted.
-    airy.set_night(false);
+    set_night(&mut airy, false);
     let mut scene = airless_engine.scene_settings();
     scene.fog.is_enabled = false;
     scene.ground_fog.is_enabled = false;
