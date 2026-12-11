@@ -10,7 +10,10 @@
 use map_style::schema::default::ProtomapsBasemapSchema;
 use map_style::schema::{Feature, FeatureFacts, FeatureGeometry, TileSchema};
 use map_style::style::default::ProtomapsBasemapDefaultMapStyle;
-use map_style::style::{FeatureStyle, FeatureStyleContext, LineGeometryStyle, LinePass, RoadPass, RoadPassRole, VectorTileStyle, ZoomFade};
+use map_style::style::{
+    ColorId, FeatureStyle, FeatureStyleContext, LineGeometryStyle, LinePass, Palette, PaletteColor, RoadPass,
+    RoadPassRole, VectorTileStyle, ZoomFade,
+};
 use map_style::support::{line_baking, Tile};
 use mvt::Value;
 
@@ -85,8 +88,27 @@ pub fn primary_pass(style: &FeatureStyle) -> Option<LinePass> {
     }
 }
 
-pub fn color(style: &FeatureStyle) -> [f32; 4] {
-    primary_pass(style).map(|pass| pass.color).unwrap_or([0.0; 4])
+/// The colour the style's main stroke or fill names in its palette.
+pub fn color_id(style: &FeatureStyle) -> ColorId {
+    primary_pass(style).map(|pass| pass.color).unwrap_or(ColorId::TRANSPARENT)
+}
+
+/// The colour on the plane the feature's main stroke or fill draws in,
+/// read from the palette of the style that made it.
+pub fn color(rules: &impl VectorTileStyle, style: &FeatureStyle) -> [f32; 4] {
+    rules.palette().get(color_id(style)).color
+}
+
+/// The palette entry the feature's main stroke or fill names, its globe
+/// look included.
+pub fn palette_color(rules: &impl VectorTileStyle, style: &FeatureStyle) -> PaletteColor {
+    rules.palette().get(color_id(style))
+}
+
+/// A colour of a style's palette for a test that builds a style and does
+/// not read its colour: the first of the style's own.
+pub fn test_color() -> ColorId {
+    Palette::id_of_style_color_at(0)
 }
 
 pub fn zoom_fade(style: &FeatureStyle) -> ZoomFade {

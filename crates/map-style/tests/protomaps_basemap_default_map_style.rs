@@ -85,26 +85,26 @@ fn ground_styles_use_the_layer_colour_at_every_zoom() {
     // One colour per class, at every tile zoom: the globe and the street map
     // wear the same water and the same land.
     for zoom in [2, 8, 9, 10, 12] {
-        assert_eq!(color(&polygon(&style, "water", None, zoom)), configuration.layers.water, "z{zoom}");
+        assert_eq!(color(&style, &polygon(&style, "water", None, zoom)), configuration.layers.water, "z{zoom}");
         let earth = polygon(&style, "earth", Some("earth"), zoom);
-        assert_eq!(earth.key(), 2, "z{zoom}");
-        assert_eq!(color(&earth), configuration.layers.land, "z{zoom}");
+        assert_eq!(earth.key(), ProtomapsBasemapDefaultMapStyle::LAND_KEY, "z{zoom}");
+        assert_eq!(color(&style, &earth), configuration.layers.land, "z{zoom}");
         // The base quad is the land as well, under the earth polygon.
         let background = style.background_style(zoom);
         assert_eq!(background.key(), 1, "z{zoom}");
-        assert_eq!(color(&background), configuration.layers.land, "z{zoom}");
+        assert_eq!(color(&style, &background), configuration.layers.land, "z{zoom}");
     }
     // A land cover class wears the colour of the land use kind that replaces
     // it at z8, so the swap changes geometry, not the colour.
     let cover_forest = kind(&style, "landcover", "forest", 7);
     let use_forest = kind(&style, "landuse", "forest", 8);
-    assert_eq!(color(&use_forest), configuration.layers.wood);
-    let step = (0..3).map(|index| (color(&cover_forest)[index] - color(&use_forest)[index]).abs()).fold(0.0, f32::max);
+    assert_eq!(color(&style, &use_forest), configuration.layers.wood);
+    let step = (0..3).map(|index| (color(&style, &cover_forest)[index] - color(&style, &use_forest)[index]).abs()).fold(0.0, f32::max);
     assert!(step < 1.0 / 255.0, "The z7 land cover forest must read as the z8 land use forest");
     // Cities render: the urban area class is the residential tone.
     let urban = kind(&style, "landcover", "urban_area", 6);
     assert_eq!(urban.key(), 10);
-    assert_eq!(color(&urban), configuration.layers.residential);
+    assert_eq!(color(&style, &urban), configuration.layers.residential);
 }
 
 /// The land cover's own look on the globe, with the overview's biomes
@@ -115,16 +115,16 @@ fn massive_overview_merges_vegetation_classes_through_zoom_two() {
     let colors = configuration.layers;
     let style = ProtomapsBasemapDefaultMapStyle::new(configuration);
     for class in ["grassland", "scrub", "farmland"] {
-        assert_eq!(color(&kind(&style, "landcover", class, 2)), colors.grass, "Expected massive overview color for {class}");
+        assert_eq!(color(&style, &kind(&style, "landcover", class, 2)), colors.grass, "Expected massive overview color for {class}");
     }
     let overview_forest = blend(colors.grass, colors.wood, 0.25);
-    let forest = color(&kind(&style, "landcover", "forest", 2));
+    let forest = color(&style, &kind(&style, "landcover", "forest", 2));
     for index in 0..4 {
         assert_close(forest[index], overview_forest[index], 1e-6);
     }
-    assert_eq!(color(&kind(&style, "landcover", "farmland", 3)), blend(colors.farmland, colors.grass, 0.5));
-    assert_eq!(color(&kind(&style, "landcover", "forest", 3)), blend(colors.wood, colors.grass, 0.5 * 0.75));
-    assert_eq!(color(&kind(&style, "landcover", "forest", 7)), blend(colors.wood, colors.grass, 0.04 * 0.75));
+    assert_eq!(color(&style, &kind(&style, "landcover", "farmland", 3)), blend(colors.farmland, colors.grass, 0.5));
+    assert_eq!(color(&style, &kind(&style, "landcover", "forest", 3)), blend(colors.wood, colors.grass, 0.5 * 0.75));
+    assert_eq!(color(&style, &kind(&style, "landcover", "forest", 7)), blend(colors.wood, colors.grass, 0.04 * 0.75));
 }
 
 /// Open country has no land use counterpart: from z8 it is the bare earth
@@ -136,8 +136,8 @@ fn open_country_releases_to_the_land_tone_by_the_last_landcover_zoom() {
     let colors = configuration.layers;
     let style = ProtomapsBasemapDefaultMapStyle::new(configuration);
     for class in ["grassland", "scrub"] {
-        assert_eq!(color(&kind(&style, "landcover", class, 3)), blend(colors.land, colors.grass, 0.5), "{class} at z3");
-        assert_eq!(color(&kind(&style, "landcover", class, 7)), blend(colors.land, colors.grass, 0.04), "{class} at z7");
+        assert_eq!(color(&style, &kind(&style, "landcover", class, 3)), blend(colors.land, colors.grass, 0.5), "{class} at z3");
+        assert_eq!(color(&style, &kind(&style, "landcover", class, 7)), blend(colors.land, colors.grass, 0.04), "{class} at z7");
     }
 }
 
@@ -150,18 +150,18 @@ fn landcover_and_landuse_keep_apart_on_the_tiles_they_share() {
         ("barren", 3u8, colors.sand),
         ("grassland", 4, blend(colors.land, colors.grass, 0.04)),
         ("scrub", 4, blend(colors.land, colors.grass, 0.04)),
-        ("glacier", 8, colors.ice),
+        ("glacier", 2, colors.ice),
         ("urban_area", 10, colors.residential),
     ];
     for (class, key, expected) in cover {
         let at7 = kind(&style, "landcover", class, 7);
         assert_eq!(at7.key(), key, "Unexpected key for {class}");
-        assert_eq!(color(&at7), expected, "Unexpected color for {class}");
+        assert_eq!(color(&style, &at7), expected, "Unexpected color for {class}");
     }
     let usage = [
         ("residential", 9u8, colors.residential),
-        ("industrial", 9, colors.industrial),
-        ("school", 9, colors.industrial),
+        ("industrial", 8, colors.industrial),
+        ("school", 8, colors.industrial),
         ("wood", 11, colors.wood),
         ("park", 12, colors.grass),
         ("cemetery", 12, colors.grass),
@@ -174,7 +174,7 @@ fn landcover_and_landuse_keep_apart_on_the_tiles_they_share() {
     for (class, key, expected) in usage {
         let at8 = kind(&style, "landuse", class, 8);
         assert_eq!(at8.key(), key, "Unexpected key for {class}");
-        assert_eq!(color(&at8), expected, "Unexpected color for {class}");
+        assert_eq!(color(&style, &at8), expected, "Unexpected color for {class}");
     }
     let cover_keys: HashSet<u8> = cover.iter().map(|entry| entry.1).collect();
     let use_keys: HashSet<u8> = usage.iter().map(|entry| entry.1).collect();
@@ -182,11 +182,11 @@ fn landcover_and_landuse_keep_apart_on_the_tiles_they_share() {
     // A protected area blankets whole city centres: a faint tint under every
     // other fill, never the park green.
     let protected = kind(&style, "landuse", "protected_area", 12);
-    assert!(protected.key() < 9);
-    assert_ne!(color(&protected), colors.grass);
+    assert!(protected.key() < ProtomapsBasemapDefaultMapStyle::INDUSTRIAL_KEY);
+    assert_ne!(color(&style, &protected), colors.grass);
     // A kind the style does not name draws in the built tone.
-    assert_eq!(kind(&style, "landuse", "brownfield", 12).key(), 9);
-    assert_eq!(color(&kind(&style, "landuse", "brownfield", 12)), colors.industrial);
+    assert_eq!(kind(&style, "landuse", "brownfield", 12).key(), ProtomapsBasemapDefaultMapStyle::INDUSTRIAL_KEY);
+    assert_eq!(color(&style, &kind(&style, "landuse", "brownfield", 12)), colors.industrial);
 }
 
 /// A bridge's deck ships as a `pedestrian` area. It draws among the ground
@@ -205,7 +205,7 @@ fn bridge_deck_draws_above_the_water() {
         assert!(deck.key() > ferry.key(), "{class} hides the ferry routes under the bridge");
         let fill = deck.fill_style().expect("a deck is a fill");
         assert!(fill.draws_among_ground_lines, "{class} draws with the lines it covers");
-        assert_eq!(color(&deck), style.theme.layers.land);
+        assert_eq!(color(&style, &deck), style.theme.layers.land);
         assert_eq!(kind(&style, "landuse", class, 10).key(), deck.key(), "{class} draws on the coarser tiles too");
     }
 }
@@ -288,7 +288,7 @@ fn overview_biomes_paint_the_globe_and_the_land_cover_draws_over_them() {
         let mut keys = HashSet::new();
         for (class, expected) in painted {
             let biome = kind(&style, "biome", class, zoom);
-            assert_eq!(color(&biome), expected, "{class} z{zoom}");
+            assert_eq!(color(&style, &biome), expected, "{class} z{zoom}");
             assert_eq!(zoom_fade(&biome), ProtomapsBasemapDefaultMapStyle::landcover_zoom_fade());
             assert!(biome.key() > earth.key());
             assert!(biome.key() < ice.key());
@@ -297,15 +297,15 @@ fn overview_biomes_paint_the_globe_and_the_land_cover_draws_over_them() {
             keys.insert(biome.key());
         }
         assert_eq!(keys.len(), painted.len(), "One key per biome at z{zoom}");
-        assert_eq!(color(&kind(&style, "biome", "moon", zoom)), biomes.temperate_grassland);
-        assert_eq!(color(&ice), colors.ice);
+        assert_eq!(color(&style, &kind(&style, "biome", "moon", zoom)), biomes.temperate_grassland);
+        assert_eq!(color(&style, &ice), colors.ice);
         assert_eq!(zoom_fade(&ice), ProtomapsBasemapDefaultMapStyle::landcover_zoom_fade());
         let use_ice = kind(&style, "landuse", "glacier", zoom);
-        assert_eq!(color(&use_ice), colors.ice);
+        assert_eq!(color(&style, &use_ice), colors.ice);
         assert_eq!(zoom_fade(&use_ice), ZoomFade::NONE, "The land use's ice stays at z{zoom}");
         assert!(use_ice.key() > city.key());
         assert!(use_ice.key() < water.key());
-        assert_eq!(color(&city), colors.residential);
+        assert_eq!(color(&style, &city), colors.residential);
         for class in ["grassland", "scrub"] {
             assert_eq!(kind(&style, "landcover", class, zoom).key(), 0, "{class} z{zoom}");
         }
@@ -314,7 +314,7 @@ fn overview_biomes_paint_the_globe_and_the_land_cover_draws_over_them() {
         }
         let lake = polygon(&style, "lake", Some("lake"), zoom);
         assert_eq!(lake.key(), water.key());
-        assert_eq!(color(&lake), colors.water);
+        assert_eq!(color(&style, &lake), colors.water);
 
         let cover = [
             ("forest", biomes.forest_cover, vec!["forest", "wood"]),
@@ -338,7 +338,7 @@ fn overview_biomes_paint_the_globe_and_the_land_cover_draws_over_them() {
             let use_fade = if zoom == biomes.cover_minimum_tile_zoom { cover_fade } else { ZoomFade::NONE };
             for (class, expected, use_kinds) in &cover {
                 let fill = kind(&style, "landcover", class, zoom);
-                assert_eq!(color(&fill), *expected, "{class} z{zoom}");
+                assert_eq!(color(&style, &fill), *expected, "{class} z{zoom}");
                 assert_eq!(zoom_fade(&fill), cover_fade, "{class} z{zoom}");
                 assert!(fill.key() > *keys.iter().max().unwrap());
                 assert!(fill.key() < city.key());
@@ -346,12 +346,12 @@ fn overview_biomes_paint_the_globe_and_the_land_cover_draws_over_them() {
                     let usage = kind(&style, "landuse", use_kind, zoom);
                     assert!(usage.key() > city.key());
                     assert!(usage.key() < water.key());
-                    assert_eq!(color(&usage), *expected, "{use_kind} wears the {class} cover's tone at z{zoom}");
+                    assert_eq!(color(&style, &usage), *expected, "{use_kind} wears the {class} cover's tone at z{zoom}");
                     assert_eq!(zoom_fade(&usage), use_fade);
                 }
             }
             let wetland = kind(&style, "landuse", "wetland", zoom);
-            assert_eq!(color(&wetland), colors.wetland);
+            assert_eq!(color(&style, &wetland), colors.wetland);
             assert_eq!(zoom_fade(&wetland), use_fade);
             assert!(wetland.key() > city.key());
             assert!(wetland.key() < use_ice.key());
@@ -362,7 +362,7 @@ fn overview_biomes_paint_the_globe_and_the_land_cover_draws_over_them() {
     }
     assert_eq!(polygon(&style, "lake", Some("lake"), 8).key(), 0);
     assert_eq!(kind(&style, "landuse", "wood", 8).key(), 11);
-    assert_eq!(color(&kind(&style, "landuse", "wood", 8)), colors.wood);
+    assert_eq!(color(&style, &kind(&style, "landuse", "wood", 8)), colors.wood);
     assert_eq!(kind(&style, "landuse", "park", 8).key(), 12);
     // The zooms are the theme's.
     let shorter = ProtomapsBasemapDefaultMapStyle::new(configuration.with_layers(|layers| layers.biomes.maximum_tile_zoom = 4));
@@ -403,7 +403,7 @@ fn every_road_draws_from_the_first_tile_that_ships_it() {
     }
     // A subway in its tunnel draws at the tunnel opacity.
     let subway = road_with(&style, "rail", Some("subway"), 14, &[("is_tunnel", b(true))]);
-    assert!(color(&subway)[3] < ProtomapsBasemapTheme::default().layers.roads.rail[3]);
+    assert!(color(&style, &subway)[3] < ProtomapsBasemapTheme::default().layers.roads.rail[3]);
     // A theme can still hold a class back.
     let held_back = ProtomapsBasemapDefaultMapStyle::new(ProtomapsBasemapTheme::default().with_road_metrics(|metrics| metrics.minimum_tile_zoom.minor = 14));
     assert_eq!(road(&held_back, "minor_road", Some("residential"), 13).key(), 0);
@@ -439,7 +439,7 @@ fn a_one_way_street_carries_arrows_in_the_paint_role() {
     let oneway = road_with(&style, "minor_road", Some("residential"), 14, &[("oneway", b(true))]);
     assert_eq!(oneway.road_style().unwrap().decoration, RoadDecorationKind::OnewayArrow(OnewayArrowDecoration::default()));
     let paint = pass_of(&oneway, RoadPassRole::Detail).expect("the arrows are stamped in a paint stroke");
-    assert_eq!(paint.color, ProtomapsBasemapTheme::default().layers.roads.marking);
+    assert_eq!(style.palette().get(paint.color).color, ProtomapsBasemapTheme::default().layers.roads.marking);
     assert_eq!(paint.zoom_fade, ZoomFade::NONE);
     let two_way = road(&style, "minor_road", Some("residential"), 14);
     assert_eq!(two_way.road_style().unwrap().decoration, RoadDecorationKind::None);
@@ -508,8 +508,8 @@ fn overview_road_network_stands_in_for_the_motorways() {
     for zoom in [2, 3, 5] {
         let major = overview_road(&style, zoom, &[("kind", s("Road")), ("rank", i(3))]);
         let minor = overview_road(&style, zoom, &[("kind", s("Secondary Highway")), ("rank", i(6))]);
-        assert_eq!(color(&major), network.major, "z{zoom}");
-        assert_eq!(color(&minor), network.minor, "z{zoom}");
+        assert_eq!(color(&style, &major), network.major, "z{zoom}");
+        assert_eq!(color(&style, &minor), network.minor, "z{zoom}");
         assert_eq!(line_width_points(&major), network.major_width_points);
         assert_eq!(line_width_points(&minor), network.minor_width_points);
         assert!(major.key() > minor.key(), "The main roads lie over the minor ones at z{zoom}");
@@ -517,20 +517,25 @@ fn overview_road_network_stands_in_for_the_motorways() {
         assert!(suppresses_polygon_fill(&major), "A road is never a blob");
         assert!(line_geometry(&major).line_join_round);
         for line in [&major, &minor] {
-            assert_eq!(primary_pass(line).unwrap().sphere_alpha, configuration.road_metrics.globe_opacity);
+            assert_eq!(palette_color(&style, line).globe_alpha, configuration.road_metrics.globe_opacity);
         }
         assert_eq!(road(&style, "highway", Some("motorway"), zoom).key(), 0, "The motorway is hidden under the network at z{zoom}");
     }
-    assert_eq!(color(&overview_road(&style, 4, &[("rank", i(5))])), network.minor);
-    assert_eq!(color(&overview_road(&style, 4, &[])), network.minor);
+    assert_eq!(color(&style, &overview_road(&style, 4, &[("rank", i(5))])), network.minor);
+    assert_eq!(color(&style, &overview_road(&style, 4, &[])), network.minor);
     assert_eq!(overview_road(&style, 6, &[("rank", i(3))]).key(), 0);
     assert_ne!(road(&style, "highway", Some("motorway"), 6).key(), 0);
     assert_ne!(road(&style, "major_road", Some("trunk"), 6).key(), 0);
     let plain = ProtomapsBasemapDefaultMapStyle::new(theme_without_the_overview());
     assert_ne!(road(&plain, "highway", Some("motorway"), 4).key(), 0);
     assert_eq!(overview_road(&plain, 4, &[("rank", i(3))]).key(), 0);
+    // A colour of the network is the palette's: the tiles keep its place.
     let yellower = configuration.with_layers(|layers| layers.overview_roads.major = [1.0, 0.9, 0.2, 1.0]);
-    assert_ne!(yellower.cache_fingerprint(), configuration.cache_fingerprint());
+    assert_eq!(yellower.cache_fingerprint(), configuration.cache_fingerprint());
+    assert_ne!(
+        ProtomapsBasemapDefaultMapStyle::new(yellower).palette(),
+        ProtomapsBasemapDefaultMapStyle::new(configuration.clone()).palette()
+    );
     let shorter = configuration.with_layers(|layers| layers.overview_roads.maximum_tile_zoom = 4);
     assert_ne!(shorter.cache_fingerprint(), configuration.cache_fingerprint());
     assert_eq!(overview_road(&ProtomapsBasemapDefaultMapStyle::new(shorter), 5, &[("rank", i(3))]).key(), 0);
@@ -560,9 +565,10 @@ fn overview_roads_are_one_asphalt_grey_with_seamless_joins() {
     assert!(fill.line_geometry.line_join_round);
     let expected = ramp.width_points(8.0, fill.line_width_points) as f64 * FeatureStyle::POINT_LOCKED_RIBBON_UNITS_PER_POINT;
     assert!((fill.line_geometry.line_width - expected).abs() < 0.01, "The ribbon must host the widest the stroke gets");
-    assert_eq!(fill.color, configuration.layers.roads.motorway, "the veil is the ramp's, not the colour's");
+    let palette = style.palette();
+    assert_eq!(palette.get(fill.color).color, configuration.layers.roads.motorway, "the veil is the ramp's, not the colour's");
     let primary = road(&style, "major_road", Some("primary"), 8);
-    assert_eq!(passes(&primary)[0].pass.color, configuration.layers.roads.primary);
+    assert_eq!(palette.get(passes(&primary)[0].pass.color).color, configuration.layers.roads.primary);
     let city_fill = passes(&road(&style, "highway", Some("motorway"), 10))[0].pass;
     assert_eq!(city_fill.point_width_ramp, Some(ramp));
     assert_eq!(city_fill.line_width_points, fill.line_width_points);
@@ -577,10 +583,10 @@ fn overview_roads_are_one_asphalt_grey_with_seamless_joins() {
     let street_fill = pass_of(&road(&style, "highway", Some("motorway"), 12), RoadPassRole::Fill).unwrap();
     assert_eq!(street_fill.line_width_points, metrics.symbol_width_points.motorway);
     assert_eq!(street_fill.minimum_width_points, 0.0);
-    assert_eq!(street_fill.color, configuration.layers.roads.motorway);
+    assert_eq!(palette.get(street_fill.color).color, configuration.layers.roads.motorway);
     assert_eq!(street_fill.point_width_ramp, Some(ramp), "the street era states the overview era's ramp");
     let tunnel = road_with(&style, "highway", Some("motorway"), 8, &[("is_tunnel", b(true))]);
-    assert!(passes(&tunnel)[0].pass.color[3] < fill.color[3]);
+    assert!(palette.get(passes(&tunnel)[0].pass.color).color[3] < palette.get(fill.color).color[3]);
     // Rivers carry a width floor so they read from the z9 tiles the basemap
     // first ships them in.
     let river = make(&style, "water", Some("river"), None, None, 9, FeatureGeometry::Line, &[]);
@@ -592,19 +598,34 @@ fn overview_roads_are_one_asphalt_grey_with_seamless_joins() {
         let stream = make(&style, "water", Some("stream"), None, None, 14, FeatureGeometry::Line, &[culvert]);
         assert_ne!(stream.key(), 0);
         assert_ne!(stream.key(), river.key());
-        assert!(color(&stream)[3] < color(&river)[3]);
+        assert!(color(&style, &stream)[3] < color(&style, &river)[3]);
     }
 }
 
+/// A recolour is the palette's alone: the tiles keep naming the same places,
+/// so it changes no prepared tile. A colour made translucent changes the
+/// passes the tiles are drawn in, so it changes the palette's layout, which
+/// the cache identity folds in.
 #[test]
-fn global_palette_update_changes_prepared_tile_revision() {
+fn a_recolour_keeps_the_prepared_tiles_and_a_translucent_one_does_not() {
     let original = ProtomapsBasemapTheme::default();
     let updated = original.with_layers(|layers| layers.water = [0.1, 0.2, 0.3, 1.0]);
-    assert_ne!(original.cache_fingerprint(), updated.cache_fingerprint());
-    assert_ne!(
-        ProtomapsBasemapDefaultMapStyle::new(original).cache_fingerprint(),
-        ProtomapsBasemapDefaultMapStyle::new(updated).cache_fingerprint()
+    assert_eq!(original.cache_fingerprint(), updated.cache_fingerprint());
+    let (original_style, updated_style) =
+        (ProtomapsBasemapDefaultMapStyle::new(original.clone()), ProtomapsBasemapDefaultMapStyle::new(updated));
+    assert_eq!(original_style.cache_fingerprint(), updated_style.cache_fingerprint());
+    assert_ne!(original_style.palette(), updated_style.palette());
+    assert_eq!(original_style.palette().layout_fingerprint(), updated_style.palette().layout_fingerprint());
+    let translucent = ProtomapsBasemapDefaultMapStyle::new(original.with_layers(|layers| layers.water[3] = 0.5));
+    assert_ne!(original_style.palette().layout_fingerprint(), translucent.palette().layout_fingerprint());
+    let palette = original_style.palette();
+    // The fixed places, then four a route sign: the rules' and the fallback's.
+    let signs = original.route_shields.rules.len() + 1;
+    assert_eq!(
+        palette.colors().len(),
+        map_style::style::default::BasemapColor::all().len() + signs * map_style::style::default::BasemapColor::SHIELD_PART_COUNT
     );
+    assert_eq!(palette.get(map_style::style::default::BasemapColor::Water.id()).color, original.layers.water);
 }
 
 #[test]
@@ -748,9 +769,9 @@ fn every_boundary_level_draws_at_every_zoom() {
         assert_eq!(dash_gap_points(&country), 0.0);
         let region = kind(&style, "boundaries", "region", zoom);
         assert_eq!(dash_length_points(&region), 7.0, "A dashed regional border at z{zoom}");
-        assert!(color(&country)[3] > color(&region)[3], "The national border is more opaque at z{zoom}");
-        assert!(distance_from_white(color(&country)) > distance_from_white(color(&region)));
-        assert!(distance_from_white(color(&country)) <= distance_from_white(purple) + 0.001);
+        assert!(color(&style, &country)[3] > color(&style, &region)[3], "The national border is more opaque at z{zoom}");
+        assert!(distance_from_white(color(&style, &country)) > distance_from_white(color(&style, &region)));
+        assert!(distance_from_white(color(&style, &country)) <= distance_from_white(purple) + 0.001);
     }
 }
 

@@ -33,6 +33,16 @@ pub struct FrameContext<'a> {
     /// How far the globe's look has been handed over to the plane's
     /// (`PresentationSettings::air_handover` at the geometry's transition).
     pub globe_handover: f64,
+    /// How far the globe's look of the ground and its names has been handed
+    /// over to the plane's: the air's curve at the semantic transition on
+    /// the globe, 1 on the plane (the Swift `FrameContext.groundHandover`).
+    /// What the frame's palette is resolved by.
+    pub ground_handover: f64,
+    /// The colours of the style's palette as this frame draws them, RGBA a
+    /// colour, in the palette's order (`Palette::resolve_frame` at
+    /// `ground_handover` and the planning zoom): what the tiles' shaders
+    /// read by place and the labels' records are filled from.
+    pub palette: &'a [f32],
     /// The frame's clock, seconds: what animates without the camera, such as the stars' twinkle.
     pub time_seconds: f64,
     /// The fog on the flat map's ground, which what stands on it draws with.

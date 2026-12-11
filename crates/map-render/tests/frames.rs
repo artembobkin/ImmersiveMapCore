@@ -294,8 +294,11 @@ fn night_and_day_switch_with_the_map_kept_on_screen() {
     let day_pixels = engine.read_pixels().expect("an offscreen frame");
     assert!(!engine.is_night());
 
-    // The first frame after the switch draws every tile it drew, as it drew
-    // it: the tiles stay as stand-ins, and none is blank meanwhile.
+    // The first frame after the switch draws every tile it drew: the tiles
+    // stay as stand-ins, and none is blank meanwhile. Their colours are the
+    // frame's palette's, the night's from this frame on, so the stand-ins
+    // are dark already: only what the tiles bake (the labels) waits for
+    // the night's tiles.
     engine.set_night(true);
     assert!(engine.is_night());
     let switched = validated_frame(&mut engine);
@@ -304,7 +307,8 @@ fn night_and_day_switch_with_the_map_kept_on_screen() {
     assert!(switched.tile_stats.stale > 0, "the tiles held are stand-ins now: {switched:?}");
     assert!(engine.is_loading(), "the tiles are asked for again in the night's palette");
     let switched_pixels = engine.read_pixels().expect("an offscreen frame");
-    assert_eq!(middle_light(&switched_pixels), middle_light(&day_pixels), "the map stays as it was until the night's tiles land");
+    let switched_light = middle_light(&switched_pixels);
+    assert!(switched_light < middle_light(&day_pixels) * 0.3, "the stand-ins wear the night's palette: {switched_light:.0}");
 
     // Once they land, no stand-in is left, and the map is the night's: dark.
     let night = frame_with_tiles(&mut engine);

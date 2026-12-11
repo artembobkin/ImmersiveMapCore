@@ -12,6 +12,7 @@ mod buildings;
 mod ground;
 mod labels;
 mod night;
+pub mod palette;
 mod roads;
 mod route_shields;
 mod rules;
@@ -20,6 +21,7 @@ mod theme;
 use std::sync::{Arc, OnceLock};
 
 pub use labels::LabelBand;
+pub use palette::{BasemapColor, Biome, Boundary, LabelPart, LabelSlot, PoiPlate, ShieldPart, Vegetation};
 pub use roads::OverviewRoadStroke;
 pub use route_shields::{RouteShieldRule, RouteShields};
 pub use rules::ProtomapsBasemapDefaultMapStyle;

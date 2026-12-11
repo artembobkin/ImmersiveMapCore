@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 use crate::style::default::{BiomeStyles, LabelAppearance, LabelStyles, ProtomapsBasemapTheme, RoadLayerStyles};
-use crate::style::{RouteShieldAppearance, TreePalette};
+use crate::style::{RouteShieldLook, TreePalette};
 use crate::{Float3, Float4};
 
 /// The day's tone sunk into the night: a fifth of its light with a blue
@@ -20,7 +20,7 @@ fn sunk_plate(color: Float3) -> Float3 {
 /// A route sign in the night's light: the plate, its edge and its band
 /// sunk (`sunk_plate`), the edge a step further so it does not ring the
 /// plate, and a light number dimmed to a grey, a dark one as it is.
-fn sunk_sign(mut sign: RouteShieldAppearance) -> RouteShieldAppearance {
+fn sunk_sign(mut sign: RouteShieldLook) -> RouteShieldLook {
     fn number(color: Float3) -> Float3 {
         if color[0] + color[1] + color[2] > 1.5 { color.map(|channel| channel * 0.74) } else { color }
     }

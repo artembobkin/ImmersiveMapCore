@@ -5,7 +5,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::schema::RouteFacts;
 use crate::style::default::RoadClassValues;
-use crate::style::{LabelFontWeight, RouteShield, RouteShieldAppearance, RouteShieldShape};
+use crate::style::default::palette::shield_appearance;
+use crate::style::{LabelFontWeight, RouteShield, RouteShieldLook, RouteShieldShape};
 
 /// The route signs: which networks are signed and on what sign, how large
 /// the numbers are, how often a road repeats them, and from which tile zoom
@@ -23,7 +24,7 @@ pub struct RouteShields {
     pub rules: Vec<RouteShieldRule>,
     /// The sign of a route no rule matches, `None` to leave such routes
     /// unsigned.
-    pub fallback: Option<RouteShieldAppearance>,
+    pub fallback: Option<RouteShieldLook>,
     /// The em size of the numbers in layout points.
     pub size_points: f32,
     pub weight: LabelFontWeight,
@@ -47,11 +48,11 @@ pub struct RouteShieldRule {
     pub network: String,
     /// The sign, `None` for a network that is not signed at all.
     #[serde(default)]
-    pub appearance: Option<RouteShieldAppearance>,
+    pub appearance: Option<RouteShieldLook>,
 }
 
 impl RouteShieldRule {
-    pub fn new(network: impl Into<String>, appearance: Option<RouteShieldAppearance>) -> Self {
+    pub fn new(network: impl Into<String>, appearance: Option<RouteShieldLook>) -> Self {
         RouteShieldRule { network: network.into(), appearance }
     }
 
@@ -112,8 +113,8 @@ impl RouteShields {
     /// A plain plate for a route of a network no rule names: white, with a
     /// grey edge and a dark number, a sign that says "route" without
     /// claiming any country's colours.
-    pub fn default_fallback() -> RouteShieldAppearance {
-        RouteShieldAppearance::new([1.0, 1.0, 1.0], [0.25, 0.25, 0.27]).border([0.58, 0.59, 0.61], 0.08)
+    pub fn default_fallback() -> RouteShieldLook {
+        RouteShieldLook::new([1.0, 1.0, 1.0], [0.25, 0.25, 0.27]).border([0.58, 0.59, 0.61], 0.08)
     }
 
     /// The signs as each country posts them on its roads: the colours of the
@@ -132,11 +133,11 @@ impl RouteShields {
         let yellow = [1.0, 0.8, 0.0];
         let border: f32 = 0.09;
 
-        let white_on_red = RouteShieldAppearance::new(red, white).border(white, border);
-        let white_on_green = RouteShieldAppearance::new(green, white).border(white, border);
-        let white_on_blue = RouteShieldAppearance::new(blue, white).border(white, border);
-        let black_on_yellow = RouteShieldAppearance::new(yellow, black).border(black, 0.07);
-        let rule = |network: &str, appearance: Option<RouteShieldAppearance>| RouteShieldRule::new(network, appearance);
+        let white_on_red = RouteShieldLook::new(red, white).border(white, border);
+        let white_on_green = RouteShieldLook::new(green, white).border(white, border);
+        let white_on_blue = RouteShieldLook::new(blue, white).border(white, border);
+        let black_on_yellow = RouteShieldLook::new(yellow, black).border(black, 0.07);
+        let rule = |network: &str, appearance: Option<RouteShieldLook>| RouteShieldRule::new(network, appearance);
 
         vec![
             // Russia: sign 6.14.1, a white number on red.
@@ -145,7 +146,7 @@ impl RouteShields {
             rule("BAB", Some(white_on_blue)),
             rule("DE:national", Some(black_on_yellow)),
             // The United Kingdom's motorways, on their lighter blue.
-            rule("UK:motorway", Some(RouteShieldAppearance::new([0.0, 0.475, 0.757], white).border(white, border))),
+            rule("UK:motorway", Some(RouteShieldLook::new([0.0, 0.475, 0.757], white).border(white, border))),
             // France: the autoroutes and routes nationales on red, the
             // départementales on yellow.
             rule("FR:A-road", Some(white_on_red)),
@@ -174,7 +175,7 @@ impl RouteShields {
             rule(
                 "US:I",
                 Some(
-                    RouteShieldAppearance::new([0.0, 0.247, 0.529], white)
+                    RouteShieldLook::new([0.0, 0.247, 0.529], white)
                         .shape(RouteShieldShape::Escutcheon)
                         .border(white, border)
                         .header(Some([0.686, 0.118, 0.176])),
@@ -182,14 +183,14 @@ impl RouteShields {
             ),
             rule(
                 "US:US",
-                Some(RouteShieldAppearance::new(white, black).shape(RouteShieldShape::Escutcheon).border(black, border)),
+                Some(RouteShieldLook::new(white, black).shape(RouteShieldShape::Escutcheon).border(black, border)),
             ),
             rule("US:I:*", None),
             rule("US:US:*", None),
             rule("US:*:*", None),
             rule(
                 "US:*",
-                Some(RouteShieldAppearance::new(white, black).shape(RouteShieldShape::Capsule).border(black, border)),
+                Some(RouteShieldLook::new(white, black).shape(RouteShieldShape::Capsule).border(black, border)),
             ),
             // The European routes, after every national network.
             rule("e-road", Some(white_on_green)),
@@ -208,11 +209,13 @@ impl RouteShields {
                 Some(index) => (index, self.rules[index].appearance),
                 None => (self.rules.len(), self.fallback),
             };
-            let Some(appearance) = appearance else { continue };
+            let Some(look) = appearance else { continue };
             if ranked.iter().any(|(_, shield)| shield.text == route.text) {
                 continue;
             }
-            ranked.push((order, RouteShield { text: route.text.to_string(), appearance }));
+            // The sign's colours are the palette's places of its slot, the
+            // rule's index or the rules' count for the fallback.
+            ranked.push((order, RouteShield { text: route.text.to_string(), appearance: shield_appearance(&look, order) }));
         }
         // A stable sort: two routes of one rule keep the source's order.
         ranked.sort_by_key(|(order, _)| *order);
@@ -223,20 +226,15 @@ impl RouteShields {
         let mut out: Vec<f32> =
             vec![self.size_points, self.weight.raw_value() as f32, self.spacing_points, self.maximum_count as f32];
         out.extend(self.minimum_tile_zoom.all().map(|value| value as f32));
-        fn add(out: &mut Vec<f32>, appearance: &Option<RouteShieldAppearance>) {
+        fn add(out: &mut Vec<f32>, appearance: &Option<RouteShieldLook>) {
             let Some(appearance) = appearance else {
                 out.push(-1.0);
                 return;
             };
+            // The colours are the palette's, read by the frame. Whether a
+            // sign has a band is its shape.
             out.push(appearance.shape.raw_value() as f32);
-            for color in [
-                appearance.fill_color,
-                appearance.text_color,
-                appearance.border_color,
-                appearance.header_color.unwrap_or([-1.0; 3]),
-            ] {
-                out.extend(color);
-            }
+            out.push(if appearance.header_color.is_none() { 0.0 } else { 1.0 });
             out.extend([appearance.border_em, appearance.corner_radius_em, appearance.padding_em, appearance.header_fraction]);
         }
         for rule in &self.rules {

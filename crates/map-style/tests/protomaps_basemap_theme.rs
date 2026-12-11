@@ -11,40 +11,52 @@ use map_style::style::{AnyMapStyle, LabelFontWeight, MapStyle, VectorTileStyle};
 
 /// The fingerprints the engine computes for the same themes (read off the
 /// Swift build): a port that hashes one value differently, or in another
-/// order, keys the disk cache apart from the engine's.
+/// order, keys the disk cache apart from the engine's. The colours of the
+/// fills, the lines and the buildings left the fingerprint for the palette
+/// (`BasemapColor`), which the frame reads: the values are this port's of
+/// that change, to be read off the Swift build again once its palette is
+/// released.
 #[test]
 fn the_fingerprints_are_the_engines() {
     let day = ProtomapsBasemapTheme::default();
-    assert_eq!(day.cache_fingerprint(), 2055041381);
-    assert_eq!(ProtomapsBasemapDefaultMapStyle::new(day.clone()).cache_fingerprint(), 2055041408);
-    assert_eq!(ProtomapsBasemapTheme::night().cache_fingerprint(), 344023019);
-    assert_eq!(day.with_road_metrics(|metrics| metrics.draws_casing = true).cache_fingerprint(), 2296371049);
-    assert_eq!(day.with_layers(|layers| layers.biomes.maximum_tile_zoom = -1).cache_fingerprint(), 3097153701);
     let globe = day
         .with_globe_layers(|layers| layers.water = [1.0, 0.0, 1.0, 1.0])
         .with_globe_labels(|labels| labels.country.fill_color = [1.0, 0.0, 1.0]);
-    assert_eq!(globe.cache_fingerprint(), 3681475292);
+    assert_eq!(day.cache_fingerprint(), 2723194313);
+    assert_eq!(ProtomapsBasemapDefaultMapStyle::new(day.clone()).cache_fingerprint(), 2723194341);
+    assert_eq!(ProtomapsBasemapTheme::night().cache_fingerprint(), 2723194313);
+    assert_eq!(day.with_road_metrics(|metrics| metrics.draws_casing = true).cache_fingerprint(), 1993040053);
+    assert_eq!(day.with_layers(|layers| layers.biomes.maximum_tile_zoom = -1).cache_fingerprint(), 3133320012);
+    assert_eq!(globe.cache_fingerprint(), 2723194313);
+    assert_eq!(ProtomapsBasemapDefaultMapStyle::new(day.clone()).palette().layout_fingerprint(), 47914680);
 }
 
-/// A recolor must change disk-cache identity, otherwise the map keeps
-/// drawing from prepared tiles baked with the old palette.
+/// What the tiles are prepared by changes the disk-cache identity: the
+/// labels, baked into the tiles, and the zooms that decide which tiles carry
+/// what. The colours of the fills, the lines and the buildings are the
+/// palette's, read by the frame, so a recolour of them keeps the identity
+/// and changes the palette alone.
 #[test]
-fn cache_fingerprint_changes_with_every_palette_group() {
+fn cache_fingerprint_changes_with_what_the_tiles_are_prepared_by() {
     let base = ProtomapsBasemapTheme::default();
     let fingerprint = base.cache_fingerprint();
     assert_ne!(fingerprint, base.with_labels(|labels| labels.town.halo_em += 0.05).cache_fingerprint());
-    assert_ne!(fingerprint, base.with_layers(|layers| layers.water = [0.12, 0.34, 0.56, 1.0]).cache_fingerprint());
-    assert_ne!(
-        fingerprint,
-        base.with_features(|features| features.building_fill_color = [0.18, 0.19, 0.23, 1.0]).cache_fingerprint()
-    );
-    assert_ne!(fingerprint, base.with_labels(|labels| labels.district.fill_color = [0.6, 0.6, 0.6]).cache_fingerprint());
-    // The biomes of the overview are baked into the overview zooms' tiles,
-    // and the zoom they stop at decides which tiles carry them.
-    assert_ne!(fingerprint, base.with_layers(|layers| layers.biomes.desert = [0.9, 0.8, 0.6, 1.0]).cache_fingerprint());
+    // The zoom the biomes stop at decides which tiles carry them.
     assert_ne!(fingerprint, base.with_layers(|layers| layers.biomes.maximum_tile_zoom = 5).cache_fingerprint());
-    assert_ne!(fingerprint, base.with_layers(|layers| layers.biomes.forest_cover = [0.5, 0.7, 0.4, 1.0]).cache_fingerprint());
     assert_ne!(fingerprint, base.with_layers(|layers| layers.biomes.cover_minimum_tile_zoom = 5).cache_fingerprint());
+    let palette = |theme: &ProtomapsBasemapTheme| ProtomapsBasemapDefaultMapStyle::new(theme.clone()).palette();
+    for recoloured in [
+        base.with_layers(|layers| layers.water = [0.12, 0.34, 0.56, 1.0]),
+        base.with_features(|features| features.building_fill_color = [0.18, 0.19, 0.23, 1.0]),
+        base.with_layers(|layers| layers.biomes.desert = [0.9, 0.8, 0.6, 1.0]),
+        base.with_layers(|layers| layers.biomes.forest_cover = [0.5, 0.7, 0.4, 1.0]),
+        base.with_labels(|labels| labels.district.fill_color = [0.6, 0.6, 0.6]),
+        base.with_labels(|labels| labels.poi_categories.food = [0.6, 0.1, 0.1]),
+        base.with_labels(|labels| labels.address_fill_color = [0.2, 0.2, 0.2]),
+    ] {
+        assert_eq!(fingerprint, recoloured.cache_fingerprint());
+        assert_ne!(palette(&base), palette(&recoloured));
+    }
 }
 
 /// `apply` is a copy with the changes: the original is untouched, and the
@@ -56,13 +68,19 @@ fn apply_makes_a_changed_copy() {
     let recoloured = base.apply(|theme| theme.layers.water = water);
     assert_eq!(base, ProtomapsBasemapTheme::default());
     assert_eq!(recoloured.layers.water, water);
-    assert_ne!(base.cache_fingerprint(), recoloured.cache_fingerprint());
+    assert_eq!(base.cache_fingerprint(), recoloured.cache_fingerprint(), "a recolour is the palette's");
     let style = ProtomapsBasemapMapStyle::default().apply(|theme| theme.layers.water = water);
     assert_eq!(style.theme, recoloured);
+    let any = AnyMapStyle::new(&style);
+    let palette = ProtomapsBasemapDefaultMapStyle::new(recoloured.clone()).palette();
     assert_eq!(
-        AnyMapStyle::new(&style).configuration_fingerprint(),
-        recoloured.cache_fingerprint() as u64
+        any.configuration_fingerprint(),
+        recoloured.cache_fingerprint() as u64 ^ ((palette.layout_fingerprint() as u64) << 16)
     );
+    assert_eq!(any.palette(), &palette);
+    let original = AnyMapStyle::new(&ProtomapsBasemapMapStyle::default());
+    assert!(any.prepares_tiles_alike(&original), "the recoloured map draws from the same tiles");
+    assert_ne!(any, original, "and is another map");
 }
 
 /// `-0.0 == 0.0` is true, so two themes that compare equal would otherwise
@@ -84,14 +102,15 @@ fn label_font_weight_raw_values_are_stable() {
     assert_eq!(LabelFontWeight::Thin.raw_value(), 1);
 }
 
-/// The night is its own palette, baked into its own tiles: a dark land and
+/// The night is its own palette over the day's tiles: a dark land and
 /// water, light grey labels, the globe's biomes sunk into the dark, with
-/// the day's metrics and visibility.
+/// the day's metrics and visibility. It changes colours alone, which the
+/// frame reads, so the tiles' identity is the day's.
 #[test]
-fn the_night_palette_is_dark_and_its_own_cache_identity() {
+fn the_night_palette_is_dark_over_the_days_tiles() {
     let day = ProtomapsBasemapTheme::default();
     let night = ProtomapsBasemapTheme::night();
-    assert_ne!(night.cache_fingerprint(), day.cache_fingerprint());
+    assert_eq!(night.cache_fingerprint(), day.cache_fingerprint());
     assert!(night.layers.land[0] + night.layers.land[1] + night.layers.land[2] < 0.5);
     assert!(night.layers.water[1] < day.layers.water[1]);
     assert!(night.labels.city.fill_color[0] > 0.75, "Labels are light on the dark");
@@ -138,13 +157,20 @@ fn the_globe_of_the_night_is_the_days() {
     assert_eq!(night.globe_labels, Some(day.labels), "The globe's names are the day's lettering");
     assert_eq!(day.globe_layers, None, "The day's globe is the day's own palette");
     assert_eq!(day.globe_labels, None);
-    assert_ne!(night.apply(|theme| theme.globe_labels = None).cache_fingerprint(), night.cache_fingerprint());
+    // The globe's lettering is the palette's look on the globe.
+    assert_eq!(night.apply(|theme| theme.globe_labels = None).cache_fingerprint(), night.cache_fingerprint());
     let own_lettering = day.with_globe_labels(|labels| labels.country.fill_color = [1.0, 0.0, 1.0]);
     assert_eq!(own_lettering.globe_labels.unwrap().country.fill_color, [1.0, 0.0, 1.0]);
     assert_eq!(own_lettering.globe_labels.unwrap().city, day.labels.city, "The builder starts from the plane's labels");
     assert_eq!(night.base_colors().north_cap, day.layers.water, "The caps are the globe's");
     assert_eq!(night.base_colors().south_cap, day.layers.ice);
-    assert_ne!(night.apply(|theme| theme.globe_layers = None).cache_fingerprint(), night.cache_fingerprint());
+    // The globe's palette is the palette's look on the globe, read by the
+    // frame: the tiles are the same.
+    assert_eq!(night.apply(|theme| theme.globe_layers = None).cache_fingerprint(), night.cache_fingerprint());
+    assert_ne!(
+        ProtomapsBasemapDefaultMapStyle::new(night.apply(|theme| theme.globe_layers = None)).palette(),
+        ProtomapsBasemapDefaultMapStyle::new(night.clone()).palette()
+    );
     let own_globe = day.with_globe_layers(|layers| layers.water = [1.0, 0.0, 1.0, 1.0]);
     assert_eq!(own_globe.globe_layers.unwrap().water, [1.0, 0.0, 1.0, 1.0]);
     assert_eq!(own_globe.globe_layers.unwrap().land, day.layers.land, "The builder starts from the plane's palette");

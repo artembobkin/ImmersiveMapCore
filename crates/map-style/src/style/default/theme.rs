@@ -17,18 +17,24 @@ use crate::{Float3, Float4};
 /// logic:
 ///
 /// ```
-/// use map_style::style::default::ProtomapsBasemapTheme;
+/// use map_style::style::default::{BasemapColor, ProtomapsBasemapTheme};
 /// let theme = ProtomapsBasemapTheme::default().apply(|theme| {
 ///     theme.layers.water = [0.2, 0.4, 0.8, 1.0];
 ///     theme.layers.roads.motorway = [0.95, 0.6, 0.2, 1.0];
 /// });
-/// assert_ne!(theme.cache_fingerprint(), ProtomapsBasemapTheme::default().cache_fingerprint());
+/// // A recolour draws from the tiles already prepared: only the palette changes.
+/// assert_eq!(theme.cache_fingerprint(), ProtomapsBasemapTheme::default().cache_fingerprint());
+/// assert_ne!(BasemapColor::palette(&theme), BasemapColor::palette(&ProtomapsBasemapTheme::default()));
 /// ```
 ///
-/// Colours are RGBA in 0...1. Every value feeds the cache fingerprint, so a
-/// change rebakes the prepared tiles by itself, but the hillshade, the
-/// terrain occlusion, the label opacity and the tree palette, which are
-/// drawn at frame time and baked into nothing.
+/// Colours are RGBA in 0...1. The colours of the fills, the lines and the
+/// buildings (`layers`, `globe_layers`, `FeatureStyles::building_fill_color`)
+/// are the style's palette (`BasemapColor`), which the frame reads: a change
+/// of them recolours an open map at once, with no tile prepared again,
+/// unless it makes a colour opaque or translucent. Every other value feeds
+/// the cache fingerprint, so a change rebakes the prepared tiles by itself,
+/// but the hillshade, the terrain occlusion, the label opacity and the tree
+/// palette, which are drawn at frame time and baked into nothing.
 ///
 /// The theme is the serde entry point the browser configures the built-in
 /// style with: JSON field names are the engine's property names in camel
@@ -56,11 +62,11 @@ pub struct ProtomapsBasemapTheme {
     /// The palette the globe wears, `None` for `layers`: the ground of the
     /// globe's view, the unroll into the plane included, takes its colours
     /// from here and the plane from `layers`, handed over with the globe's
-    /// air at the end of the unroll (`FillStyle::sphere_color`,
-    /// `LinePass::sphere_color`). The night palette sets the day's here, so
-    /// the planet keeps its daylight and its sun while the map in it is
-    /// dark. The caps past the poles follow it. Baked into the prepared
-    /// tiles, so a change re-parses them.
+    /// air at the end of the unroll (`PaletteColor::globe_color`). The night
+    /// palette sets the day's here, so the planet keeps its daylight and its
+    /// sun while the map in it is dark. The caps past the poles follow it.
+    /// Its colours are the palette's, read by the frame, so a change of them
+    /// shows at once.
     pub globe_layers: Option<LayerStyles>,
     pub features: FeatureStyles,
     pub road_metrics: RoadMetrics,
@@ -164,6 +170,10 @@ pub struct LabelStyles {
     /// The plates of the POI icons, one colour per category of place
     /// (`PoiCategoryColors`). A POI of no category wears `poi`'s fill.
     pub poi_categories: PoiCategoryColors,
+    /// The fill of a house number: `poi`'s appearance otherwise, two points
+    /// smaller and thin, in this grey, so a number reads as a detail of the
+    /// street and not as a place.
+    pub address_fill_color: Float3,
 }
 
 impl Default for LabelStyles {
@@ -256,6 +266,7 @@ impl Default for LabelStyles {
                 ..LabelAppearance::new([0.45, 0.45, 0.46], white, 0.1, 11.0, LabelFontWeight::Thin)
             },
             poi_categories: PoiCategoryColors::default(),
+            address_fill_color: [0.45, 0.45, 0.47],
         }
     }
 }
@@ -1174,12 +1185,16 @@ impl ProtomapsBasemapTheme {
         self.apply(|theme| update(&mut theme.route_shields))
     }
 
-    /// FNV-1a over every palette component so a recolor changes disk-cache
-    /// identity. A negative zero hashes as zero, so two themes that compare
-    /// equal hash alike.
+    /// FNV-1a over everything of the theme the prepared tiles are made by,
+    /// so a change of it changes their disk-cache identity. The colours of
+    /// the fills, the lines and the buildings are not part of it: they are
+    /// the palette's (`BasemapColor`), which the frame reads, so a recolour
+    /// of them draws from the tiles already prepared. The labels' colours
+    /// are baked into the tiles and are part of it. A negative zero hashes
+    /// as zero, so two themes that compare equal hash alike.
     pub fn cache_fingerprint(&self) -> u32 {
         let mut hash: u64 = 1469598103934665603;
-        for value in self.palette_components() {
+        for value in self.fingerprint_components() {
             let bits = if value == 0.0 { 0.0f32.to_bits() } else { value.to_bits() };
             for byte in bits.to_le_bytes() {
                 hash ^= byte as u64;
@@ -1190,11 +1205,9 @@ impl ProtomapsBasemapTheme {
         if folded == 0 { 1 } else { folded }
     }
 
-    fn palette_components(&self) -> Vec<f32> {
+    fn fingerprint_components(&self) -> Vec<f32> {
         let mut out: Vec<f32> = Vec::with_capacity(1024);
         fn add_appearance(out: &mut Vec<f32>, appearance: &LabelAppearance) {
-            out.extend(appearance.fill_color);
-            out.extend(appearance.stroke_color);
             out.extend([
                 appearance.halo_em,
                 appearance.size_points,
@@ -1206,67 +1219,21 @@ impl ProtomapsBasemapTheme {
                 appearance.halo_softness,
             ]);
         }
-        fn add_layers(out: &mut Vec<f32>, layers: &LayerStyles) {
-            for color in [
-                layers.land,
-                layers.water,
-                layers.wood,
-                layers.grass,
-                layers.farmland,
-                layers.ice,
-                layers.sand,
-                layers.wetland,
-                layers.park,
-                layers.residential,
-                layers.industrial,
-                layers.boundary,
-                layers.aeroway,
-                layers.roads.motorway,
-                layers.roads.trunk,
-                layers.roads.primary,
-                layers.roads.secondary,
-                layers.roads.tertiary,
-                layers.roads.minor,
-                layers.roads.service,
-                layers.roads.path,
-                layers.roads.rail,
-                layers.roads.casing,
-                layers.roads.marking,
-            ] {
-                out.extend(color);
-            }
-            // The biomes are baked into the overview zooms' tiles, and the
-            // zoom they stop at decides which tiles carry them at all.
-            for color in layers.biomes.colors() {
-                out.extend(color);
-            }
-            out.push(layers.biomes.maximum_tile_zoom as f32);
-            out.push(layers.biomes.cover_minimum_tile_zoom as f32);
-            out.push(layers.biomes.cover_fade_in_zooms);
-            // The overview's road network, baked into the same tiles.
-            out.extend(layers.overview_roads.major);
-            out.extend(layers.overview_roads.minor);
-            out.extend([
-                layers.overview_roads.major_width_points,
-                layers.overview_roads.minor_width_points,
-                layers.overview_roads.major_maximum_rank as f32,
-                layers.overview_roads.maximum_tile_zoom as f32,
-            ]);
-            // The trees are placed at parse time over the fills that grow
-            // them.
-            out.extend(layers.trees.fingerprint_components());
-        }
-        add_layers(&mut out, &self.layers);
-        // The globe's palette is baked into the same tiles as the colours
-        // the ground wears on the sphere, none where the theme has none.
-        match &self.globe_layers {
-            Some(globe) => {
-                out.push(1.0);
-                add_layers(&mut out, globe);
-            }
-            None => out.push(0.0),
-        }
-        out.extend(self.features.building_fill_color);
+        let layers = &self.layers;
+        // The zoom the biomes stop at decides which tiles carry them at
+        // all, and the cover zoom which tiles draw the cover over them.
+        out.push(layers.biomes.maximum_tile_zoom as f32);
+        out.push(layers.biomes.cover_minimum_tile_zoom as f32);
+        out.push(layers.biomes.cover_fade_in_zooms);
+        // The overview's road network, baked into the same tiles.
+        out.extend([
+            layers.overview_roads.major_width_points,
+            layers.overview_roads.minor_width_points,
+            layers.overview_roads.major_maximum_rank as f32,
+            layers.overview_roads.maximum_tile_zoom as f32,
+        ]);
+        // The trees are placed at parse time over the fills that grow them.
+        out.extend(layers.trees.fingerprint_components());
         out.push(if self.features.building_extrusion { 1.0 } else { 0.0 });
         out.push(if self.features.labels_stand_on_roofs { 1.0 } else { 0.0 });
         out.push(self.features.building_edge_radius);
@@ -1276,22 +1243,8 @@ impl ProtomapsBasemapTheme {
         {
             add_appearance(&mut out, appearance);
         }
-        for color in labels.poi_categories.colors() {
-            out.extend(color);
-        }
-        // The globe's labels are baked into the tiles as the colours a name
-        // wears on the sphere, none where the theme has none.
-        match &self.globe_labels {
-            Some(globe) => {
-                out.push(1.0);
-                for appearance in
-                    [&globe.city, &globe.town, &globe.district, &globe.country, &globe.region, &globe.poi, &globe.water, &globe.road]
-                {
-                    add_appearance(&mut out, appearance);
-                }
-            }
-            None => out.push(0.0),
-        }
+        // The labels' colours, the POIs' plates, the house numbers' and the
+        // globe's labels are the palette's, read by the frame.
         // Not palette values, but they change which labels are drawn, so
         // they must participate in the disk-cache identity.
         let visibility = &self.label_visibility;
@@ -1320,7 +1273,6 @@ impl ProtomapsBasemapTheme {
         out.extend(metrics.symbol_width_points.all());
         out.extend(metrics.overview_width_points.all());
         out.extend([metrics.overview_zoom, metrics.symbol_zoom, metrics.overview_opacity]);
-        out.push(metrics.globe_opacity);
         out.push(metrics.world_lock_zoom);
         out.push(if metrics.draws_casing { 1.0 } else { 0.0 });
         out.extend(metrics.minimum_tile_zoom.all().map(|value| value as f32));

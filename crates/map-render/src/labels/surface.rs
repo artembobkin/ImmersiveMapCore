@@ -16,7 +16,7 @@ use map_style::style::{LabelFontWeight, LabelOpacity};
 use tile_parse::prepared_labels::SurfaceLabelRecord;
 
 use super::atlases::LabelAtlases;
-use super::screen::{SharedLabelSources, color_at_handover};
+use super::screen::{SharedLabelSources, palette_rgb};
 use super::tile_labels::{LABEL_VERTEX_BYTES, TileLabels};
 use crate::frame::{FrameContext, FrameFormats, RenderSubsystem};
 use crate::globe;
@@ -277,7 +277,6 @@ impl RenderSubsystem for SurfaceLabelSubsystem {
         };
         let viewport_height_points = f64::from(context.draw_height) / context.pixels_per_point.max(1.0);
         let screen_points = tile_screen_points(viewport_height_points, presentation.flat.render_map_size / presentation.zoom_scale);
-        let handover = if flat { 1.0 } else { context.globe_handover };
         let opacity = self.label_opacity.frame(context.planning_zoom);
         // Every halo first, then every fill: where two names cross, the halo of one never covers the letters of the other.
         for halo in [true, false] {
@@ -301,9 +300,9 @@ impl RenderSubsystem for SurfaceLabelSubsystem {
                     f[..4].copy_from_slice(&globe::surface_tile(tile.z, tile.x, tile.y));
                 }
                 let alpha = opacity.opacity(style);
-                f[4..7].copy_from_slice(&color_at_handover(style.sphere_fill_color, style.fill_color, handover));
+                f[4..7].copy_from_slice(&palette_rgb(context.palette, style.fill_color));
                 f[7] = alpha;
-                f[8..11].copy_from_slice(&color_at_handover(style.sphere_stroke_color, style.stroke_color, handover));
+                f[8..11].copy_from_slice(&palette_rgb(context.palette, style.stroke_color));
                 f[11] = alpha;
                 f[12] = halo_texels as f32;
                 f[13] = if halo { 1.0 } else { 0.0 };
@@ -354,7 +353,7 @@ mod tests {
     use map_style::style::{LabelTextStyle, SurfaceLabelPlacement};
 
     fn record(key: u64, minimum_zoom: f64) -> SurfaceLabelRecord {
-        SurfaceLabelRecord { key, style: LabelTextStyle::new([0.0; 3], [1.0; 3], 0.1, 12.0, map_style::style::LabelFontWeight::Thin), placement: SurfaceLabelPlacement { minimum_zoom, ..SurfaceLabelPlacement::new(3.0) }, vertex_start: 0, vertex_count: 6 }
+        SurfaceLabelRecord { key, style: LabelTextStyle::new(map_style::style::Palette::id_of_style_color_at(0), map_style::style::Palette::id_of_style_color_at(1), 0.1, 12.0, map_style::style::LabelFontWeight::Thin), placement: SurfaceLabelPlacement { minimum_zoom, ..SurfaceLabelPlacement::new(3.0) }, vertex_start: 0, vertex_count: 6 }
     }
 
     #[test]

@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::style::LabelFontWeight;
+use crate::style::{ColorId, LabelFontWeight};
 use crate::Float3;
 
 /// The outline of a route sign.
@@ -30,19 +30,25 @@ impl RouteShieldShape {
 }
 
 /// The sign a route number is drawn on: its outline, its colours and the
-/// colour of the number. The shapes are drawn by the shader from their
-/// distance fields, so a sign costs one quad and no image, at any size.
+/// colour of the number, the colours of the kind `C`. The shapes are drawn
+/// by the shader from their distance fields, so a sign costs one quad and
+/// no image, at any size.
+///
+/// A sign a road carries names its colours in the style's palette
+/// (`RouteShieldAppearance`, `C` a `ColorId`), which the frame reads, so a
+/// recolour shows at once. A theme states them as RGB in 0...1
+/// (`RouteShieldLook`), and its style puts them in its palette.
 ///
 /// Built with `new` and the chained setters, which hold every value to its
-/// range the way the engine's initializer does. Deserialization goes
-/// through the same setters.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", from = "RouteShieldAppearanceRepr")]
-pub struct RouteShieldAppearance {
+/// range the way the engine's initializer does. Deserialization of a look
+/// goes through the same setters.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RouteShieldSign<C> {
     pub shape: RouteShieldShape,
-    pub fill_color: Float3,
-    pub text_color: Float3,
-    pub border_color: Float3,
+    pub fill_color: C,
+    pub text_color: C,
+    pub border_color: C,
     /// The width of the border inside the outline, as a fraction of the em.
     /// Zero draws none.
     pub border_em: f32,
@@ -55,17 +61,30 @@ pub struct RouteShieldAppearance {
     /// A band across the top of the sign in its own colour (the red crown
     /// of an Interstate sign), `None` for a sign in one colour. The number
     /// sits in the part below it.
-    pub header_color: Option<Float3>,
+    pub header_color: Option<C>,
     /// The band's height as a fraction of the sign's.
     pub header_fraction: f32,
 }
 
-impl RouteShieldAppearance {
+/// The sign as a road carries it: its colours are colours of the style's
+/// palette (`Palette`).
+pub type RouteShieldAppearance = RouteShieldSign<ColorId>;
+
+/// The sign as a theme states it: its colours are RGB in 0...1.
+pub type RouteShieldLook = RouteShieldSign<Float3>;
+
+impl<'de> Deserialize<'de> for RouteShieldLook {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        RouteShieldAppearanceRepr::deserialize(deserializer).map(Into::into)
+    }
+}
+
+impl<C: Copy> RouteShieldSign<C> {
     /// A rectangular plate of a colour with a number of a colour, its
     /// border the plate's own colour and of no width, corners of a fifth of
     /// the em, a padding of 0.35 em, no band.
-    pub fn new(fill_color: Float3, text_color: Float3) -> Self {
-        RouteShieldAppearance {
+    pub fn new(fill_color: C, text_color: C) -> Self {
+        RouteShieldSign {
             shape: RouteShieldShape::Rectangle,
             fill_color,
             text_color,
@@ -84,7 +103,7 @@ impl RouteShieldAppearance {
     }
 
     /// The border's colour and width in ems, the width not below zero.
-    pub fn border(mut self, color: Float3, width_em: f32) -> Self {
+    pub fn border(mut self, color: C, width_em: f32) -> Self {
         self.border_color = color;
         self.border_em = width_em.max(0.0);
         self
@@ -100,7 +119,7 @@ impl RouteShieldAppearance {
         self
     }
 
-    pub fn header(mut self, color: Option<Float3>) -> Self {
+    pub fn header(mut self, color: Option<C>) -> Self {
         self.header_color = color;
         self
     }
@@ -143,9 +162,9 @@ fn default_header_fraction() -> f32 {
     0.25
 }
 
-impl From<RouteShieldAppearanceRepr> for RouteShieldAppearance {
+impl From<RouteShieldAppearanceRepr> for RouteShieldLook {
     fn from(repr: RouteShieldAppearanceRepr) -> Self {
-        RouteShieldAppearance::new(repr.fill_color, repr.text_color)
+        RouteShieldLook::new(repr.fill_color, repr.text_color)
             .shape(repr.shape)
             .border(repr.border_color.unwrap_or(repr.fill_color), repr.border_em)
             .corner_radius_em(repr.corner_radius_em)

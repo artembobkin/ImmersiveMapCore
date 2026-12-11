@@ -85,7 +85,7 @@ impl TileMvtParser {
     fn readers(&self) -> Readers<'_> {
         Readers {
             labels: LabelFeatureReader::new(&self.decisions, &self.style),
-            lines: LineFeatureReader::new(&self.decisions, &self.options),
+            lines: LineFeatureReader::new(&self.decisions, &self.options, &self.style.palette),
             ground: GroundFeatureReader::new(&self.style),
             buildings: BuildingFeatureReader::new(&self.options),
             trees: TreeFeatureReader::new(&self.options),
@@ -199,7 +199,7 @@ impl TileMvtParser {
         let polygons = layer.geometry.polygons(&f.feature);
         match &f.style {
             FeatureStyle::Fill(fill) => {
-                result.register_style(BakedStyle::from_fill(fill), fill.key, LinePlacement::Ground);
+                result.register_style(BakedStyle::from_fill(fill, &self.style.palette), fill.key, LinePlacement::Ground);
                 r.trees.collect_fill(&polygons, fill, tile, result);
                 // A fill the flattening takes stays an outline. A fill drawn
                 // among the ground lines is tessellated like a ribbon.
@@ -224,7 +224,7 @@ impl TileMvtParser {
                 }
             }
             FeatureStyle::Extrusion(extrusion) => {
-                result.register_style(BakedStyle::from_extrusion(extrusion), extrusion.key, LinePlacement::Ground);
+                result.register_style(BakedStyle::from_extrusion(extrusion, &self.style.palette), extrusion.key, LinePlacement::Ground);
                 let building = f.facts.building();
                 let info = r.buildings.extrusion(f.id(), building, extrusion, &polygons, parts, tile);
                 // Every outline, raised or not: a label can name an outline whose volume is its parts.
@@ -270,7 +270,7 @@ impl TileMvtParser {
     /// Polygons filled with a stroke's colour. On a ground the flattening
     /// takes they stay outlines. The bridge overlay is never flattened.
     fn append_ground_polygons(&self, polygons: &[Polygon], pass: &LinePass, placement: LinePlacement, tile: Tile, parse: &mut ParsePolygon, result: &mut ReadingStageResult) {
-        result.register_style(BakedStyle::from_pass(pass), pass.key, placement);
+        result.register_style(BakedStyle::from_pass(pass, &self.style.palette), pass.key, placement);
         let as_outline = placement == LinePlacement::Ground && self.options.flattens_ground(tile.z);
         for polygon in polygons {
             if as_outline {

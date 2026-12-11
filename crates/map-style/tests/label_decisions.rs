@@ -20,7 +20,7 @@ use map_style::adaptation::{
 use map_style::schema::default::ProtomapsBasemapSchema;
 use map_style::schema::{Feature, FeatureFacts, FeatureGeometry, LabelFacts, TileSchema};
 use map_style::style::{
-    BasicVectorTileStyle, FeatureStyle, FeatureStyleContext, LabelFontWeight, LabelTextStyle, MapStyle, PointLabelOptions,
+    BasicVectorTileStyle, FeatureStyle, FeatureStyleContext, LabelFontWeight, LabelTextStyle, MapStyle, Palette, PointLabelOptions,
     VectorTileMapStyle, VectorTileStyle,
 };
 use map_style::support::{LabelFallbackPolicy, LabelLanguage, Tile};
@@ -200,7 +200,7 @@ fn the_decisions_build_a_text_label_compatible_decision() {
 fn the_decisions_answer_for_roads_signs_and_synthesized_names() {
     let decisions = TileLabelDecisions::new(&default_style(), GlyphCoverage::legacy_atlas_for_tests(), &LabelLanguage::english(), INTERNATIONAL);
     let road = label(&[("name", s("улица Щепкина"))]);
-    let capitals = LabelTextStyle { uppercased: true, ..LabelTextStyle::new([0.0; 3], [1.0; 3], 0.1, 11.0, LabelFontWeight::Thin) };
+    let capitals = LabelTextStyle { uppercased: true, ..LabelTextStyle::new(Palette::id_of_style_color_at(0), Palette::id_of_style_color_at(1), 0.1, 11.0, LabelFontWeight::Thin) };
     assert_eq!(decisions.road_label_text(Some(&road), Some(&capitals)).as_deref(), Some("SHCHEPKINA STREET"));
     assert_eq!(decisions.road_label_text(None, Some(&capitals)), None);
     assert_eq!(decisions.road_label_text(Some(&road), None), None);
@@ -388,7 +388,7 @@ impl VectorTileStyle for CustomLabelTestStyle {
     }
 
     fn make_style(&self, feature: &FeatureStyleContext<'_>) -> FeatureStyle {
-        let text = LabelTextStyle::new([0.1, 0.1, 0.1], [1.0, 1.0, 1.0], 0.15, 12.0, LabelFontWeight::Thin);
+        let text = LabelTextStyle::new(Palette::id_of_style_color_at(0), Palette::id_of_style_color_at(1), 0.15, 12.0, LabelFontWeight::Thin);
         match feature.layer_name {
             "custom_label" => FeatureStyle::point_label(70, text, PointLabelOptions { rank: 7, collision_rank: Some(70), ..PointLabelOptions::default() }),
             "address_label" => FeatureStyle::point_label(71, text, PointLabelOptions { rank: 100, ..PointLabelOptions::default() }),

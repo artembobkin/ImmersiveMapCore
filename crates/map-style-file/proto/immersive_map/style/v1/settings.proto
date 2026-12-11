@@ -443,6 +443,10 @@ message LabelStyles {
   // The plates of the POI icons, one colour per category of place
   // (`PoiCategoryColors`). A POI of no category wears `poi`'s fill.
   optional PoiCategoryColors poi_categories = 9;
+  // The fill of a house number: `poi`'s appearance otherwise, two points
+  // smaller and thin, in this grey, so a number reads as a detail of the
+  // street and not as a place.
+  optional Rgb address_fill_color = 10;
 }
 
 message LabelAppearance {

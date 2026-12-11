@@ -278,6 +278,8 @@ pub struct MapEngine {
     /// The names painted on the map, beside them where the device builds their pipelines.
     surface_labels: Option<SurfaceLabelSubsystem>,
     style: TileStyle,
+    /// The style's palette, resolved for each frame.
+    palette: map_style::style::Palette,
     tile_grid: TileGridSubsystem,
     show_tile_grid: bool,
     /// The debug colour of ground no tile covers, `set_uncovered_color`.
@@ -421,7 +423,7 @@ impl MapEngine {
         let mut camera = CameraStateController::new(CameraSettings::default());
         // Moscow's centre, as the engine's other ports start.
         camera.set_camera_position(55.751244, 37.618423, 12.0, 0.0, 0.0).expect("a position within the map");
-        MapEngine { gpu, target, frame_engine: FrameEngine::new(formats), flat_tiles, screen_labels, surface_labels, style: TileStyle::Day, tile_grid, show_tile_grid: false, uncovered_color: None, starfield, horizon, scene, map_color, started: std::time::Instant::now(), fixed_time: None, frame_number: 0, camera, view: FrameView::new(), settings: view_settings(), width: width.max(1), height: height.max(1), pixels_per_point: pixels_per_point.max(0.1), flight: CameraFlightAnimator::default(), pan_inertia: PanInertia::new(PanInertiaConfiguration::from_settings(&CameraSettings::default())), attribution: tiles.resolved_attribution() }
+        MapEngine { gpu, target, frame_engine: FrameEngine::new(formats), flat_tiles, screen_labels, surface_labels, style: TileStyle::Day, palette: crate::tiles::subsystem::style_palette(TileStyle::Day), tile_grid, show_tile_grid: false, uncovered_color: None, starfield, horizon, scene, map_color, started: std::time::Instant::now(), fixed_time: None, frame_number: 0, camera, view: FrameView::new(), settings: view_settings(), width: width.max(1), height: height.max(1), pixels_per_point: pixels_per_point.max(0.1), flight: CameraFlightAnimator::default(), pan_inertia: PanInertia::new(PanInertiaConfiguration::from_settings(&CameraSettings::default())), attribution: tiles.resolved_attribution() }
     }
 
     /// Whether the map has its labels: the host shipped their images and
@@ -476,6 +478,7 @@ impl MapEngine {
     pub fn set_night(&mut self, night: bool) {
         self.style = if night { TileStyle::Night } else { TileStyle::Day };
         self.flat_tiles.set_style(self.style);
+        self.palette = crate::tiles::subsystem::style_palette(self.style);
         if let Some(labels) = &mut self.screen_labels {
             labels.set_label_opacity(crate::tiles::loader::label_opacity(self.style));
         }
@@ -749,6 +752,7 @@ impl MapEngine {
         let projection_view = matrix::multiply(&RenderCamera::gpu_clip_depth_adjustment(), &view.camera.projection_view).map(|value| value as f32);
         self.frame_number += 1;
         let globe_handover = self.settings.presentation.air_handover(view.presentation.globe.transition);
+        let ground_handover = if view.presentation.surface_mode == map_camera::SurfaceMode::Spherical { self.settings.presentation.air_handover(view.presentation.transition) } else { 1.0 };
         let time_seconds = self.fixed_time.unwrap_or_else(|| self.started.elapsed().as_secs_f64());
         let latitude = map_geo::projection::latitude_from_normalized_world_y(view.presentation.camera_state.center_world_mercator[1]);
         let ground_fog = ground_fog::resolve(&GroundFogInput {
@@ -761,7 +765,10 @@ impl MapEngine {
             zoom: self.camera.planning_zoom(),
         });
         let building_fog = if self.scene.ground_fog.veils_buildings { ground_fog } else { ground_fog::GroundFogUniform::DISABLED };
-        let context = FrameContext { frame_number: self.frame_number, draw_width: self.width, draw_height: self.height, pixels_per_point: self.pixels_per_point, planning_zoom: self.camera.planning_zoom(), view: &view, projection_view, globe_handover, time_seconds, ground_fog, building_fog };
+        // The palette: the globe's look handed over to the plane's (1 on the
+        // plane), a look switched at a camera zoom read at the planning zoom.
+        let palette = self.palette.resolve_frame(ground_handover as f32, self.camera.planning_zoom() as f32);
+        let context = FrameContext { frame_number: self.frame_number, draw_width: self.width, draw_height: self.height, pixels_per_point: self.pixels_per_point, planning_zoom: self.camera.planning_zoom(), view: &view, projection_view, globe_handover, ground_handover, palette: &palette, time_seconds, ground_fog, building_fog };
         let setup = FrameSetup { availability: availability(view.presentation.surface_mode), clear_color: frame_clear_color(globe_handover, &self.scene.space, self.uncovered_color.unwrap_or(self.map_color)) };
         // Labels off, no label work at all: the tiles parsed again without them land in their time.
         let labels_enabled = self.flat_tiles.label_settings().is_enabled;

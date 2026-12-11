@@ -155,6 +155,18 @@ fn cap_colors(style: TileStyle) -> [[f32; 4]; 2] {
     [opaque(base.north_cap), opaque(base.south_cap)]
 }
 
+/// The style's palette: the colours its tiles and labels name by place,
+/// resolved for each frame (`TilePaletteRenderSubsystem`).
+pub fn style_palette(style: TileStyle) -> map_style::style::Palette {
+    use map_style::style::AnyMapStyle;
+    use map_style::style::default::ProtomapsBasemapMapStyle;
+    let map_style = match style {
+        TileStyle::Day => ProtomapsBasemapMapStyle::default(),
+        TileStyle::Night => ProtomapsBasemapMapStyle::night(),
+    };
+    AnyMapStyle::new(&map_style).palette().clone()
+}
+
 /// A tile's grid on the GPU (`RasterTileGridMesh`).
 struct GridMesh {
     vertices: wgpu::Buffer,
@@ -273,6 +285,8 @@ pub struct FlatTilesSubsystem {
     /// The polar caps, north and south, and their colours.
     caps: [GridMesh; 2],
     cap_colors: [[f32; 4]; 2],
+    /// The buffer the frame's palette is written to.
+    palette_buffer: wgpu::Buffer,
     /// Whether the plane's horizon backdrop is laid (off for the debug view of uncovered ground).
     lays_backdrop: bool,
     /// Whether the far rings' targets are drawn (off: the debug measure of what they cost).
@@ -446,6 +460,13 @@ impl FlatTilesSubsystem {
         fn buffer(binding: u32, buffer: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
             wgpu::BindGroupEntry { binding, resource: buffer.as_entire_binding() }
         }
+        // The frame's palette, written each frame in `update`.
+        let palette_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("tile palette"),
+            size: pipelines::PALETTE_CAPACITY as u64 * pipelines::PALETTE_COLOR_BYTES,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let frame_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("tile frame"),
             layout: &pipelines.frame_layout,
@@ -459,6 +480,7 @@ impl FlatTilesSubsystem {
                 wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::Sampler(&linear) },
                 wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(&shadow_map) },
                 wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::Sampler(&comparison) },
+                buffer(9, &palette_buffer),
             ],
         });
         // The relief's empty group (`GroundReliefGpu.bindEmpty`): every class's layout carries it.
@@ -508,6 +530,7 @@ impl FlatTilesSubsystem {
                 wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(&comparison) },
                 buffer(5, &fog_buffer),
                 buffer(6, &tree_frame_buffer),
+                buffer(7, &palette_buffer),
             ],
         });
         let no_lifts = device.create_buffer(&wgpu::BufferDescriptor { label: Some("building lifts empty"), size: 4, usage: wgpu::BufferUsages::STORAGE, mapped_at_creation: false });
@@ -530,6 +553,7 @@ impl FlatTilesSubsystem {
             grids: HashMap::new(),
             caps,
             cap_colors: cap_colors(TileStyle::Day),
+            palette_buffer,
             lays_backdrop: true,
             draws_far_rings: true,
             cap_records: None,
@@ -1287,6 +1311,9 @@ impl RenderSubsystem for FlatTilesSubsystem {
         let light = GlobeLight::resolve(&light_settings, globe::sun_world_direction(&light_settings, &globe_uniform), presentation.surface_mode, presentation.transition, presentation.camera_state.zoom);
         let constants = GlobeFrameConstants::new(&globe_uniform, &gpu_camera);
         queue.write_buffer(&self.globe_buffer, 0, &globe::globe_frame_bytes(&globe_uniform, &constants, &light, context.globe_handover));
+        // The frame's palette, as the labels read it too.
+        let colors = &context.palette[..context.palette.len().min(pipelines::PALETTE_CAPACITY * map_style::style::Palette::FRAME_FLOATS_PER_COLOR)];
+        queue.write_buffer(&self.palette_buffer, 0, &colors.iter().flat_map(|value| value.to_le_bytes()).collect::<Vec<u8>>());
         let fade = overview_fade(context.pixels_per_point, context.planning_zoom, context.draw_width as f64, context.draw_height as f64, &view.camera.projection_view);
         queue.write_buffer(&self.overview_fade_buffer, 0, &fade.iter().flat_map(|value| value.to_le_bytes()).collect::<Vec<u8>>());
         if self.records.len() as u64 > self.draws_buffer.size() {
