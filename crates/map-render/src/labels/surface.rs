@@ -169,6 +169,8 @@ impl SurfaceLabelSubsystem {
             color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::SrcAlpha, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add },
             alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add },
         };
+        // The field the text atlas keeps: the baked atlases' four channels, or the system's glyphs' one.
+        let constants = atlases.field.surface_constants();
         let pipelines = crate::gpu::built_or_refused(device, || {
             let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("surface labels"), source: wgpu::ShaderSource::Wgsl(code.into()) });
             let make = |label: &str, vertex: &str| {
@@ -178,7 +180,7 @@ impl SurfaceLabelSubsystem {
                     vertex: wgpu::VertexState {
                         module: &module,
                         entry_point: Some(vertex),
-                        compilation_options: Default::default(),
+                        compilation_options: wgpu::PipelineCompilationOptions { constants: &constants, ..Default::default() },
                         buffers: &[Some(wgpu::VertexBufferLayout { array_stride: LABEL_VERTEX_BYTES, step_mode: wgpu::VertexStepMode::Vertex, attributes: &attributes })],
                     },
                     // Every glyph is counter-clockwise in render space and no surface's projection mirrors: culling the back faces removes the far side of the planet.
@@ -189,7 +191,7 @@ impl SurfaceLabelSubsystem {
                     fragment: Some(wgpu::FragmentState {
                         module: &module,
                         entry_point: Some("surfaceLabelFragment"),
-                        compilation_options: Default::default(),
+                        compilation_options: wgpu::PipelineCompilationOptions { constants: &constants, ..Default::default() },
                         targets: &[Some(wgpu::ColorTargetState { format: formats.color, blend: Some(blend), write_mask: wgpu::ColorWrites::ALL })],
                     }),
                     multiview_mask: None,
@@ -206,8 +208,7 @@ impl SurfaceLabelSubsystem {
             })
         };
         let atlas_groups = [atlas_group(&atlases.text, "surface label atlas bold"), atlas_group(&atlases.thin_text, "surface label atlas thin")];
-        let layout_metrics = text_layout::bundled();
-        let em_texels = [LabelFontWeight::Bold, LabelFontWeight::Thin].map(|weight| layout_metrics.atlas_em_texels(weight));
+        let em_texels = atlases.field.em_texels;
         let buffer = draw_buffer(device, 64 * SURFACE_LABEL_DRAW_BYTES);
         let group = draw_group(device, &draw_layout, &buffer);
         Ok(SurfaceLabelSubsystem {

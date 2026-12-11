@@ -12,6 +12,8 @@
 use std::io::Cursor;
 use std::sync::Arc;
 
+use super::system_glyphs::SystemGlyphAtlas;
+
 /// The files of the label images, as a host ships them.
 #[derive(Clone, PartialEq)]
 pub struct LabelImages {
@@ -56,25 +58,65 @@ pub fn decode_webp(bytes: &[u8]) -> Result<RgbaImage, String> {
     Ok(RgbaImage { width, height, pixels })
 }
 
+/// What the text pipelines need to know of the field the text atlases keep.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GlyphField {
+    /// Atlas texels per em, bold then thin.
+    pub em_texels: [f64; 2],
+    /// The width of the distance field's range, in atlas texels.
+    pub distance_range: f64,
+    /// 4 for the baked atlases' fields, 1 for the system's glyphs'.
+    pub channels: u32,
+}
+
+impl GlyphField {
+    /// The field of the layout's source.
+    pub fn of(layout: &text_layout::TextLayout, channels: u32) -> GlyphField {
+        use map_style::style::LabelFontWeight;
+        let geometry = layout.source().atlas_geometry(LabelFontWeight::Bold);
+        GlyphField { em_texels: [LabelFontWeight::Bold, LabelFontWeight::Thin].map(|weight| layout.atlas_em_texels(weight)), distance_range: f64::from(geometry.distance_range), channels }
+    }
+
+    /// The text shaders' override constants (`label-text.wgsl`).
+    pub fn label_constants(&self) -> [(&'static str, f64); 2] {
+        [("kLabelDistanceRange", self.distance_range), ("kLabelFieldChannels", f64::from(self.channels))]
+    }
+
+    /// The same for the names painted on the map (`surface-label.wgsl`).
+    pub fn surface_constants(&self) -> [(&'static str, f64); 2] {
+        [("kSurfaceLabelDistanceRange", self.distance_range), ("kSurfaceLabelFieldChannels", f64::from(self.channels))]
+    }
+}
+
 /// The label images on the GPU.
 pub struct LabelAtlases {
+    /// The bold text's atlas: the baked one, or the system's glyphs', which both weights share.
     pub text: wgpu::TextureView,
     pub thin_text: wgpu::TextureView,
     pub poi_sprites: wgpu::TextureView,
     pub sampler: wgpu::Sampler,
+    pub field: GlyphField,
 }
 
 impl LabelAtlases {
     /// Decodes the images, each on its own thread (about 50 ms an atlas on
     /// a desktop, all before the first frame), and uploads them; an image
-    /// that does not decode fails them all.
-    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, images: &LabelImages) -> Result<LabelAtlases, String> {
-        let named = [("label text atlas", &images.text_atlas), ("label thin text atlas", &images.thin_text_atlas), ("label POI sprites", &images.poi_sprites)];
-        let decoded: Vec<Result<RgbaImage, String>> = std::thread::scope(|scope| {
+    /// that does not decode fails them all. With the system's glyphs
+    /// (`system`) the text is drawn from their atlas, and the baked text
+    /// atlases are neither decoded nor uploaded.
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, images: &LabelImages, system: Option<&SystemGlyphAtlas>) -> Result<LabelAtlases, String> {
+        let mut named = vec![("label POI sprites", &images.poi_sprites)];
+        if system.is_none() {
+            named.extend([("label text atlas", &images.text_atlas), ("label thin text atlas", &images.thin_text_atlas)]);
+        }
+        let mut decoded: Vec<Result<RgbaImage, String>> = std::thread::scope(|scope| {
             let threads: Vec<_> = named.iter().map(|(name, bytes)| scope.spawn(move || decode_webp(bytes).map_err(|why| format!("{name}: {why}")))).collect();
-            threads.into_iter().map(|thread| thread.join().unwrap_or_else(|_| Err("the decoder panicked".to_owned()))).collect()
-        });
-        let [text, thin_text, poi_sprites]: [Result<RgbaImage, String>; 3] = decoded.try_into().map_err(|_| "three images".to_owned())?;
+            threads.into_iter().map(|thread| thread.join().unwrap_or_else(|_| Err("the decoder panicked".to_owned()))).collect::<Vec<_>>()
+        })
+        .into_iter()
+        .rev()
+        .collect();
+        let poi_sprites = decoded.pop().ok_or("the POI sprites")?;
         let upload = |name: &str, image: RgbaImage| -> wgpu::TextureView {
             let size = wgpu::Extent3d { width: image.width, height: image.height, depth_or_array_layers: 1 };
             let texture = device.create_texture(&wgpu::TextureDescriptor {
@@ -95,11 +137,21 @@ impl LabelAtlases {
             );
             texture.create_view(&wgpu::TextureViewDescriptor::default())
         };
+        let poi_sprites = upload(named[0].0, poi_sprites?);
+        let (text, thin_text, field) = match system {
+            Some(system) => (system.view().clone(), system.view().clone(), GlyphField::of(&system.layout(), 1)),
+            None => {
+                let text = upload(named[1].0, decoded.pop().ok_or("the text atlas")??);
+                let thin_text = upload(named[2].0, decoded.pop().ok_or("the thin text atlas")??);
+                (text, thin_text, GlyphField::of(&text_layout::bundled(), 4))
+            }
+        };
         Ok(LabelAtlases {
-            text: upload(named[0].0, text?),
-            thin_text: upload(named[1].0, thin_text?),
-            poi_sprites: upload(named[2].0, poi_sprites?),
+            text,
+            thin_text,
+            poi_sprites,
             sampler: device.create_sampler(&wgpu::SamplerDescriptor { label: Some("label atlas"), mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() }),
+            field,
         })
     }
 }

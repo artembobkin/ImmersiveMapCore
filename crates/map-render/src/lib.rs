@@ -25,6 +25,7 @@ mod tile_grid;
 pub mod tiles;
 
 pub use tiles::loader::LabelSettings;
+pub use labels::system_glyphs::{GlyphChoice, GlyphHost, SystemFonts};
 pub use engine::{EngineError, FrameStats, MapEngine, OVERVIEW_CREDIT, OverviewSettings, TileArchiveLocation, TileSettings};
 pub use map_style::support::{LabelFallbackPolicy, LabelLanguage};
 pub use scene::{AtmosphereSettings, ExtrusionSettings, FogSettings, GroundFogSettings, SceneLightSettings, SceneSettings, SpaceSettings, StarfieldSettings, TreeSettings};

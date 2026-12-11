@@ -40,6 +40,7 @@ use map_style::support::{LabelFallbackPolicy, LabelLanguage};
 use tile_parse::options::TileParseOptions;
 use tile_parse::parser::TileMvtParser;
 use tile_parse::unification::TileArenaMeta;
+use text_layout::TextLayout;
 
 use super::archive::{Archive, ArchiveError};
 use super::cache::DiskCache;
@@ -134,8 +135,9 @@ struct Shared {
     cache_checked: std::sync::Once,
     /// The settings the workers parse with, with their revision, bumped at each change.
     settings: Mutex<(u64, ParseSettings)>,
-    /// Whether the labels can be laid out: the host shipped their images.
-    labels: bool,
+    /// The layout the labels are set with, `None` when they cannot be laid
+    /// out: the host shipped no images for them.
+    labels: Option<Arc<TextLayout>>,
     /// Tiles sent and not taken by `landed` yet: counted before a worker
     /// lets go of its tile, so `is_busy` never misses one in between.
     unclaimed: AtomicUsize,
@@ -148,18 +150,19 @@ pub struct TileLoader {
 }
 
 /// The parser a worker parses with: the built-in style in the settings'
-/// palette, with the labels the atlases carry the glyphs of in the
-/// settings' language when `labels` (the atlases are there) and the
-/// settings say, without the relief, which this port does not draw yet.
+/// palette, with the labels `labels` can set (the baked atlases' Latin and
+/// Cyrillic, or every script of the system's fonts) in the settings'
+/// language when there is a layout and the settings say, without the relief, which this port does not draw yet.
 /// The buildings are extruded from `buildings::MINIMUM_SOURCE_ZOOM`, and a
 /// tile coarser than `deepest_zoom`, the tileset's deepest, keeps them by
 /// quarters, its merged buildings standing as groups (the web's
 /// `buildingDeepestSourceZoom`). The trees stand from the buildings' zoom,
 /// as many a tile as the settings say.
-fn parser(settings: &ParseSettings, labels: bool, deepest_zoom: i32) -> TileMvtParser {
-    let labels = labels && settings.labels.is_enabled;
+fn parser(settings: &ParseSettings, text: Option<&Arc<TextLayout>>, deepest_zoom: i32) -> TileMvtParser {
+    let text = text.filter(|_| settings.labels.is_enabled);
+    let labels = text.is_some();
     let runtime = MapStyleRuntime::new(&AnyMapStyle::new(&settings.style));
-    let coverage = if labels { text_layout::bundled().glyph_coverage() } else { GlyphCoverage::new([]) };
+    let coverage = text.map_or_else(|| GlyphCoverage::new([]), |text| text.source().glyph_coverage());
     let decisions = TileLabelDecisions::new(runtime.style.as_ref(), coverage, &settings.labels.language, settings.labels.fallback_policy);
     let options = TileParseOptions {
         building_deepest_source_zoom: Some(deepest_zoom),
@@ -167,7 +170,7 @@ fn parser(settings: &ParseSettings, labels: bool, deepest_zoom: i32) -> TileMvtP
         tree_maximum_per_tile: settings.trees_maximum_per_tile.max(0),
         ..TileParseOptions::basic(labels, super::buildings::MINIMUM_SOURCE_ZOOM)
     };
-    TileMvtParser::new(runtime, decisions, options)
+    TileMvtParser::with_text_layout(runtime, decisions, options, text.cloned().unwrap_or_else(text_layout::bundled))
 }
 
 /// The tileset's deepest zoom: the source's, an archive's once its header is
@@ -245,7 +248,7 @@ pub fn merge_tiles(mut map: Vec<u8>, overview: &[u8]) -> Vec<u8> {
 fn work(shared: Arc<Shared>, landed: Sender<Landed>) {
     let (mut revision, mut settings) = shared.settings.lock().expect("not poisoned").clone();
     let mut deepest = deepest_zoom(&shared);
-    let mut parser = parser(&settings, shared.labels, deepest);
+    let mut parser = parser(&settings, shared.labels.as_ref(), deepest);
     loop {
         let tile = {
             let mut queue = shared.queue.lock().expect("not poisoned");
@@ -266,7 +269,7 @@ fn work(shared: Arc<Shared>, landed: Sender<Landed>) {
         if current != revision || deepest_zoom(&shared) != deepest {
             (revision, settings) = shared.settings.lock().expect("not poisoned").clone();
             deepest = deepest_zoom(&shared);
-            parser = self::parser(&settings, shared.labels, deepest);
+            parser = self::parser(&settings, shared.labels.as_ref(), deepest);
         }
         let started = std::time::Instant::now();
         let outcome = load(&shared, &parser, tile);
@@ -282,8 +285,9 @@ fn work(shared: Arc<Shared>, landed: Sender<Landed>) {
 impl TileLoader {
     /// A loader over a tile source, with the overview laid in and a disk cache
     /// when there are, on `threads` threads, parsing with `settings`, the
-    /// labels laid out when `labels` (their images are there) and the settings say.
-    pub fn new(source: TileSource, overview: Option<Archive>, cache: Option<DiskCache>, threads: usize, settings: ParseSettings, labels: bool) -> TileLoader {
+    /// labels set with `labels` when there is a layout (their images are
+    /// there) and the settings say.
+    pub fn new(source: TileSource, overview: Option<Archive>, cache: Option<DiskCache>, threads: usize, settings: ParseSettings, labels: Option<Arc<TextLayout>>) -> TileLoader {
         let shared = Arc::new(Shared {
             queue: Mutex::new(Queue { wanted: VecDeque::new(), taken: HashSet::new(), stop: false }),
             wake: Condvar::new(),

@@ -50,6 +50,7 @@ use crate::render_layer::{RenderPassAvailability, RenderSurfaceMode};
 use crate::ground_fog::{self, GroundFogInput};
 use crate::horizon::HorizonSubsystem;
 use crate::labels::atlases::{LabelAtlases, LabelImages};
+use crate::labels::system_glyphs::{GlyphChoice, SystemFonts, SystemGlyphAtlas};
 use crate::labels::screen::{ScreenLabelSubsystem, SharedLabelSources};
 use crate::labels::surface::SurfaceLabelSubsystem;
 use crate::scene::{SceneSettings, frame_clear_color};
@@ -138,6 +139,10 @@ pub struct TileSettings {
     /// labels: with them the tiles lay their labels out and the map draws
     /// the names and the POIs over itself.
     pub label_images: Option<LabelImages>,
+    /// Where the glyphs of the labels' text come from: the baked atlases of
+    /// `label_images`, or the host's fonts, every script the system has a
+    /// font for. The POI sprites come from `label_images` either way.
+    pub glyphs: GlyphChoice,
     /// The tile source's credit, which the badge shows with the overview's
     /// (`MapEngine::attribution`).
     pub attribution: Attribution,
@@ -154,6 +159,7 @@ impl std::fmt::Debug for TileSettings {
             .field("overview", &self.overview)
             .field("tree_model", &self.tree_model.as_ref().map(|bytes| format!("{} bytes", bytes.len())))
             .field("label_images", &self.label_images)
+            .field("glyphs", &self.glyphs)
             .field("attribution", &self.attribution)
             .finish()
     }
@@ -162,7 +168,7 @@ impl std::fmt::Debug for TileSettings {
 impl TileSettings {
     /// The hosted tiles, kept under `cache_dir`, with no overview.
     pub fn hosted(cache_dir: Option<std::path::PathBuf>) -> TileSettings {
-        TileSettings { archive: TileArchiveLocation::Addresses { template: HOSTED_TILE_TEMPLATE.to_owned(), max_zoom: HOSTED_MAX_ZOOM }, cache_dir, loader_threads: None, overview_archive: None, overview: OverviewSettings::default(), tree_model: None, label_images: None, attribution: hosted_attribution() }
+        TileSettings { archive: TileArchiveLocation::Addresses { template: HOSTED_TILE_TEMPLATE.to_owned(), max_zoom: HOSTED_MAX_ZOOM }, cache_dir, loader_threads: None, overview_archive: None, overview: OverviewSettings::default(), tree_model: None, label_images: None, glyphs: GlyphChoice::Baked, attribution: hosted_attribution() }
     }
 
     /// The same tiles with the overview the host ships laid in.
@@ -183,6 +189,15 @@ impl TileSettings {
         self
     }
 
+    /// The same tiles with their labels' text set and drawn with the host's
+    /// fonts, in every script the system has a font for, rather than from
+    /// the baked atlases. The labels still need their images
+    /// (`with_labels`), for the POI sprites.
+    pub fn with_system_glyphs(mut self, fonts: std::sync::Arc<dyn SystemFonts>) -> TileSettings {
+        self.glyphs = GlyphChoice::System(fonts);
+        self
+    }
+
     /// Whether the overview is laid into the tiles: shipped and enabled.
     pub fn lays_overview(&self) -> bool {
         self.overview.is_enabled && self.overview_archive.is_some()
@@ -199,8 +214,8 @@ impl TileSettings {
         self.attribution.appending(AttributionCredit::in_zooms(OVERVIEW_CREDIT, 0.0..self.overview.credit_maximum_zoom))
     }
 
-    /// The tiles' loader, the labels laid out when `labels` says.
-    fn loader(&self, labels: bool) -> TileLoader {
+    /// The tiles' loader, the labels set with `labels` when there is a layout.
+    fn loader(&self, labels: Option<std::sync::Arc<text_layout::TextLayout>>) -> TileLoader {
         let source = match &self.archive {
             TileArchiveLocation::Addresses { template, max_zoom } => TileSource::Addresses(TileAddresses::new(template.clone(), *max_zoom)),
             TileArchiveLocation::Url(url) => TileSource::Archive(Box::new(Archive::new(Box::new(HttpRanges::new(url.clone()))))),
@@ -401,12 +416,21 @@ impl MapEngine {
     fn new(gpu: GpuContext, target: Target, format: wgpu::TextureFormat, width: u32, height: u32, pixels_per_point: f64, tiles: &TileSettings) -> MapEngine {
         let formats = FrameFormats { color: format, world_depth_stencil: gpu.capabilities.depth_stencil_format(), overlay_depth: wgpu::TextureFormat::Depth32Float };
         let tile_grid = TileGridSubsystem::new(&gpu.device, formats);
+        // The atlas of the system's glyphs, when the host brings its fonts and there are labels.
+        let system_glyphs = match (&tiles.glyphs, &tiles.label_images) {
+            (GlyphChoice::System(fonts), Some(_)) => Some(SystemGlyphAtlas::new(&gpu.device, &gpu.queue, fonts.clone())),
+            _ => None,
+        };
         // Images that do not decode leave the map without labels, rather than without a map.
-        let label_atlases = tiles.label_images.as_ref().and_then(|images| LabelAtlases::new(&gpu.device, &gpu.queue, images).map_err(|why| log::warn!("no labels: {why}")).ok());
-        let mut flat_tiles = FlatTilesSubsystem::new(&gpu.device, &gpu.queue, formats, tiles.loader(label_atlases.is_some()), gpu.capabilities.clip_distances, tiles.tree_model.as_deref());
+        let label_atlases = tiles.label_images.as_ref().and_then(|images| LabelAtlases::new(&gpu.device, &gpu.queue, images, system_glyphs.as_ref()).map_err(|why| log::warn!("no labels: {why}")).ok());
+        let text = label_atlases.as_ref().map(|_| system_glyphs.as_ref().map_or_else(text_layout::bundled, SystemGlyphAtlas::layout));
+        let mut flat_tiles = FlatTilesSubsystem::new(&gpu.device, &gpu.queue, formats, tiles.loader(text), gpu.capabilities.clip_distances, tiles.tree_model.as_deref());
         let sources = SharedLabelSources::default();
         if label_atlases.is_some() {
             flat_tiles.share_label_sources(sources.clone());
+            if let Some(atlas) = system_glyphs {
+                flat_tiles.use_system_glyphs(atlas);
+            }
         }
         let surface_labels = label_atlases.as_ref().and_then(|atlases| {
             SurfaceLabelSubsystem::new(&gpu.device, formats, flat_tiles.frame_bindings(), atlases, sources.clone(), gpu.capabilities.clip_distances)

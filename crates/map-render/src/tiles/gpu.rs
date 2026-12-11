@@ -184,6 +184,12 @@ fn read_road_styles(arena: &[u8], styles: &ArenaSpan, fades: &ArenaSpan, lines: 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArenaMismatch(pub String);
 
+/// Where a prepared tile's label vertices lie in its arena.
+pub fn label_runs(meta: &TileArenaMeta) -> Result<LabelRuns, String> {
+    // The label slots follow the geometry layers, the buildings' three spans and the trees'.
+    LabelRuns::read(&meta.spans, GEOMETRY_LAYERS * SPANS_PER_LAYER + 4, &meta.text_run_counts, &meta.labels.text)
+}
+
 /// Uploads a prepared tile and makes its layers' views. Fails when the
 /// spans do not fit the arena: the tile is then taken as unreadable.
 pub fn create_gpu_tile(device: &wgpu::Device, styles_layout: &wgpu::BindGroupLayout, extruded_styles_layout: &wgpu::BindGroupLayout, arena: &[u8], meta: TileArenaMeta) -> Result<GpuTile, ArenaMismatch> {
@@ -198,8 +204,7 @@ pub fn create_gpu_tile(device: &wgpu::Device, styles_layout: &wgpu::BindGroupLay
     // The buffer's size is a multiple of 4, as a buffer mapped at creation must be.
     let mut contents = arena.to_vec();
     contents.resize(arena.len().div_ceil(4).max(4) * 4, 0);
-    // The label slots follow the geometry layers, the buildings' three spans and the trees'.
-    let label_runs = LabelRuns::read(&meta.spans, GEOMETRY_LAYERS * SPANS_PER_LAYER + 4, &meta.text_run_counts, &meta.labels.text).map_err(ArenaMismatch)?;
+    let label_runs = label_runs(&meta).map_err(ArenaMismatch)?;
     let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("tile arena"), contents: &contents, usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::INDEX | wgpu::BufferUsages::STORAGE });
     let mut road_index = 0;
     let mut layers: Vec<GpuGeometryLayer> = (0..GEOMETRY_LAYERS)

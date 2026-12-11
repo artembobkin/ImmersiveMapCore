@@ -845,6 +845,99 @@ fn the_labels_go_off_and_change_their_language() {
     assert!(again_diff * 20 < russian_diff, "English again draws as before: {again_diff}");
 }
 
+/// Fonts that draw every character as a box of ink 24 texels wide and 36
+/// tall above the baseline, and keep the texts they were asked to draw.
+#[derive(Default)]
+struct BoxFonts {
+    drawn: std::sync::Mutex<Vec<(String, bool)>>,
+}
+
+impl map_render::GlyphHost for BoxFonts {
+    fn measure(&self, text: &str, _bold: bool) -> [f32; 5] {
+        let width = 24.0 * text.chars().count() as f32;
+        let margin = map_render::labels::system_glyphs::MARGIN;
+        if text.trim().is_empty() { [width, 0.0, 0.0, 0.0, 0.0] } else { [width, -margin, -margin, width + margin, 36.0 + margin] }
+    }
+
+    fn word_starts(&self, text: &str) -> Vec<u32> {
+        (0..text.encode_utf16().count() as u32).collect()
+    }
+
+    fn line_height(&self, _bold: bool) -> f32 {
+        1.2
+    }
+
+    fn identity(&self) -> String {
+        "boxes".to_owned()
+    }
+}
+
+impl map_render::SystemFonts for BoxFonts {
+    fn draw(&self, text: &str, bold: bool, left: i32, top: i32, width: u32, height: u32) -> Vec<u8> {
+        self.drawn.lock().unwrap().push((text.to_owned(), bold));
+        let ink_width = 24 * text.chars().count() as i32;
+        let mut coverage = vec![0u8; (width * height) as usize];
+        for row in 0..height as i32 {
+            for column in 0..width as i32 {
+                // The pen's place is at (-left, top); the ink rises 36 above it.
+                let (x, y) = (column + left, top - row);
+                if (0..ink_width).contains(&x) && (1..=36).contains(&y) {
+                    coverage[(row as u32 * width + column as u32) as usize] = 255;
+                }
+            }
+        }
+        coverage
+    }
+}
+
+#[test]
+fn the_names_in_every_script_are_drawn_with_the_hosts_fonts() {
+    if fixture_archive().is_none() {
+        eprintln!("no fixtures, the system glyph test is skipped");
+        return;
+    }
+    let fonts = std::sync::Arc::new(BoxFonts::default());
+    let Some(mut engine) = engine_with(&tile_settings().with_labels(label_images()).with_system_glyphs(fonts.clone())) else { return };
+    assert!(engine.has_labels());
+    starless(&mut engine);
+    engine.set_camera_position(55.7539, 37.6208, 14.2, 0.0, 0.0).expect("Moscow");
+    engine.set_label_settings(map_render::LabelSettings { is_enabled: false, ..Default::default() });
+    frame_with_tiles(&mut engine);
+    let off = engine.read_pixels().expect("offscreen");
+
+    // In Arabic: the names the baked atlases cannot write are chosen, set and drawn.
+    engine.set_label_settings(map_render::LabelSettings { language: map_render::LabelLanguage::new("ar"), ..Default::default() });
+    let arabic = frame_with_tiles(&mut engine);
+    let arabic_pixels = engine.read_pixels().expect("offscreen");
+    keep_frame(&arabic_pixels, 1080, 1920, "system-glyphs-moscow-arabic");
+    assert!(arabic.labels_shown > 0, "{arabic:?}");
+    let drawn = fonts.drawn.lock().unwrap().clone();
+    let joined: Vec<&String> = drawn.iter().map(|(text, _)| text).filter(|text| text.chars().count() > 1 && text.chars().all(|c| ('\u{600}'..='\u{6ff}').contains(&c))).collect();
+    eprintln!("{} pictures drawn, {} of them whole Arabic words, e.g. {:?}", drawn.len(), joined.len(), joined.iter().take(3).collect::<Vec<_>>());
+    assert!(!joined.is_empty(), "a word of Arabic is one picture: {drawn:?}");
+    // Each picture is drawn once in each weight, however many tiles show it.
+    let mut unique = drawn.clone();
+    unique.sort();
+    unique.dedup();
+    assert_eq!(unique.len(), drawn.len(), "a picture drawn twice");
+    let changed = off.as_chunks::<4>().0.iter().zip(arabic_pixels.as_chunks::<4>().0).filter(|(a, b)| a[..3] != b[..3]).count();
+    eprintln!("Arabic names: {} shown, {changed} pixels", arabic.labels_shown);
+    assert!(changed > 1000, "the names are drawn: {changed}");
+
+    // In Chinese, then back: the atlas takes the new pictures and keeps the ones it has.
+    engine.set_label_settings(map_render::LabelSettings { language: map_render::LabelLanguage::new("zh"), ..Default::default() });
+    let chinese = frame_with_tiles(&mut engine);
+    assert!(chinese.labels_shown > 0, "{chinese:?}");
+    assert!(fonts.drawn.lock().unwrap().iter().any(|(text, _)| text.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c))), "Chinese characters drawn");
+    let before = fonts.drawn.lock().unwrap().len();
+    engine.set_label_settings(map_render::LabelSettings { language: map_render::LabelLanguage::new("ar"), ..Default::default() });
+    frame_with_tiles(&mut engine);
+    assert_eq!(fonts.drawn.lock().unwrap().len(), before, "the Arabic pictures were still in");
+    let again = engine.read_pixels().expect("offscreen");
+    let differing = again.as_chunks::<4>().0.iter().zip(arabic_pixels.as_chunks::<4>().0).filter(|(a, b)| a != b).count();
+    assert!(differing * 20 < changed, "Arabic again draws as before: {differing}");
+}
+
 #[test]
 fn the_buildings_stand_on_the_plane_from_their_zoom() {
     if fixture_archive().is_none() {
