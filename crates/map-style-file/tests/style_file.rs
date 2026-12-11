@@ -40,9 +40,12 @@ fn the_example_file_is_what_this_crate_writes() {
     let bytes = write(&file_of(&example()));
     if std::env::var_os("UPDATE_EXAMPLE").is_some() {
         std::fs::write(path, &bytes).expect("example.imstyle written");
+        // The file built in below is the one before this run.
+        return;
     }
+    // Built in, so the test runs where the source tree is not (on a device).
     assert_eq!(
-        std::fs::read(path).expect("example.imstyle"),
+        include_bytes!("data/example.imstyle").as_slice(),
         bytes,
         "UPDATE_EXAMPLE=1 writes it again"
     );
@@ -244,8 +247,11 @@ fn the_night_is_a_style_file() {
     let bytes = write(&file_of(&patch));
     if std::env::var_os("UPDATE_EXAMPLE").is_some() {
         std::fs::write(path, &bytes).expect("night.imstyle written");
+        // The file built in below is the one before this run.
+        return;
     }
-    assert_eq!(std::fs::read(path).expect("night.imstyle"), bytes, "UPDATE_EXAMPLE=1 writes it again");
+    // Built in, so the test runs where the source tree is not (on a device).
+    assert_eq!(map_style_file::presets::NIGHT_FILE, bytes, "UPDATE_EXAMPLE=1 writes it again");
     let back = read(&bytes).expect("the night reads");
     assert_eq!(to_engine_json(&back.settings), patch);
     assert_eq!(map_style_file::check(&back), vec![]);
