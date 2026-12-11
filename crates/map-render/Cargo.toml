@@ -33,3 +33,5 @@ pollster = "0.4"
 # The overview archive the tests lay into the fixtures' tiles, and the tiles' layers read back.
 map-assets = { path = "../map-assets" }
 mvt = { workspace = true }
+# The night, a style file's look, laid over the day's theme.
+serde_json = "1"

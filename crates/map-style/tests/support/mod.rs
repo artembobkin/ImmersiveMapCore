@@ -10,7 +10,10 @@
 use map_style::schema::default::ProtomapsBasemapSchema;
 use map_style::schema::{Feature, FeatureFacts, FeatureGeometry, TileSchema};
 use map_style::style::default::ProtomapsBasemapDefaultMapStyle;
-use map_style::style::{FeatureStyle, FeatureStyleContext, LineGeometryStyle, LinePass, RoadPass, RoadPassRole, VectorTileStyle, ZoomFade};
+use map_style::style::{
+    ColorId, FeatureStyle, FeatureStyleContext, LineGeometryStyle, LinePass, Palette, PaletteColor, RoadPass,
+    RoadPassRole, VectorTileStyle, ZoomFade,
+};
 use map_style::support::{line_baking, Tile};
 use mvt::Value;
 
@@ -85,8 +88,27 @@ pub fn primary_pass(style: &FeatureStyle) -> Option<LinePass> {
     }
 }
 
-pub fn color(style: &FeatureStyle) -> [f32; 4] {
-    primary_pass(style).map(|pass| pass.color).unwrap_or([0.0; 4])
+/// The colour the style's main stroke or fill names in its palette.
+pub fn color_id(style: &FeatureStyle) -> ColorId {
+    primary_pass(style).map(|pass| pass.color).unwrap_or(ColorId::TRANSPARENT)
+}
+
+/// The colour on the plane the feature's main stroke or fill draws in,
+/// read from the palette of the style that made it.
+pub fn color(rules: &impl VectorTileStyle, style: &FeatureStyle) -> [f32; 4] {
+    rules.palette().get(color_id(style)).color
+}
+
+/// The palette entry the feature's main stroke or fill names, its globe
+/// look included.
+pub fn palette_color(rules: &impl VectorTileStyle, style: &FeatureStyle) -> PaletteColor {
+    rules.palette().get(color_id(style))
+}
+
+/// A colour of a style's palette for a test that builds a style and does
+/// not read its colour: the first of the style's own.
+pub fn test_color() -> ColorId {
+    Palette::id_of_style_color_at(0)
 }
 
 pub fn zoom_fade(style: &FeatureStyle) -> ZoomFade {
@@ -135,4 +157,30 @@ pub fn assert_close(actual: f32, expected: f32, accuracy: f32) {
 
 pub fn rgb(color: [f32; 4]) -> [f32; 3] {
     [color[0], color[1], color[2]]
+}
+
+/// A group laid over a group field by field, anything else replaced.
+fn lay_patch(base: &mut serde_json::Value, patch: &serde_json::Value) {
+    match (base, patch) {
+        (serde_json::Value::Object(base), serde_json::Value::Object(patch)) => {
+            for (key, value) in patch {
+                match base.get_mut(key) {
+                    Some(slot) if slot.is_object() && value.is_object() => lay_patch(slot, value),
+                    _ => {
+                        base.insert(key.clone(), value.clone());
+                    }
+                }
+            }
+        }
+        (base, patch) => *base = patch.clone(),
+    }
+}
+
+/// The night the engines ship, a style file (`map_style_file::presets`):
+/// its theme, `presets/night.json` laid over the day's.
+pub fn night_theme() -> map_style::style::default::ProtomapsBasemapTheme {
+    let patch: serde_json::Value = serde_json::from_str(include_str!("../../../map-style-file/presets/night.json")).expect("the night's patch");
+    let mut theme = serde_json::to_value(map_style::style::default::ProtomapsBasemapTheme::default()).expect("a theme");
+    lay_patch(&mut theme, &patch["mapStyle"]["theme"]);
+    serde_json::from_value(theme).expect("the night's theme")
 }

@@ -17,6 +17,9 @@
 // - A field's name is the engine's in snake case; `json_name` (or the
 //   oneof's `key`) gives the engine's where lower camel case does not.
 // - A number's `range`, where it has one, is checked when a file is read.
+// - A field's `apply` says how soon a change of it shows on an open map
+//   (`Apply`): it holds for everything under the field, down to a field
+//   that states its own, and a setting under none is read by the frame.
 //
 // Bootstrapped from the TypeScript engine 0.5.0 and kept by hand since: a
 // setting added to an engine is added here, with the next free number. A
@@ -38,7 +41,7 @@ message Settings {
   optional CameraSettings camera = 2;
   optional PresentationSettings presentation = 3;
   // How the tiles are parsed and drawn: the built-in style in its theme.
-  optional ProtomapsBasemapMapStyle map_style = 4;
+  optional ProtomapsBasemapMapStyle map_style = 4 [(apply) = APPLY_TILES];
   optional TileSettings tiles = 5;
   optional LabelSettings labels = 6;
   optional SceneSettings scene = 7;
@@ -93,8 +96,8 @@ message CameraSettings {
   // tilt this deep can drop blocks of the near ground: a map that turns the
   // flattening off lowers this with it.
   optional double maximum_zoom = 4 [(range) = { min: 0, max: 24 }];
-  // The zoom the camera flies to when it focuses a marker.
-  optional double focused_marker_zoom = 5 [(range) = { min: 0, max: 24 }];
+  // focused_marker_zoom: no engine read it.
+  reserved 5;
   // How far the camera may rotate away from north, in radians, symmetric
   // around it. Null (the default) leaves rotation unbounded. The cap applies
   // on both surfaces. With a `globeBearingLimit` the globe's window opens
@@ -378,10 +381,14 @@ message ProtomapsBasemapMapStyle {
 // })));
 // ```
 //
-// Colours are RGBA in 0...1. Every value is part of the prepared tiles'
-// identity, so a change rebakes the prepared tiles by itself, but the
-// values drawn at frame time (the hillshade, the terrain occlusion, the
-// labels' opacity and the trees' palette), which are baked into nothing.
+// Colours are RGBA in 0...1. They are the style's palette, which the frame
+// reads, so a recolour draws from the prepared tiles already made, the
+// night over the day included. Only a colour that turns opaque or
+// translucent prepares the tiles again. The rest of the theme (the sizes,
+// the zooms, which labels show) is part of the prepared tiles' identity,
+// and a change rebakes them by itself, but the values drawn at frame time
+// (the hillshade, the terrain occlusion, the labels' opacity and the
+// trees' palette), which are baked into nothing.
 message ProtomapsBasemapTheme {
   optional LabelStyles labels = 1;
   // The labels the globe wears, null for `labels`: the fill and the halo of
@@ -389,38 +396,39 @@ message ProtomapsBasemapTheme {
   // from here and the plane's from `labels`, handed over with the globe's
   // air at the end of the unroll. The size, the weight, the halo's width and
   // the opacity are always those of `labels`. The night palette sets the
-  // day's here, with `globeLayers`. Baked into the prepared tiles, so a
-  // change re-parses them.
+  // day's here, with `globeLayers`. Colours of the palette, read by the
+  // frame: a change re-parses nothing.
   oneof globe_labels {
     option (nullable) = true;
     google.protobuf.NullValue globe_labels_null = 2;
-    LabelStyles globe_labels_value = 3;
+    LabelStyles globe_labels_value = 3 [(apply) = APPLY_FRAME];
   }
   optional LabelVisibility label_visibility = 4;
-  optional LayerStyles layers = 5;
+  optional LayerStyles layers = 5 [(apply) = APPLY_FRAME];
   // The palette the globe wears, null for `layers`: the ground of the
   // globe's view, the unroll into the plane included, takes its colours
   // from here and the plane from `layers`, handed over with the globe's air
   // at the end of the unroll. The night palette sets the day's here, so the
   // planet keeps its daylight and its sun while the map in it is dark. The
-  // caps past the poles follow it. Baked into the prepared tiles, so a
-  // change re-parses them.
+  // caps past the poles follow it. Colours of the palette, read by the
+  // frame: a change re-parses nothing, but a colour that turns opaque or
+  // translucent.
   oneof globe_layers {
     option (nullable) = true;
     google.protobuf.NullValue globe_layers_null = 6;
-    LayerStyles globe_layers_value = 7;
+    LayerStyles globe_layers_value = 7 [(apply) = APPLY_FRAME];
   }
   optional FeatureStyles features = 8;
   optional RoadMetrics road_metrics = 9;
   optional RouteShields route_shields = 10;
   // How the slopes are shaded where the ground relief stands (`ImmersiveMapHillshade`).
-  optional ImmersiveMapHillshade hillshade = 11;
+  optional ImmersiveMapHillshade hillshade = 11 [(apply) = APPLY_FRAME];
   // How the ground is darkened where the terrain hides the sky, where the ground relief stands (`ImmersiveMapTerrainOcclusion`).
-  optional ImmersiveMapTerrainOcclusion terrain_occlusion = 12;
+  optional ImmersiveMapTerrainOcclusion terrain_occlusion = 12 [(apply) = APPLY_FRAME];
   // How opaque the names and the POIs are by the zoom, a factor over each
   // label's own opacity (`ImmersiveMapLabelOpacity`). Drawn at frame time, so
   // a change re-parses nothing.
-  optional ImmersiveMapLabelOpacity label_opacity = 13;
+  optional ImmersiveMapLabelOpacity label_opacity = 13 [(apply) = APPLY_FRAME];
 }
 
 message LabelStyles {
@@ -442,12 +450,16 @@ message LabelStyles {
   optional LabelAppearance road = 8;
   // The plates of the POI icons, one colour per category of place
   // (`PoiCategoryColors`). A POI of no category wears `poi`'s fill.
-  optional PoiCategoryColors poi_categories = 9;
+  optional PoiCategoryColors poi_categories = 9 [(apply) = APPLY_FRAME];
+  // The fill of a house number: `poi`'s appearance otherwise, two points
+  // smaller and thin, in this grey, so a number reads as a detail of the
+  // street and not as a place.
+  optional Rgb address_fill_color = 10 [(apply) = APPLY_FRAME];
 }
 
 message LabelAppearance {
-  optional Rgb fill_color = 1;
-  optional Rgb stroke_color = 2;
+  optional Rgb fill_color = 1 [(apply) = APPLY_FRAME];
+  optional Rgb stroke_color = 2 [(apply) = APPLY_FRAME];
   // Halo width as a fraction of the em, so it tracks the text size.
   optional double halo_em = 3 [(range) = { min: 0 }];
   // Em size in layout points (CSS pixels), not device pixels: the engine
@@ -596,7 +608,8 @@ message LayerStyles {
   optional Rgba ice = 6;
   optional Rgba sand = 7;
   optional Rgba wetland = 8;
-  optional Rgba park = 9;
+  // park: no engine drew by it, a park is painted as grass.
+  reserved 9;
   optional Rgba residential = 10;
   optional Rgba industrial = 11;
   optional Rgba boundary = 12;
@@ -621,7 +634,8 @@ message RoadLayerStyles {
   optional Rgba service = 7;
   optional Rgba path = 8;
   optional Rgba rail = 9;
-  optional Rgba casing = 10;
+  // casing: no engine drew by it, a casing is a tone of its road's fill.
+  reserved 10;
   // The paint on the asphalt: the arrows of a one-way street. Fully opaque,
   // since two overlapping quads of a translucent colour composite twice and
   // stamp a denser patch.
@@ -636,8 +650,9 @@ message RoadLayerStyles {
 // in the tropics and bluest in the taiga, the grasslands and the savannas in
 // the pale yellow-greens, the deserts alone in the sand, the tundra in a
 // grey-green a step off the ice. Everything that grows is a green, so a
-// cream on the map is dry ground and nothing else. Every value is baked into
-// the prepared tiles, so a change re-parses them.
+// cream on the map is dry ground and nothing else. The colours are the
+// palette's, read by the frame, and the zooms are baked into the prepared
+// tiles, so a change of a zoom re-parses them.
 message BiomeStyles {
   // `tropical_moist_forest`: the Amazon, the Congo, Southeast Asia.
   optional Rgba tropical_moist_forest = 1;
@@ -690,7 +705,7 @@ message BiomeStyles {
   // use take over. The overview archive goes to tile zoom 7, so a deeper
   // zoom draws no biomes. A lower zoom hands the land to the source's land
   // cover earlier, and a negative zoom never draws the biomes.
-  optional double maximum_tile_zoom = 18 [(range) = { min: 0, max: 24 }];
+  optional double maximum_tile_zoom = 18 [(apply) = APPLY_TILES, (range) = { min: 0, max: 24 }];
   // The tile zoom from which the tiles' own forests, fields, bare ground,
   // wetlands and ice draw over the biomes, in the cover tones above, 2 by
   // default. Under it the globe is the biomes alone, with the ice and the
@@ -698,7 +713,7 @@ message BiomeStyles {
   // ground its structure, the fields against the woods, and the holes
   // between the land cover's raster-derived blobs show the biome instead of
   // bare land.
-  optional double cover_minimum_tile_zoom = 19 [(range) = { min: 0, max: 24 }];
+  optional double cover_minimum_tile_zoom = 19 [(apply) = APPLY_TILES, (range) = { min: 0, max: 24 }];
   // How many camera zooms the cover takes to come in over the biomes from
   // `coverMinimumTileZoom`, 1 by default: the forests, the fields and the
   // bare ground of the first cover tiles fade in with the camera over that
@@ -706,7 +721,7 @@ message BiomeStyles {
   // camera's zoom, not an animation. Zero shows them whole from the zoom. A
   // span longer than one zoom fades the tiles of the next zooms too, while
   // the camera is within it.
-  optional double cover_fade_in_zooms = 20;
+  optional double cover_fade_in_zooms = 20 [(apply) = APPLY_TILES];
 }
 
 // The road network of the globe's overview: the Natural Earth 1:10m roads
@@ -718,21 +733,22 @@ message BiomeStyles {
 // the basemap's trunks take over. The roads of the map's own tiles are
 // hidden through that zoom. The same tones are what the basemap's own
 // overview strokes wear on the globe past the network's zoom, through the
-// unroll into the plane, where the asphalt arrives. Every value is baked
-// into the prepared tiles, so a change re-parses them.
+// unroll into the plane, where the asphalt arrives. The tones are the
+// palette's, read by the frame, and the zooms and ranks are baked into the
+// prepared tiles, so a change of one of them re-parses them.
 message OverviewRoadStyles {
   // The main roads, rank up to `majorMaximumRank`: the yellow of an atlas's highways over the painted land.
   optional Rgba major = 1;
   // The rest of the network, thinner and paler.
   optional Rgba minor = 2;
-  optional double major_width_points = 3 [(range) = { min: 0 }];
-  optional double minor_width_points = 4 [(range) = { min: 0 }];
+  optional double major_width_points = 3 [(apply) = APPLY_TILES, (range) = { min: 0 }];
+  optional double minor_width_points = 4 [(apply) = APPLY_TILES, (range) = { min: 0 }];
   // The last rank that draws as a main road, 4 by default: the continental routes and the first regional ones.
-  optional double major_maximum_rank = 5;
+  optional double major_maximum_rank = 5 [(apply) = APPLY_TILES];
   // The last tile zoom the network draws at, 5 by default, the zoom before
   // the basemap ships its trunks. The archive carries the roads through
   // tile zoom 5, so a higher value shows nothing more.
-  optional double maximum_tile_zoom = 6 [(range) = { min: 0, max: 24 }];
+  optional double maximum_tile_zoom = 6 [(apply) = APPLY_TILES, (range) = { min: 0, max: 24 }];
 }
 
 // The trees the street zooms' greenery grows (`TreeFillStyle`): the
@@ -745,13 +761,13 @@ message TreeStyles {
   oneof wood {
     option (nullable) = true;
     google.protobuf.NullValue wood_null = 1;
-    TreeFillStyle wood_value = 2;
+    TreeFillStyle wood_value = 2 [(apply) = APPLY_TILES];
   }
   // The trees of the parks, the gardens, the cemeteries and the reserves: scattered, with lawn between them.
   oneof park {
     option (nullable) = true;
     google.protobuf.NullValue park_null = 3;
-    TreeFillStyle park_value = 4;
+    TreeFillStyle park_value = 4 [(apply) = APPLY_TILES];
   }
   // The trees the data maps one by one, at their points (the basemap's
   // `pois` of kind `tree`, OpenStreetMap's `natural=tree`): the street
@@ -759,7 +775,7 @@ message TreeStyles {
   oneof mapped {
     option (nullable) = true;
     google.protobuf.NullValue mapped_null = 5;
-    TreePointStyle mapped_value = 6;
+    TreePointStyle mapped_value = 6 [(apply) = APPLY_TILES];
   }
   // The colours of every tree (`ImmersiveMapTreePalette`), drawn at frame time: a change needs no re-parse.
   optional ImmersiveMapTreePalette palette = 7;
@@ -816,7 +832,7 @@ message ImmersiveMapTreePalette {
 }
 
 message FeatureStyles {
-  optional Rgba building_fill_color = 1;
+  optional Rgba building_fill_color = 1 [(apply) = APPLY_FRAME];
   // Whether buildings rise out of their footprints on the flat map. Off,
   // every footprint stays a flat fill in the building colour, the way
   // buildings draw on the globe. Baked into the prepared tiles, so a change
@@ -954,9 +970,9 @@ message RouteShieldRule {
 // What a route's number is drawn on.
 message RouteShieldAppearance {
   optional RouteShieldShape shape = 1;
-  optional Rgb fill_color = 2;
-  optional Rgb text_color = 3;
-  optional Rgb border_color = 4;
+  optional Rgb fill_color = 2 [(apply) = APPLY_FRAME];
+  optional Rgb text_color = 3 [(apply) = APPLY_FRAME];
+  optional Rgb border_color = 4 [(apply) = APPLY_FRAME];
   // The width of the border inside the outline, as a fraction of the em. Zero draws none.
   optional double border_em = 5 [(range) = { min: 0 }];
   // The corner radius of a `rectangle` (and of an `escutcheon`'s top corners), as a fraction of the em.
@@ -969,7 +985,7 @@ message RouteShieldAppearance {
   oneof header_color {
     option (nullable) = true;
     google.protobuf.NullValue header_color_null = 8;
-    Rgb header_color_value = 9;
+    Rgb header_color_value = 9 [(apply) = APPLY_FRAME];
   }
   // The band's height as a fraction of the sign's.
   optional double header_fraction = 10;
@@ -1076,10 +1092,10 @@ message ImmersiveMapLabelOpacity {
 
 message TileSettings {
   optional CoverageSettings coverage = 1;
-  optional NetworkSettings network = 2;
-  optional CacheSettings cache = 3;
-  optional ParsingSettings parsing = 4;
-  optional GroundFlatteningSettings ground_flattening = 5;
+  optional NetworkSettings network = 2 [(apply) = APPLY_TILES];
+  optional CacheSettings cache = 3 [(apply) = APPLY_TILES];
+  optional ParsingSettings parsing = 4 [(apply) = APPLY_TILES];
+  optional GroundFlatteningSettings ground_flattening = 5 [(apply) = APPLY_RENDERER];
   optional GroundReliefSettings ground_relief = 6;
   optional RasterizationSettings rasterization = 7;
   optional OverviewSettings overview = 8;
@@ -1094,7 +1110,7 @@ message CoverageSettings {
   oneof maximum_zoom_level {
     option (nullable) = true;
     google.protobuf.NullValue maximum_zoom_level_null = 1;
-    double maximum_zoom_level_value = 2 [(range) = { min: 0, max: 24 }];
+    double maximum_zoom_level_value = 2 [(apply) = APPLY_RENDERER, (range) = { min: 0, max: 24 }];
   }
   // The archive's own depth, read from its header by the map, null while it
   // was never read. Not the app's to set: the map fills it in
@@ -1102,7 +1118,7 @@ message CoverageSettings {
   oneof archive_maximum_zoom_level {
     option (nullable) = true;
     google.protobuf.NullValue archive_maximum_zoom_level_null = 3;
-    double archive_maximum_zoom_level_value = 4 [(range) = { min: 0, max: 24 }];
+    double archive_maximum_zoom_level_value = 4 [(apply) = APPLY_RENDERER, (range) = { min: 0, max: 24 }];
   }
   // How far past the visible ground the flat map's texture bands (the ring
   // rules with a `rasterSize`) ask for their tiles, as a share of the
@@ -1243,11 +1259,11 @@ message GroundFlatteningSettings {
 // default.
 message GroundReliefSettings {
   // Whether the flattened ground rises. False by default.
-  optional bool is_enabled = 1;
+  optional bool is_enabled = 1 [(apply) = APPLY_RENDERER];
   // Where the heights come from (`ImmersiveMapTerrainSource`): Mapterhorn's
   // open global terrain by default (`ImmersiveMapTerrainSource.mapterhorn`).
   // Set with `ImmersiveMapSettings.terrain(...)`.
-  optional ImmersiveMapTerrainSource source = 2;
+  optional ImmersiveMapTerrainSource source = 2 [(apply) = APPLY_RENDERER];
   // How much taller than the ground's real heights the relief is drawn: 1 is
   // true scale, 2 doubles every height. Raise it to see a gentle relief.
   optional double exaggeration = 3 [(range) = { min: 0 }];
@@ -1268,7 +1284,7 @@ message GroundReliefSettings {
   // before, as it was until the slot's own tile lands, so it is parsed in
   // layers as off the relief, its fills, its roads and its memory spared the
   // flattening.
-  optional double appear_zoom = 4 [(range) = { min: 0, max: 24 }];
+  optional double appear_zoom = 4 [(apply) = APPLY_RENDERER, (range) = { min: 0, max: 24 }];
   // The camera zoom the relief collapses into the plane at: from this zoom
   // on the map is flat, and the collapse is a short animation in time
   // (`transitionSeconds`), not a scaling with the zoom, so a zoom crossing
@@ -1309,7 +1325,7 @@ message GroundReliefSettings {
   // The coarsest terrain zoom a tile falls back to when the source has no
   // terrain tile at its own zoom. Mapterhorn covers the whole world to zoom
   // 12. 12 by default.
-  optional double minimum_source_zoom = 8 [(range) = { min: 0, max: 24 }];
+  optional double minimum_source_zoom = 8 [(apply) = APPLY_RENDERER, (range) = { min: 0, max: 24 }];
   // The zoom of the terrain tiles the camera flies over, 10 by default: one
   // map at every zoom, the map the point the camera looks at lies on and its
   // height over the ground is kept by. The ground is drawn by its rings' own
@@ -1323,7 +1339,7 @@ message GroundReliefSettings {
   // two. Raise it for a camera that hugs the drawn ground more closely at
   // the street zooms, at the cost of more terrain tiles read under the
   // camera.
-  optional double camera_terrain_zoom = 9 [(range) = { min: 0, max: 24 }];
+  optional double camera_terrain_zoom = 9 [(apply) = APPLY_RENDERER, (range) = { min: 0, max: 24 }];
   // The finest terrain zoom the ground's vertices rise by, 10 by default: a
   // ring whose terrain is finer than this (the ring rule's
   // `terrainZoomDrop`, zoom 13 at the near ring of a zoom 13 frame) still
@@ -1337,12 +1353,12 @@ message GroundReliefSettings {
   // silhouettes at the price of denser grids
   // (`GroundFlatteningSettings.gridByTileZoom` has to follow), lower it for
   // a lighter frame.
-  optional double displacement_maximum_zoom = 10 [(range) = { min: 0, max: 24 }];
+  optional double displacement_maximum_zoom = 10 [(apply) = APPLY_RENDERER, (range) = { min: 0, max: 24 }];
   // How many terrain tiles load at once, at least one. The frame asks for
   // the terrain it needs nearest first, and the loads take that order. More
   // slots fill a fresh view sooner over a fast network, fewer leave the
   // network and the decoding cores to the map's tiles. 4 by default.
-  optional double maximum_concurrent_loads = 11 [(range) = { min: 0 }];
+  optional double maximum_concurrent_loads = 11 [(apply) = APPLY_RENDERER, (range) = { min: 0 }];
   // How many bytes of terrain tiles the frame has stopped reading are kept
   // for a frame that reads them again, the most recently released kept: a
   // zoom out below the relief's zoom and back, or a pan away and back, finds
@@ -1351,7 +1367,7 @@ message GroundReliefSettings {
   // by default, about fifty tiles. 0 keeps nothing: every terrain the frame
   // stops reading is loaded again when it is read again. Lower it on a
   // device short of memory.
-  optional double released_cache_bytes = 12 [(range) = { min: 0 }];
+  optional double released_cache_bytes = 12 [(apply) = APPLY_RENDERER, (range) = { min: 0 }];
   // The height in metres the camera keeps over a ridge under it, the terrain
   // between the eye and the point it looks at that rises over that point.
   // Zero by default: the camera flies right up to the ridge and is held only
@@ -1469,7 +1485,7 @@ message OverviewSettings {
   // a source in another schema whose style has no use for the layers, or to
   // see the source's land cover on the globe. Part of the prepared tiles'
   // identity, so a change re-parses them.
-  optional bool is_enabled = 1;
+  optional bool is_enabled = 1 [(apply) = APPLY_TILES];
   // The camera zoom the overview's credit (the biomes' license asks for one)
   // stays on the attribution line up to: from there on the map draws none of
   // the overview and the credit goes. 8 by default, where the built-in style
@@ -1478,26 +1494,69 @@ message OverviewSettings {
   // theme that keeps the biomes to another zoom. A change applies live,
   // without a re-parse.
   optional double credit_maximum_zoom = 2 [(range) = { min: 0, max: 24 }];
+  // Where the overview's tiles come from (`OverviewSource`): the archive
+  // the engine ships by default, or one of the map's own, carried in the
+  // style file or read from a URL. Part of the prepared tiles' identity.
+  optional OverviewSource source = 3 [(apply) = APPLY_TILES];
+}
+
+// Where the overview's tiles come from: a PMTiles archive of vector tiles
+// whose layers are laid into the map's tiles of the zooms it covers. The
+// style paints the layers by name (`biome`, `lake`, `road` of the built-in
+// one), so an archive of the map's own keeps those names or comes with a
+// theme that has no use for them. The engine's credit for its own archive
+// is shown for `builtIn` alone: the credit of another archive's data is
+// the map's to state (`AttributionSettings`).
+message OverviewSource {
+  option (union) = true;
+  oneof kind {
+    OverviewSourceBuiltIn built_in = 1 [(variant) = "builtIn"];
+    OverviewSourceAsset asset = 2 [(variant) = "asset"];
+    OverviewSourceUrl url = 3 [(variant) = "url"];
+  }
+}
+
+// The archive the engine ships.
+message OverviewSourceBuiltIn {}
+
+// An archive carried in the style file.
+message OverviewSourceAsset {
+  // The asset's name in the file (`Asset.name`).
+  optional string name = 1 [(asset) = true];
+}
+
+// An archive read from a URL, by HTTP range requests.
+message OverviewSourceUrl {
+  optional string url = 1;
 }
 
 message LabelSettings {
-  // Whether the map has labels at all: place names, points of interest and
-  // road names alike. Off, the parser bakes no text into the prepared tiles
-  // (no name resolution, no shaping, no glyph runs on the GPU), and with
-  // nothing to place the label layer and the per-frame placement and
-  // collision work behind it are skipped. Baked at parse time: toggling
-  // re-parses the tiles, like any other label setting. On by default.
+  // Whether the labels show: place names, points of interest, house numbers
+  // and road names alike. Off, they fade out and the label layer and the
+  // per-frame placement and collision work behind it are skipped, while the
+  // tiles keep their text, so on brings the labels back in place. Read every
+  // frame: a change re-prepares no tile. A map that never shows a label
+  // turns `isPrepared` off instead. On by default.
   optional bool is_enabled = 1;
   // English by default.
-  optional LabelLanguage language = 2;
+  optional LabelLanguage language = 2 [(apply) = APPLY_TILES];
   // International by default.
-  optional LabelFallbackPolicy fallback_policy = 3;
-  optional SettlementVisibilitySettings settlement_visibility = 4;
-  optional LandmarkSettings landmarks = 5;
+  optional LabelFallbackPolicy fallback_policy = 3 [(apply) = APPLY_TILES];
+  // settlement_visibility, landmarks: no engine read them. The zooms the
+  // names show at are the theme's (`labelVisibility`).
+  reserved 4, 5;
   optional LabelBaseSettings base = 6;
   optional LabelRoadSettings road = 7;
   // Where the text's glyphs come from. The system's fonts by default.
-  optional LabelGlyphs glyphs = 8;
+  optional LabelGlyphs glyphs = 8 [(apply) = APPLY_RENDERER];
+  // Whether the tiles are prepared with their labels. Off, the parser bakes
+  // no text into the prepared tiles (no name resolution, no shaping, no
+  // glyph runs on the GPU), so the map has no labels whatever `isEnabled`
+  // says, and loads its tiles for less. Turn it off for a map that never
+  // shows a label, and leave it on where the labels are only hidden for a
+  // while. Baked at parse time: a change re-prepares the tiles, like any
+  // other label setting but `isEnabled`. On by default.
+  optional bool is_prepared = 9 [(apply) = APPLY_TILES];
 }
 
 // The language the map's names are shown in, by its code (`"en"`, `"pl"`,
@@ -1512,18 +1571,6 @@ message LabelSettings {
 // The languages, the normalizing factory and the two readings of a code.
 message LabelLanguage {
   optional string code = 1;
-}
-
-// The deepest camera zooms the settlements' names show at.
-message SettlementVisibilitySettings {
-  optional double capital_maximum_zoom = 1 [(range) = { min: 0, max: 24 }];
-  optional double city_maximum_zoom = 2 [(range) = { min: 0, max: 24 }];
-  optional double small_settlement_maximum_zoom = 3 [(range) = { min: 0, max: 24 }];
-}
-
-message LandmarkSettings {
-  // The camera zoom the landmarks' names show from. 15 by default.
-  optional double minimum_zoom = 1 [(range) = { min: 0, max: 24 }];
 }
 
 message LabelBaseSettings {
@@ -1562,8 +1609,9 @@ message LabelBaseSettings {
 }
 
 message LabelRoadSettings {
-  // Collision grid cell in layout points, as for `LabelBaseSettings`. 16 by default.
-  optional double grid_cell_size_points = 1 [(range) = { min: 0 }];
+  // grid_cell_size_points: no engine read it, the road names collide in
+  // the grid of `LabelBaseSettings`.
+  reserved 1;
   // The sharpest turn a road name's letters take from one to the next, in radians. A sixth of a half turn by default.
   optional double max_glyph_turn_radians = 2;
   // The camera zoom from which the extruded buildings and the scene models
@@ -1957,7 +2005,7 @@ message GroundFogSettings {
 message ExtrusionSettings {
   // The camera zoom the extruded buildings draw from. Below it the map is
   // flat, and reaching it they rise out of the ground. 14 by default.
-  optional double buildings_minimum_zoom = 1 [(range) = { min: 0, max: 24 }];
+  optional double buildings_minimum_zoom = 1 [(apply) = APPLY_TILES, (range) = { min: 0, max: 24 }];
   // How long a layer takes to rise out of the ground when the camera reaches
   // its zoom, in seconds, 0.6 by default. Zero stands it up at once. Leaving
   // the zoom, the layer is gone at once. The extruded buildings grow from
@@ -1976,12 +2024,12 @@ message ExtrusionSettings {
 // darkening of `ShadowSettings` and none while the shadows are off. On by
 // default.
 message TreeSettings {
-  optional bool is_enabled = 1;
+  optional bool is_enabled = 1 [(apply) = APPLY_TILES];
   // The camera zoom the trees draw from. Below it there are none. Read per
   // frame: the tiles carry their trees from the buildings' zoom whatever this
   // says. 14 by default, the buildings' zoom, so the trees stand up with
   // them.
-  optional double minimum_zoom = 2 [(range) = { min: 0, max: 24 }];
+  optional double minimum_zoom = 2 [(apply) = APPLY_TILES, (range) = { min: 0, max: 24 }];
   // The camera zoom from which every tree of a tile draws. Below it the
   // trees thin out, halving with every zoom away from it, so a wood at the
   // first zoom is a scattering that fills in as the camera comes closer, and
@@ -1995,7 +2043,7 @@ message TreeSettings {
   // The most trees a tile keeps, the first by priority, so a dense wood
   // never costs more than this many per tile. Part of the prepared tiles'
   // identity. 4000 by default, at least 0.
-  optional double maximum_per_tile = 5;
+  optional double maximum_per_tile = 5 [(apply) = APPLY_TILES];
 }
 
 message PinSettings {
@@ -2176,6 +2224,21 @@ message AttributionSettings {
     google.protobuf.NullValue attribution_override_null = 11;
     ImmersiveMapAttribution attribution_override_value = 12;
   }
+  // Whether a line wider than the map view scrolls along the edge to show
+  // every credit, a marquee: it runs from its start to its end and back,
+  // resting at each (`scrollPauseSeconds`), at `scrollSpeed`, with its ends
+  // fading out at the badge's edges. On by default, since the credits at
+  // the end of a line are ones the data's licences ask to show. A line that
+  // fits never moves. Off, or where the system asks for reduced motion, a
+  // line that does not fit is shrunk a little and then cut with an ellipsis.
+  optional bool scrolls_when_overflowing = 13;
+  // How fast an overflowing line scrolls, in points a second. 30 by
+  // default, slow enough to read. Zero leaves the line still, as
+  // `scrollsWhenOverflowing` off does.
+  optional double scroll_speed = 14 [(range) = { min: 0 }];
+  // How long an overflowing line rests at its start and at its end before
+  // it turns back, in seconds. 2 by default.
+  optional double scroll_pause_seconds = 15 [(range) = { min: 0 }];
 }
 
 // Map data source attribution: what a product using third-party data is
@@ -2249,7 +2312,7 @@ message PostProcessingSettings {
   // per pixel. The frame costs more in memory bandwidth and the overlay
   // (labels, pins) takes its own pass over the resolved image. Every
   // pipeline state depends on it, so changing it recreates the renderer.
-  optional double multisample_count = 2 [(range) = { min: 0 }];
+  optional double multisample_count = 2 [(apply) = APPLY_RENDERER, (range) = { min: 0 }];
 }
 
 // Reuse of dismantled map views. When a screen with a map goes away, its
@@ -2268,7 +2331,7 @@ message ViewReuseSettings {
 
 message DebugSettings {
   // Whether the debug panel is drawn over the map. Off by default. A change recreates the renderer, which instruments the tiles for it.
-  optional bool enable_debug_panel = 1;
+  optional bool enable_debug_panel = 1 [(apply) = APPLY_RENDERER];
   // Whether the debug panel shows the zoom badge in the map's top trailing
   // corner: the camera's zoom and the planning zoom, large, to read at a
   // glance while a gesture is under way. On by default, shown only with the

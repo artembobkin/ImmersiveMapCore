@@ -53,6 +53,9 @@ struct TileDraw {
 @group(0) @binding(1) var<uniform> overviewFade: OverviewFade;
 @group(0) @binding(2) var<uniform> groundFog: GroundFog;
 @group(1) @binding(0) var<storage, read> draws: array<TileDraw>;
+// The frame's palette (tile-shading.wgsl, `kTilePaletteBinding`): the colour
+// every style names, resolved for the frame.
+@group(0) @binding(9) var<storage, read> palette: array<vec4f>;
 @group(2) @binding(0) var<storage, read> styles: array<Style>;
 @group(2) @binding(1) var<storage, read> styleZoomFades: array<vec2f>;
 @group(2) @binding(2) var<storage, read> lineStyles: array<LineStyle>;
@@ -184,8 +187,8 @@ fn tileVertex(in: VertexIn, @builtin(instance_index) drawIndex: u32) -> VertexOu
     out.drawIndex = drawIndex;
     out.color = vec4f(0.0);
     if (kTileRoadRibbons) {
-        // The road's colour is final here: the style's, with its fade and ramp alpha.
-        var color = tileLineZoomLook(lineStyles[in.styleIndex], styles[in.styleIndex].color, overviewFade.cameraZoom);
+        // The road's colour is final here: the palette's, with its fade and ramp alpha.
+        var color = palette[styles[in.styleIndex].paletteIndex];
         color.a *= tileStyleFade(styleZoomFades[in.styleIndex], overviewFade.cameraZoom);
         color.a *= tilePointWidthRampAlpha(lineStyles[in.styleIndex], overviewFade.cameraZoom);
         out.color = color;
@@ -197,7 +200,7 @@ fn tileVertex(in: VertexIn, @builtin(instance_index) drawIndex: u32) -> VertexOu
         }
     } else if (!kTileLineFields) {
         // The fills fold the zoom fade into the colour here.
-        var color = styles[in.styleIndex].color;
+        var color = palette[styles[in.styleIndex].paletteIndex];
         color.a *= tileStyleFade(styleZoomFades[in.styleIndex], overviewFade.cameraZoom);
         out.color = color;
     }
@@ -221,7 +224,7 @@ fn tileFragmentColor(in: VertexOut) -> vec4f {
     let draw = draws[in.drawIndex];
     if (kTileLineFields) {
         let edgePx = tileFragmentDeferredEdgePx(in);
-        return tileLineFragmentColor(styles[in.styleIndex], styleZoomFades[in.styleIndex], lineStyles[in.styleIndex],
+        return tileLineFragmentColor(palette[styles[in.styleIndex].paletteIndex], styleZoomFades[in.styleIndex], lineStyles[in.styleIndex],
                                      in.lineDistance, in.lineParameterRaw, overviewFade, draw.dashUnitsPerPoint, edgePx);
     }
     return in.color;

@@ -5,7 +5,7 @@
 //! with the theme's extrusion off, the footprints as flat fills.
 
 use crate::schema::FeatureFacts;
-use crate::style::default::ProtomapsBasemapDefaultMapStyle;
+use crate::style::default::{BasemapColor, ProtomapsBasemapDefaultMapStyle};
 use crate::style::{ExtrusionStyle, FeatureStyle, FillStyle};
 
 impl ProtomapsBasemapDefaultMapStyle {
@@ -28,14 +28,14 @@ impl ProtomapsBasemapDefaultMapStyle {
         if !features.building_extrusion {
             // The same fill an extrusion draws under itself, and nothing
             // rises: how buildings draw on the globe, now on the plane too.
-            return FeatureStyle::Fill(FillStyle::new(40, features.building_fill_color));
+            return FeatureStyle::Fill(FillStyle::new(40, self.color(BasemapColor::Building)));
         }
         FeatureStyle::Extrusion(ExtrusionStyle {
             height_scale: 8.0,
             anchor_zoom: 16,
             fallback_height: Self::BUILDING_FALLBACK_HEIGHT_METRES,
             edge_radius: features.building_edge_radius,
-            ..ExtrusionStyle::new(40, features.building_fill_color)
+            ..ExtrusionStyle::new(40, self.color(BasemapColor::Building))
         })
     }
 }

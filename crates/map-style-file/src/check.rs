@@ -7,7 +7,7 @@ use prost_reflect::{DynamicMessage, FieldDescriptor, Kind, ReflectMessage, Value
 
 use crate::StyleFile;
 use crate::engine_json::number_key;
-use crate::schema::{Shape, is_nullable, oneof_key, range, shape};
+use crate::schema::{Shape, is_nullable, names_asset, oneof_key, range, shape};
 
 /// A value a file may not hold, at its path in the engine's settings
 /// (`scene.groundFog.maximumOpacity[zoom 10]`).
@@ -42,6 +42,44 @@ pub fn check(file: &StyleFile) -> Vec<Problem> {
             });
         }
     }
+    let mut named = Vec::new();
+    named_assets(&file.settings, "", &mut named);
+    for (path, name) in named {
+        if !names.contains(name.as_str()) {
+            problems.push(Problem {
+                path,
+                message: format!("the file carries no asset named {name:?}"),
+            });
+        }
+    }
+    problems
+}
+
+/// The assets the settings name, each with the path of the setting.
+fn named_assets(m: &DynamicMessage, path: &str, out: &mut Vec<(String, String)>) {
+    for f in m.descriptor().fields().filter(|f| m.has_field(f)) {
+        let here = join(path, f.json_name());
+        match &*m.get_field(&f) {
+            Value::String(name) if names_asset(&f) => out.push((here, name.clone())),
+            Value::Message(inner) => named_assets(inner, &here, out),
+            Value::List(items) => {
+                for item in items {
+                    if let Value::Message(inner) = item {
+                        named_assets(inner, &here, out);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Everything that keeps `settings` from being the settings written whole:
+/// a value the schema does not allow, and a setting that is not there. None
+/// for the defaults.
+pub fn check_whole(settings: &DynamicMessage) -> Vec<Problem> {
+    let mut problems = Vec::new();
+    check_message(settings, "", None, true, &mut problems);
     problems
 }
 

@@ -20,9 +20,9 @@ pub const ROAD_ROLES: usize = 5;
 const GEOMETRY_LAYERS: usize = 1 + ROAD_STRUCTURES * ROAD_ROLES + 1;
 const SPANS_PER_LAYER: usize = 5;
 /// Byte strides of the style tables (`ArenaStride`).
-const POLYGON_STYLE_BYTES: usize = 16;
+const POLYGON_STYLE_BYTES: usize = map_style::style::TilePolygonStyle::BYTES;
 const ZOOM_FADE_BYTES: usize = 8;
-const LINE_STYLE_BYTES: usize = 68;
+const LINE_STYLE_BYTES: usize = map_style::style::TileLineStyle::BYTES;
 
 /// What the road pass reads of a road style before drawing (`RoadStyleInfo`).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -149,6 +149,10 @@ impl GpuTile {
     }
 }
 
+fn u32_at(arena: &[u8], at: usize) -> u32 {
+    arena.get(at..at + 4).map_or(0, |bytes| u32::from_le_bytes(bytes.try_into().expect("4 bytes")))
+}
+
 fn f32_at(arena: &[u8], at: usize) -> f32 {
     arena.get(at..at + 4).map_or(0.0, |bytes| f32::from_le_bytes(bytes.try_into().expect("4 bytes")))
 }
@@ -164,7 +168,8 @@ fn read_road_styles(arena: &[u8], styles: &ArenaSpan, fades: &ArenaSpan, lines: 
             let fade = fades.byte_offset + i * ZOOM_FADE_BYTES;
             let line = lines.byte_offset + i * LINE_STYLE_BYTES;
             RoadStyleInfo {
-                is_alpha_opaque: f32_at(arena, styles.byte_offset + i * POLYGON_STYLE_BYTES + 12) >= 1.0,
+                // TilePolygonStyle: the palette index at 0, the flags at 4.
+                is_alpha_opaque: u32_at(arena, styles.byte_offset + i * POLYGON_STYLE_BYTES + 4) & map_style::style::TilePolygonStyle::OPAQUE_FLAG != 0,
                 zoom_fade: [f32_at(arena, fade), f32_at(arena, fade + 4)],
                 // LineStyle: dashLengthPoints at 4, rampStartZoom at 36, rampEndZoom at 40, rampStartAlpha at 44.
                 is_dashed: f32_at(arena, line + 4) > 0.0,
@@ -237,7 +242,7 @@ pub fn create_gpu_tile(device: &wgpu::Device, styles_layout: &wgpu::BindGroupLay
     // The buildings' three spans follow the geometry layers.
     let [vertices, indices, styles] = std::array::from_fn(|i| meta.spans[GEOMETRY_LAYERS * SPANS_PER_LAYER + i]);
     let width = if indices.index_width == Some(2) { 2 } else { 4 };
-    let extruded = (indices.element_count > 0 && styles.byte_count >= 16 && vertices.byte_count as u64 == vertices.element_count as u64 * crate::tiles::buildings::EXTRUDED_VERTEX_STRIDE && indices.byte_offset % width == 0).then(|| ExtrudedGeometry {
+    let extruded = (indices.element_count > 0 && styles.byte_count >= POLYGON_STYLE_BYTES && vertices.byte_count as u64 == vertices.element_count as u64 * crate::tiles::buildings::EXTRUDED_VERTEX_STRIDE && indices.byte_offset % width == 0).then(|| ExtrudedGeometry {
         vertex_offset: vertices.byte_offset as u64,
         vertex_byte_count: vertices.byte_count as u64,
         first_index: (indices.byte_offset / width) as u32,

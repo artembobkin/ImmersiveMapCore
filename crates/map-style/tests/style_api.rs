@@ -20,17 +20,18 @@ use std::sync::Arc;
 
 use map_style::schema::default::ProtomapsBasemapSchema;
 use map_style::schema::{Feature, FeatureFacts, FeatureGeometry, LabelFacts, TileSchema};
+use map_style::style::default::palette::softened_boundary_color;
 use map_style::style::default::{ProtomapsBasemapDefaultMapStyle, ProtomapsBasemapMapStyle, ProtomapsBasemapTheme};
 use map_style::style::{
-    AnyMapStyle, Attribution, AttributionCredit, BaseColors, BasicVectorTileStyle, ExtrusionStyle, FeatureStyle,
+    AnyMapStyle, Attribution, AttributionCredit, BaseColors, BasicVectorTileStyle, ColorId, ExtrusionStyle, FeatureStyle,
     FeatureStyleContext, LabelFontWeight, LabelOpacity, LabelOpacityFrame, LabelTextStyle, LabelTypeScale,
-    MapStyleRuntime, PointLabelOptions, TreePointStyle, VectorTileMapStyle, VectorTileStyle, ZoomFade, GENERIC_STYLE_ID,
+    MapStyleRuntime, Palette, PointLabelOptions, TreePointStyle, VectorTileMapStyle, VectorTileStyle, ZoomFade, GENERIC_STYLE_ID,
 };
 use map_style::support::{ScreenScale, Tile, ZoomCurve, ZoomCurveInterpolation};
 use support::*;
 
 fn text_style() -> LabelTextStyle {
-    LabelTextStyle::new([0.2, 0.2, 0.18], [1.0, 0.98, 0.92], 0.15, 14.0, LabelFontWeight::Bold)
+    LabelTextStyle::new(Palette::id_of_style_color_at(0), Palette::id_of_style_color_at(1), 0.15, 14.0, LabelFontWeight::Bold)
 }
 
 // MARK: The factories
@@ -42,7 +43,7 @@ fn point_label_keys_the_text_style_and_draws_no_geometry() {
     assert!(primary_pass(&style).is_none(), "A label draws no geometry of its own");
     let text = style.point_label_style().unwrap().text;
     assert_eq!(text.key, 70, "The text style carries the feature style's key");
-    assert_eq!(text.fill_color, [0.2, 0.2, 0.18]);
+    assert_eq!(text.fill_color, Palette::id_of_style_color_at(0));
     assert_eq!(text.size_points, 14.0);
     assert_eq!(text.weight, LabelFontWeight::Bold);
     assert_eq!(label_min_camera_zoom(&style), 9.0);
@@ -58,8 +59,8 @@ fn label_sizes_below_the_readable_floor_are_raised_to_it() {
 
 #[test]
 fn road_label_is_a_line_with_the_name_along_it() {
-    let style = FeatureStyle::road_label(40, [0.96, 0.94, 0.90, 1.0], 1.6, text_style());
-    assert_eq!(color(&style), [0.96, 0.94, 0.90, 1.0]);
+    let style = FeatureStyle::road_label(40, test_color(), 1.6, text_style());
+    assert_eq!(color_id(&style), test_color());
     assert!((line_geometry(&style).line_width - 1.6).abs() < 0.0001);
     let road = style.road_style().unwrap();
     assert!(road.label.is_some());
@@ -70,9 +71,8 @@ fn road_label_is_a_line_with_the_name_along_it() {
 
 #[test]
 fn point_locked_line_carries_the_whole_principle() {
-    let color_value = [0.4, 0.3, 0.5, 0.9];
-    let style = FeatureStyle::point_locked_line(100, color_value, 1.3, 6.0, 3.0, ZoomFade::OVERVIEW, None);
-    assert_eq!(color(&style), color_value);
+    let style = FeatureStyle::point_locked_line(100, test_color(), 1.3, 6.0, 3.0, ZoomFade::OVERVIEW);
+    assert_eq!(color_id(&style), test_color());
     assert_eq!(line_width_points(&style), 1.3, "The width is point-locked");
     assert_eq!(zoom_fade(&style), ZoomFade::fade_in(0.0, 1.0), "Opaque from the first zoom level off the globe");
     let geometry = line_geometry(&style);
@@ -87,7 +87,7 @@ fn point_locked_line_carries_the_whole_principle() {
 
 #[test]
 fn plain_line_opts_into_none_of_it() {
-    let style = FeatureStyle::line(44, [1.0; 4], 2.0, ZoomFade::NONE);
+    let style = FeatureStyle::line(44, test_color(), 2.0, ZoomFade::NONE);
     assert_eq!(line_width_points(&style), 0.0);
     assert_eq!(line_geometry(&style).line_width, 2.0, "A plain line width lives in tile units");
     assert!(!suppresses_polygon_fill(&style));
@@ -96,9 +96,9 @@ fn plain_line_opts_into_none_of_it() {
 
 #[test]
 fn extruded_polygon_rises_and_a_polygon_does_not() {
-    let extruded = FeatureStyle::extruded_polygon(ExtrusionStyle { fallback_height: 8.0, ..ExtrusionStyle::new(30, [1.0; 4]) });
+    let extruded = FeatureStyle::extruded_polygon(ExtrusionStyle { fallback_height: 8.0, ..ExtrusionStyle::new(30, test_color()) });
     assert_eq!(extruded.extrusion_style().unwrap().fallback_height, 8.0);
-    assert!(FeatureStyle::polygon(30, [1.0; 4], ZoomFade::NONE).extrusion_style().is_none());
+    assert!(FeatureStyle::polygon(30, test_color(), ZoomFade::NONE).extrusion_style().is_none());
 }
 
 #[test]
@@ -237,7 +237,7 @@ fn the_curves_are_read_at_the_zoom_and_held_to_the_unit_range() {
 #[test]
 fn a_poi_takes_the_pois_factor_and_every_other_label_the_names() {
     let frame = LabelOpacityFrame { names: 0.5, pois: 0.25 };
-    let name = LabelTextStyle { opacity: 0.8, ..LabelTextStyle::new([0.0; 3], [1.0; 3], 0.1, 12.0, LabelFontWeight::Bold) };
+    let name = LabelTextStyle { opacity: 0.8, ..LabelTextStyle::new(Palette::id_of_style_color_at(0), Palette::id_of_style_color_at(1), 0.1, 12.0, LabelFontWeight::Bold) };
     let poi = LabelTextStyle { is_point_of_interest: true, weight: LabelFontWeight::Thin, ..name };
     assert_close(frame.opacity(&name), 0.4, 1e-6);
     assert_close(frame.opacity(&poi), 0.2, 1e-6);
@@ -261,7 +261,7 @@ impl VectorTileStyle for RuntimeContextTestStyle {
     }
 
     fn make_style(&self, _feature: &FeatureStyleContext<'_>) -> FeatureStyle {
-        FeatureStyle::polygon(1, [1.0; 4], ZoomFade::NONE)
+        FeatureStyle::polygon(1, test_color(), ZoomFade::NONE)
     }
 }
 
@@ -287,7 +287,8 @@ fn the_runtime_context_materializes_the_style_outside_the_renderer() {
     assert_eq!(runtime.base_colors.map, [0.1, 0.2, 0.3, 1.0]);
     // The default looks of a style that states none are the built-in theme's.
     assert_eq!(runtime.hillshade, ProtomapsBasemapTheme::default().hillshade);
-    assert_eq!(runtime.debug_border_style().color, [1.0, 0.0, 0.0, 1.0]);
+    assert_eq!(runtime.debug_border_style().color, ColorId::DEBUG_BORDER);
+    assert_eq!(runtime.palette.get(ColorId::DEBUG_BORDER).color, [1.0, 0.0, 0.0, 1.0]);
 }
 
 #[test]
@@ -308,7 +309,12 @@ fn the_style_configures_parsing() {
     let props = [("title", s("Cafe"))];
     let facts = runtime.read_facts(&Feature::new("poi", Tile::new(0, 0, 14), FeatureGeometry::Point, &props));
     assert_eq!(facts.label().unwrap().name.as_deref(), Some("Cafe"));
-    assert_eq!(runtime.prepared_tile_style_revision(), 31 + 77);
+    // The reading's and the style's fingerprints, and what of the palette
+    // the tiles are drawn by: the style's one opaque colour.
+    assert_eq!(
+        runtime.prepared_tile_style_revision(),
+        (31u32 + 77).wrapping_mul(31).wrapping_add(runtime.palette.layout_fingerprint())
+    );
     let one = AnyMapStyle::new(&VectorTileMapStyle::with_basemap_schema(Arc::new(BasicVectorTileStyle::new(1))));
     let two = AnyMapStyle::new(&VectorTileMapStyle::with_basemap_schema(Arc::new(BasicVectorTileStyle::new(2))));
     assert_ne!(one, two, "Changing only the map style is a style change");
@@ -325,93 +331,103 @@ fn the_runtime_asks_the_built_in_style() {
     assert_eq!(runtime.background_style(Tile::new(0, 0, 3)).key(), 1);
     assert_eq!(
         runtime.prepared_tile_style_revision(),
-        4u32.wrapping_mul(31).wrapping_add(ProtomapsBasemapDefaultMapStyle::default().cache_fingerprint())
+        4u32.wrapping_mul(31)
+            .wrapping_add(ProtomapsBasemapDefaultMapStyle::default().cache_fingerprint())
+            .wrapping_mul(31)
+            .wrapping_add(ProtomapsBasemapDefaultMapStyle::default().palette().layout_fingerprint())
     );
 }
 
 // MARK: The night's globe
 
-/// Every fill and stroke of the overview zooms states the day's colour as
-/// what it wears on the globe, under the night's own for the plane, and a
-/// theme without a globe palette states none.
+/// Every colour of the night's palette states the day's as what it wears on
+/// the globe, under the night's own for the plane, and a theme without a
+/// globe palette states none.
 #[test]
 fn the_nights_ground_wears_the_days_colours_on_the_globe() {
     let day = ProtomapsBasemapTheme::default();
-    let night = ProtomapsBasemapDefaultMapStyle::new(ProtomapsBasemapTheme::night());
-    let fill = |style: FeatureStyle| *style.fill_style().expect("a fill");
-    let line = |style: FeatureStyle| style.line_style().expect("a line").pass;
-    let forest = fill(night.biome_style(Some("temperate_broadleaf_forest"), 3));
-    assert_eq!(forest.color, ProtomapsBasemapTheme::night().layers.biomes.temperate_broadleaf_forest);
-    assert_eq!(forest.sphere_color, Some(rgb(day.layers.biomes.temperate_broadleaf_forest)));
-    assert_eq!(fill(night.overview_lake_style(0)).sphere_color, Some(rgb(day.layers.water)));
-    let ocean = fill(style_of(&night, "water", &[], 2, FeatureGeometry::Unknown));
-    assert_eq!(ocean.color, ProtomapsBasemapTheme::night().layers.water);
-    assert_eq!(ocean.sphere_color, Some(rgb(day.layers.water)));
-    assert_eq!(fill(style_of(&night, "earth", &[], 2, FeatureGeometry::Unknown)).sphere_color, Some(rgb(day.layers.land)));
-    assert_eq!(fill(night.landcover_style(Some("forest"), 4)).sphere_color, Some(rgb(day.layers.biomes.forest_cover)));
-    assert_eq!(line(night.overview_road_network_style(Some(1), 3)).sphere_color, Some(rgb(day.layers.overview_roads.major)));
-    let border = line(night.boundary_style(Some("country"), &map_style::schema::FeatureProperties::empty(), 3));
+    let night_theme = support::night_theme();
+    let night = ProtomapsBasemapDefaultMapStyle::new(night_theme.clone());
+    let look = |rules: &ProtomapsBasemapDefaultMapStyle, style: FeatureStyle| palette_color(rules, &style);
+    let forest = look(&night, night.biome_style(Some("temperate_broadleaf_forest"), 3));
+    assert_eq!(forest.color, night_theme.layers.biomes.temperate_broadleaf_forest);
+    assert_eq!(forest.globe_color, Some(rgb(day.layers.biomes.temperate_broadleaf_forest)));
+    assert_eq!(look(&night, night.overview_lake_style(0)).globe_color, Some(rgb(day.layers.water)));
+    let ocean = look(&night, style_of(&night, "water", &[], 2, FeatureGeometry::Unknown));
+    assert_eq!(ocean.color, night_theme.layers.water);
+    assert_eq!(ocean.globe_color, Some(rgb(day.layers.water)));
+    assert_eq!(look(&night, style_of(&night, "earth", &[], 2, FeatureGeometry::Unknown)).globe_color, Some(rgb(day.layers.land)));
+    assert_eq!(look(&night, night.landcover_style(Some("forest"), 4)).globe_color, Some(rgb(day.layers.biomes.forest_cover)));
     assert_eq!(
-        border.sphere_color,
-        Some(rgb(ProtomapsBasemapDefaultMapStyle::softened_boundary_color(day.layers.boundary, 0.15, 0.55)))
+        look(&night, night.overview_road_network_style(Some(1), 3)).globe_color,
+        Some(rgb(day.layers.overview_roads.major))
     );
+    let border = look(&night, night.boundary_style(Some("country"), &map_style::schema::FeatureProperties::empty(), 3));
+    assert_eq!(border.globe_color, Some(rgb(softened_boundary_color(day.layers.boundary, 0.15, 0.55))));
     let day_style = ProtomapsBasemapDefaultMapStyle::new(day);
-    assert_eq!(fill(day_style.biome_style(Some("desert"), 3)).sphere_color, None);
-    assert_eq!(fill(day_style.overview_lake_style(0)).sphere_color, None);
-    assert_eq!(line(day_style.boundary_style(Some("country"), &map_style::schema::FeatureProperties::empty(), 3)).sphere_color, None);
+    assert_eq!(look(&day_style, day_style.biome_style(Some("desert"), 3)).globe_color, None);
+    assert_eq!(look(&day_style, day_style.overview_lake_style(0)).globe_color, None);
+    assert_eq!(
+        look(&day_style, day_style.boundary_style(Some("country"), &map_style::schema::FeatureProperties::empty(), 3)).globe_color,
+        None
+    );
 }
 
-/// The names of the globe's zooms state the day's fill and halo as what
-/// they wear on the globe, in the night's own size and weight, and the
-/// names never on the globe, and a theme without globe labels, state none.
+/// The names of the globe's zooms name colours of the palette whose globe
+/// look is the day's fill and halo, in the night's own size and weight, and
+/// the names never on the globe, and a theme without globe labels, wear
+/// their own.
 #[test]
 fn the_nights_names_wear_the_days_lettering_on_the_globe() {
     let day = ProtomapsBasemapTheme::default();
-    let night = ProtomapsBasemapDefaultMapStyle::new(ProtomapsBasemapTheme::night());
+    let night_theme = support::night_theme();
+    let night = ProtomapsBasemapDefaultMapStyle::new(night_theme.clone());
+    let palette = night.palette();
     let none = map_style::schema::FeatureProperties::empty();
     let text = |style: FeatureStyle| style.point_label_style().expect("a label").text;
+    let rgb = |color: [f32; 4]| [color[0], color[1], color[2]];
     let country = text(night.place_label_style(Some("country"), None, &none));
-    assert_eq!(country.fill_color, ProtomapsBasemapTheme::night().labels.country.fill_color);
-    assert_eq!(country.sphere_fill_color, Some(day.labels.country.fill_color));
-    assert_eq!(country.sphere_stroke_color, Some(day.labels.country.stroke_color));
+    assert_eq!(rgb(palette.get(country.fill_color).color), night_theme.labels.country.fill_color);
+    assert_eq!(palette.get(country.fill_color).globe_color, Some(day.labels.country.fill_color));
+    assert_eq!(palette.get(country.stroke_color).globe_color, Some(day.labels.country.stroke_color));
     let capital_props = [("capital", s("yes"))];
     let capital = text(night.place_label_style(Some("locality"), Some("city"), &map_style::schema::FeatureProperties::new(&capital_props)));
     assert_eq!(capital.weight, LabelFontWeight::Bold, "The capital's weight is the night's own rule");
-    assert_eq!(capital.sphere_fill_color, Some(day.labels.city.fill_color));
-    assert_eq!(text(night.water_label_style(Some("ocean"), &none, 0)).sphere_fill_color, Some(day.labels.water.fill_color));
-    assert_eq!(text(night.poi_label_style(Some("park"), &none)).sphere_fill_color, None, "A POI is never on the globe");
-    let day_country = text(ProtomapsBasemapDefaultMapStyle::new(day).place_label_style(Some("country"), None, &none));
-    assert_eq!(day_country.sphere_fill_color, None);
-    assert_eq!(day_country.sphere_stroke_color, None);
+    assert_eq!(palette.get(capital.fill_color).globe_color, Some(day.labels.city.fill_color));
+    assert_eq!(palette.get(text(night.water_label_style(Some("ocean"), &none, 0)).fill_color).globe_color, Some(day.labels.water.fill_color));
+    // A POI's name is its category's plate, the same on both surfaces.
+    let park = palette.get(text(night.poi_label_style(Some("park"), &none)).fill_color);
+    assert_eq!(rgb(park.color), night_theme.labels.poi_categories.leisure);
+    assert_eq!(park.globe_color, None, "A POI is never on the globe");
+    let day_style = ProtomapsBasemapDefaultMapStyle::new(day.clone());
+    let day_country = text(day_style.place_label_style(Some("country"), None, &none));
+    assert_eq!(day_country.fill_color, country.fill_color, "Every theme names the same places");
+    assert_eq!(day_style.palette().get(day_country.fill_color).globe_color, None);
+    assert_eq!(day_style.palette().get(day_country.stroke_color).globe_color, None);
+    // The colours the drawers read: the globe's at a handover of 0, the
+    // label's own at 1, mixed between.
+    let lettering = palette.get(country.fill_color);
+    assert_eq!(rgb(lettering.resolved(0.0, 3.0)), day.labels.country.fill_color);
+    assert_eq!(rgb(lettering.resolved(1.0, 3.0)), night_theme.labels.country.fill_color);
 }
 
-/// The colours the drawers read: the globe's at a handover of 0, the
-/// label's own at 1 and where it states none, mixed between.
+/// A house number is the POI's appearance, smaller and thin, in the grey
+/// the theme states for it.
 #[test]
-fn a_labels_colours_follow_the_handover() {
-    let lettered = LabelTextStyle {
-        sphere_fill_color: Some([0.0; 3]),
-        sphere_stroke_color: Some([1.0; 3]),
-        ..LabelTextStyle::new([1.0; 3], [0.0; 3], 0.1, 12.0, LabelFontWeight::Bold)
-    };
-    assert_eq!(lettered.fill_color_at_handover(0.0), [0.0; 3]);
-    assert_eq!(lettered.stroke_color_at_handover(0.0), [1.0; 3]);
-    assert_eq!(lettered.fill_color_at_handover(1.0), [1.0; 3]);
-    assert_eq!(lettered.fill_color_at_handover(0.25), [0.25; 3]);
-    assert_eq!(lettered.fill_color_at_handover(2.0), [1.0; 3], "Clamped");
-    let own = LabelTextStyle::new([1.0; 3], [0.0; 3], 0.1, 12.0, LabelFontWeight::Bold);
-    assert_eq!(own.fill_color_at_handover(0.0), [1.0; 3]);
-    assert_eq!(own.stroke_color_at_handover(0.0), [0.0; 3]);
+fn a_house_number_wears_the_themes_grey() {
+    let theme = ProtomapsBasemapTheme::default().with_labels(|labels| labels.address_fill_color = [0.1, 0.2, 0.3]);
+    let style = ProtomapsBasemapDefaultMapStyle::new(theme);
+    assert_eq!(style.palette().get(map_style::style::default::BasemapColor::Address.id()).color, [0.1, 0.2, 0.3, 1.0]);
 }
 
 #[test]
 fn halo_width_tracks_both_the_em_size_and_the_display() {
-    let style = LabelTextStyle::new([0.0; 3], [1.0; 3], 0.15, 11.0, LabelFontWeight::Bold);
+    let style = LabelTextStyle::new(Palette::id_of_style_color_at(0), Palette::id_of_style_color_at(1), 0.15, 11.0, LabelFontWeight::Bold);
     assert_close(style.halo_width_pixels(ScreenScale::new(2.0)), 11.0 * 0.15 * 2.0, 0.0001);
     assert_close(style.halo_width_pixels(ScreenScale::new(3.0)), 11.0 * 0.15 * 3.0, 0.0001);
     let larger = LabelTextStyle { size_points: 22.0, ..style };
     assert!(style.halo_width_pixels(ScreenScale::REFERENCE) < larger.halo_width_pixels(ScreenScale::REFERENCE));
-    assert_eq!(LabelTextStyle::new([0.0; 3], [1.0; 3], 0.1, 11.0, LabelFontWeight::Bold).with_halo_softness(3.0).halo_softness, 1.0);
+    assert_eq!(LabelTextStyle::new(Palette::id_of_style_color_at(0), Palette::id_of_style_color_at(1), 0.1, 11.0, LabelFontWeight::Bold).with_halo_softness(3.0).halo_softness, 1.0);
 }
 
 // MARK: The attribution

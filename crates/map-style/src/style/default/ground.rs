@@ -4,8 +4,8 @@
 //! The ground: the land cover of the overview zooms, the land use of the
 //! street zooms, the rivers and the administrative boundaries drawn on it.
 //!
-//! Polygon draw order is by ascending key. The built-up tints (residential,
-//! industrial) are lowered to key 9 while all greenery goes above them
+//! Polygon draw order is by ascending key. The built-up tints (industrial 8,
+//! residential 9) are lowered while all greenery goes above them
 //! (11-18), otherwise a park lying inside a residential polygon would be
 //! covered and look like bare ground. Greenery stays below water (key 30)
 //! and roads. Each colour gets its own key (the first-wins `styles[key]`
@@ -30,9 +30,8 @@
 
 use crate::schema::FeatureProperties;
 use crate::style::default::rules::{lowercased, parse_bool_value, parse_int_value};
-use crate::style::default::{BiomeStyles, LayerStyles, ProtomapsBasemapDefaultMapStyle};
+use crate::style::default::{BasemapColor, Biome, Boundary, ProtomapsBasemapDefaultMapStyle, Vegetation};
 use crate::style::{FeatureStyle, FillStyle, LineGeometryStyle, LinePass, LineStyle, ZoomFade};
-use crate::Float4;
 
 impl ProtomapsBasemapDefaultMapStyle {
     /// The water fill's key: over every painted ground, under the waterway
@@ -43,6 +42,20 @@ impl ProtomapsBasemapDefaultMapStyle {
     /// (31 and 32) and the ferry routes (33), below the aeroway lines and
     /// the borders.
     pub const BRIDGE_DECK_KEY: u8 = 34;
+
+    /// The land's key: the full-tile background and the basemap's `earth`
+    /// polygon, one colour and no fade, so they share it.
+    pub const LAND_KEY: u8 = 1;
+
+    /// The built-up tints of the land use, each its own key: a key is one
+    /// colour of a tile's style table, and the first feature under a key
+    /// gives it its colour, so the industrial ground under the residential
+    /// key took the residential tone in some tiles and kept its own in
+    /// others. Under the greenery, so a park inside a district shows, over
+    /// the protected areas (7) and the land cover (2 to 6), and apart from
+    /// the land cover's cities (10), which fade out with it.
+    pub const INDUSTRIAL_KEY: u8 = 8;
+    pub const RESIDENTIAL_KEY: u8 = 9;
 
     /// Whether the tile's land cover and land use give way to the
     /// overview's biomes: the tile zooms through
@@ -78,16 +91,14 @@ impl ProtomapsBasemapDefaultMapStyle {
         let network = &self.theme.layers.overview_roads;
         let is_major = rank.unwrap_or(i64::MAX) <= network.major_maximum_rank as i64;
         let width_points = if is_major { network.major_width_points } else { network.minor_width_points };
+        // The veil on the globe (`RoadMetrics::globe_opacity`) is the
+        // palette colour's (`BasemapColor::OverviewNetwork`).
         let pass = LinePass {
             zoom_fade: Self::ROAD_ZOOM_FADE,
             line_width_points: width_points,
-            sphere_alpha: self.theme.road_metrics.globe_opacity,
-            sphere_color: self.globe_color(|layers| {
-                if is_major { layers.overview_roads.major } else { layers.overview_roads.minor }
-            }),
             ..LinePass::new(
                 if is_major { 45 } else { 44 },
-                if is_major { network.major } else { network.minor },
+                self.color(BasemapColor::OverviewNetwork(is_major)),
                 LineGeometryStyle::rounded(
                     width_points as f64 * FeatureStyle::POINT_LOCKED_RIBBON_UNITS_PER_POINT,
                     true,
@@ -111,23 +122,23 @@ impl ProtomapsBasemapDefaultMapStyle {
         if !self.overview_paints_land(tile_zoom) {
             return FeatureStyle::Hidden;
         }
-        let (key, tone): (u8, fn(&BiomeStyles) -> Float4) = match kind {
-            Some("tundra") => (3, |biomes| biomes.tundra),
-            Some("desert") => (4, |biomes| biomes.desert),
-            Some("montane_grassland") => (6, |biomes| biomes.montane_grassland),
-            Some("tropical_grassland") => (7, |biomes| biomes.tropical_grassland),
-            Some("mediterranean_scrub") => (9, |biomes| biomes.mediterranean_scrub),
-            Some("flooded_grassland") => (11, |biomes| biomes.flooded_grassland),
-            Some("mangrove") => (12, |biomes| biomes.mangrove),
-            Some("boreal_forest") => (13, |biomes| biomes.boreal_forest),
-            Some("temperate_conifer_forest") => (14, |biomes| biomes.temperate_conifer_forest),
-            Some("temperate_broadleaf_forest") => (15, |biomes| biomes.temperate_broadleaf_forest),
-            Some("tropical_conifer_forest") => (16, |biomes| biomes.tropical_conifer_forest),
-            Some("tropical_dry_forest") => (18, |biomes| biomes.tropical_dry_forest),
-            Some("tropical_moist_forest") => (19, |biomes| biomes.tropical_moist_forest),
-            _ => (5, |biomes| biomes.temperate_grassland),
+        let (key, biome) = match kind {
+            Some("tundra") => (3, Biome::Tundra),
+            Some("desert") => (4, Biome::Desert),
+            Some("montane_grassland") => (6, Biome::MontaneGrassland),
+            Some("tropical_grassland") => (7, Biome::TropicalGrassland),
+            Some("mediterranean_scrub") => (9, Biome::MediterraneanScrub),
+            Some("flooded_grassland") => (11, Biome::FloodedGrassland),
+            Some("mangrove") => (12, Biome::Mangrove),
+            Some("boreal_forest") => (13, Biome::BorealForest),
+            Some("temperate_conifer_forest") => (14, Biome::TemperateConiferForest),
+            Some("temperate_broadleaf_forest") => (15, Biome::TemperateBroadleafForest),
+            Some("tropical_conifer_forest") => (16, Biome::TropicalConiferForest),
+            Some("tropical_dry_forest") => (18, Biome::TropicalDryForest),
+            Some("tropical_moist_forest") => (19, Biome::TropicalMoistForest),
+            _ => (5, Biome::TemperateGrassland),
         };
-        self.painted_style(key, |layers| tone(&layers.biomes), Self::landcover_zoom_fade())
+        self.polygon(key, BasemapColor::Biome(biome), Self::landcover_zoom_fade())
     }
 
     /// The overview's `lake`, the lakes of tile zoom 0, where the basemap
@@ -136,7 +147,7 @@ impl ProtomapsBasemapDefaultMapStyle {
         if !self.overview_paints_land(tile_zoom) {
             return FeatureStyle::Hidden;
         }
-        self.painted_style(Self::WATER_KEY, |layers| layers.water, ZoomFade::NONE)
+        self.polygon(Self::WATER_KEY, BasemapColor::Water, ZoomFade::NONE)
     }
 
     /// The basemap's `landcover`: the continuous Daylight land cover it
@@ -178,29 +189,35 @@ impl ProtomapsBasemapDefaultMapStyle {
             // (`cover_fade_in`), and leaves with the biomes.
             let cover_fade = self.cover_fade_in(tile_zoom).unwrap_or(fade);
             return match kind {
-                Some("forest") if cover_drawn => self.painted_style(20, |layers| layers.biomes.forest_cover, cover_fade),
+                Some("forest") if cover_drawn => self.polygon(20, BasemapColor::Biome(Biome::ForestCover), cover_fade),
                 Some("farmland") if cover_drawn => {
-                    self.painted_style(21, |layers| layers.biomes.farmland_cover, cover_fade)
+                    self.polygon(21, BasemapColor::Biome(Biome::FarmlandCover), cover_fade)
                 }
-                Some("barren") if cover_drawn => self.painted_style(22, |layers| layers.biomes.barren_cover, cover_fade),
-                Some("glacier") => self.painted_style(23, |layers| layers.ice, fade),
-                Some("urban_area") => self.painted_style(24, |layers| layers.residential, fade),
+                Some("barren") if cover_drawn => self.polygon(22, BasemapColor::Biome(Biome::BarrenCover), cover_fade),
+                Some("glacier") => self.polygon(23, BasemapColor::Ice, fade),
+                Some("urban_area") => self.polygon(24, BasemapColor::Residential, fade),
                 _ => FeatureStyle::Hidden,
             };
         }
-        let amount = Self::vegetation_blend_amount(tile_zoom);
+        // The vegetation classes blend toward the shared green of the globe
+        // by the tile's zoom, each step a colour of the palette
+        // (`BasemapColor::vegetation_step`).
+        let step = BasemapColor::vegetation_step(tile_zoom);
         match kind {
-            Some("barren") => self.painted_style(3, |layers| layers.sand, fade),
-            Some("farmland") => self.painted_style(5, |layers| blend(layers.farmland, layers.grass, amount), fade),
-            Some("forest") => self.painted_style(6, |layers| blend(layers.wood, layers.grass, amount * 0.75), fade),
-            Some("glacier") => self.painted_style(8, |layers| layers.ice, fade),
+            Some("barren") => self.polygon(3, BasemapColor::Sand, fade),
+            Some("farmland") => self.polygon(5, BasemapColor::Vegetation(Vegetation::Farmland, step), fade),
+            Some("forest") => self.polygon(6, BasemapColor::Vegetation(Vegetation::Forest, step), fade),
+            // Under the other classes, which never overlap it: the land
+            // cover's classes are one partition of the ground. Key 8 is the
+            // land use's built ground.
+            Some("glacier") => self.polygon(2, BasemapColor::Ice, fade),
             // Cities are the one thing a region view exists to show: the
             // residential tone, clearly apart from the greens, the same the
             // street map's residential land use wears from z8.
-            Some("urban_area") => self.painted_style(10, |layers| layers.residential, fade),
+            Some("urban_area") => self.polygon(10, BasemapColor::Residential, fade),
             // Grassland, scrub, a feature with no kind, and every class the
             // style does not name.
-            _ => self.painted_style(4, |layers| blend(layers.land, layers.grass, amount), fade),
+            _ => self.polygon(4, BasemapColor::Vegetation(Vegetation::Grassland, step), fade),
         }
     }
 
@@ -220,28 +237,6 @@ impl ProtomapsBasemapDefaultMapStyle {
         }
     }
 
-    /// How far the vegetation classes blend toward the shared tone at a
-    /// tile zoom: 1 is the full massive-overview merge, 0 the unmixed
-    /// palette.
-    pub fn vegetation_blend_amount(tile_zoom: i32) -> f32 {
-        // The full merge exists for the globe (z0-2), where raster blobs
-        // must disappear into one green mass. It releases fast below that:
-        // a half blend held into the country zooms kept every class the same
-        // green family while leaving the blob edges visible, which read as
-        // camouflage blotches over a plain that is two-thirds cropland. By
-        // z5 the ground and the fields are back to their own near-cream
-        // tones and forests are the one green left on them.
-        match tile_zoom {
-            i32::MIN..=2 => 1.0,
-            3 => 0.5,
-            4 => 0.3,
-            5 => 0.15,
-            6 => 0.08,
-            7 => 0.04,
-            _ => 0.0,
-        }
-    }
-
     /// The basemap's `landuse`: the OSM land use and the natural cover, one
     /// kind per feature, on every tile that ships it. It lies over the land
     /// cover of the coarse tiles that carry both. A kind the style does not
@@ -249,6 +244,7 @@ impl ProtomapsBasemapDefaultMapStyle {
     pub fn landuse_style(&self, kind: Option<&str>, tile_zoom: i32) -> FeatureStyle {
         let layers = &self.theme.layers;
         let fade = ZoomFade::NONE;
+        let trees = &layers.trees;
         if self.overview_paints_land(tile_zoom) {
             // The biomes paint the land, and the land use draws over them
             // what the land cover does, in the cover tones, in its own block
@@ -265,43 +261,43 @@ impl ProtomapsBasemapDefaultMapStyle {
             // first cover zooms (`cover_fade_in`).
             if tile_zoom < layers.biomes.cover_minimum_tile_zoom {
                 return if kind == Some("glacier") {
-                    self.painted_style(29, |layers| layers.ice, ZoomFade::NONE)
+                    self.polygon(29, BasemapColor::Ice, ZoomFade::NONE)
                 } else {
                     FeatureStyle::Hidden
                 };
             }
             let cover_fade = self.cover_fade_in(tile_zoom).unwrap_or(ZoomFade::NONE);
             return match kind {
-                Some("forest" | "wood") => self.painted_style(25, |layers| layers.biomes.forest_cover, cover_fade),
+                Some("forest" | "wood") => self.polygon(25, BasemapColor::Biome(Biome::ForestCover), cover_fade),
                 Some("farmland" | "orchard" | "allotments" | "vineyard" | "plant_nursery") => {
-                    self.painted_style(26, |layers| layers.biomes.farmland_cover, cover_fade)
+                    self.polygon(26, BasemapColor::Biome(Biome::FarmlandCover), cover_fade)
                 }
                 Some("sand" | "beach" | "bare_rock" | "quarry" | "scree" | "shingle") => {
-                    self.painted_style(27, |layers| layers.biomes.barren_cover, cover_fade)
+                    self.polygon(27, BasemapColor::Biome(Biome::BarrenCover), cover_fade)
                 }
-                Some("wetland") => self.painted_style(28, |layers| layers.wetland, cover_fade),
-                Some("glacier") => self.painted_style(29, |layers| layers.ice, ZoomFade::NONE),
+                Some("wetland") => self.polygon(28, BasemapColor::Wetland, cover_fade),
+                Some("glacier") => self.polygon(29, BasemapColor::Ice, ZoomFade::NONE),
                 _ => FeatureStyle::Hidden,
             };
         }
         match kind {
             Some("residential" | "neighbourhood" | "farmyard") => {
-                self.painted_style(9, |layers| layers.residential, fade)
+                self.polygon(Self::RESIDENTIAL_KEY, BasemapColor::Residential, fade)
             }
             // A protected area blankets whole regions and city centres: a
             // faint green over the land, under the built-up tints and every
             // other fill, so it shows only where nothing else is.
-            Some("protected_area") => self.painted_style(7, |layers| blend(layers.land, layers.grass, 0.25), fade),
+            Some("protected_area") => self.polygon(7, BasemapColor::ProtectedArea, fade),
             // Schools and hospitals are the muted built tone, not a green:
             // their grounds are courtyards and car parks, not parks.
             Some(
                 "commercial" | "industrial" | "railway" | "military" | "hospital" | "school" | "university"
                 | "college",
-            ) => self.painted_style(9, |layers| layers.industrial, fade),
+            ) => self.polygon(Self::INDUSTRIAL_KEY, BasemapColor::Industrial, fade),
             Some("forest" | "wood") => FeatureStyle::Fill(FillStyle {
                 zoom_fade: fade,
-                trees: layers.trees.wood,
-                ..self.painted(11, |layers| layers.wood)
+                trees: trees.wood,
+                ..self.fill(11, BasemapColor::Wood)
             }),
             // One green for all urban greenery, so no two-tone seam where a
             // park meets the pitch inside it. The parks grow the scattered
@@ -313,26 +309,26 @@ impl ProtomapsBasemapDefaultMapStyle {
                 | "scrub" | "heath" | "village_green" | "camp_site" | "picnic_site",
             ) => FeatureStyle::Fill(FillStyle {
                 zoom_fade: fade,
-                trees: layers.trees.park,
-                ..self.painted(12, |layers| layers.grass)
+                trees: trees.park,
+                ..self.fill(12, BasemapColor::Grass)
             }),
             Some("grass" | "meadow" | "golf_course" | "pitch" | "playground" | "dog_park" | "grassland") => {
                 FeatureStyle::Fill(FillStyle {
                     zoom_fade: fade,
                     excludes_trees: true,
-                    ..self.painted(12, |layers| layers.grass)
+                    ..self.fill(12, BasemapColor::Grass)
                 })
             }
             Some("farmland" | "orchard" | "allotments" | "vineyard" | "plant_nursery") => {
-                self.painted_style(13, |layers| layers.farmland, fade)
+                self.polygon(13, BasemapColor::Farmland, fade)
             }
-            Some("wetland") => self.painted_style(14, |layers| layers.wetland, fade),
-            Some("glacier") => self.painted_style(17, |layers| layers.ice, fade),
+            Some("wetland") => self.polygon(14, BasemapColor::Wetland, fade),
+            Some("glacier") => self.polygon(17, BasemapColor::Ice, fade),
             Some("sand" | "beach" | "bare_rock" | "quarry" | "scree" | "shingle") => {
-                self.painted_style(18, |layers| layers.sand, fade)
+                self.polygon(18, BasemapColor::Sand, fade)
             }
             Some("aerodrome" | "airfield" | "runway" | "taxiway" | "apron" | "helipad") => {
-                self.painted_style(19, |layers| layers.aeroway, fade)
+                self.polygon(19, BasemapColor::Aeroway, fade)
             }
             // The basemap ships a bridge's deck (`man_made=bridge`) as a
             // `pedestrian` area, the same kind as a paved square. The deck
@@ -342,13 +338,13 @@ impl ProtomapsBasemapDefaultMapStyle {
             // ground it is.
             Some("pedestrian" | "pier") => FeatureStyle::Fill(FillStyle {
                 draws_among_ground_lines: true,
-                ..self.painted(Self::BRIDGE_DECK_KEY, |layers| layers.land)
+                ..self.fill(Self::BRIDGE_DECK_KEY, BasemapColor::Land)
             }),
             // Everything else the basemap ships (retail, construction, a
             // platform, a kindergarten, a stadium, a marina, `other`) is
             // built or managed ground: the muted built tone marks where it
             // is without a colour of its own.
-            _ => self.painted_style(9, |layers| layers.industrial, fade),
+            _ => self.polygon(Self::INDUSTRIAL_KEY, BasemapColor::Industrial, fade),
         }
     }
 
@@ -378,13 +374,11 @@ impl ProtomapsBasemapDefaultMapStyle {
             Some("stream") => (1.4, 0.5),
             _ => (1.0, 0.5),
         };
-        let tone = |layers: &LayerStyles| if is_culvert { Self::tunnel_tone(layers.water) } else { layers.water };
         self.round_line(
             if is_culvert { 31 } else { 32 },
-            tone(&self.theme.layers),
+            if is_culvert { BasemapColor::WaterTunnel } else { BasemapColor::Water },
             width,
             minimum_width_points,
-            self.globe_color(tone),
         )
     }
 
@@ -419,24 +413,14 @@ impl ProtomapsBasemapDefaultMapStyle {
         // `FeatureStyle::point_locked_line`, which documents the principle
         // they originated): width and dash pattern in layout points, opaque,
         // butt ends, ribbon provisioned to host the width. One key per
-        // colour. The softening of the palette's boundary tone is the same
-        // over the plane's palette and the globe's.
-        let (key, width_points, (toward_white, alpha)): (u8, f32, (f32, f32)) = match level {
-            // A national border is a reference line, not the subject of the
-            // map: it draws through the fills, half transparent, and over a
-            // country or the globe it lightens a little. Still the strongest
-            // line of the family at every zoom, so it stands apart from the
-            // regional borders by colour as well as by being the one solid
-            // line among them.
-            Level::Country => (103, 1.0, if tile_zoom <= 6 { (0.15, 0.55) } else { (0.0, 0.65) }),
-            // Regional borders are a step lighter and more transparent than
-            // the national ones at every zoom, and over a country or the
-            // globe, where the lines are the one cold hue in the frame and a
-            // full purple reads as scribble, they lighten further.
-            Level::Region => (100, 1.1, if tile_zoom <= 6 { (0.45, 0.45) } else { (0.2, 0.6) }),
-            Level::Local => (98, 0.7, (0.45, 0.55)),
+        // colour. The tone of each level is the palette's, the border's
+        // softened toward white and made translucent by its own amounts,
+        // over the globe and a country apart (`Boundary`).
+        let (key, width_points, tone) = match level {
+            Level::Country => (103, 1.0, if tile_zoom <= 6 { Boundary::CountryOverview } else { Boundary::Country }),
+            Level::Region => (100, 1.1, if tile_zoom <= 6 { Boundary::RegionOverview } else { Boundary::Region }),
+            Level::Local => (98, 0.7, Boundary::Local),
         };
-        let tone = |layers: &LayerStyles| Self::softened_boundary_color(layers.boundary, toward_white, alpha);
         // Borders are drawn as lines only: the point-locked mode fills no
         // areas, so a boundary that arrives as a polygon is never a blob.
         // The dash is part of the baked style, so a disputed line takes the
@@ -451,25 +435,11 @@ impl ProtomapsBasemapDefaultMapStyle {
         };
         FeatureStyle::point_locked_line(
             if disputed { key - 1 } else { key },
-            tone(&self.theme.layers),
+            self.color(BasemapColor::Boundary(tone)),
             width_points,
             dash_length_points,
             dash_gap_points,
             ZoomFade::OVERVIEW,
-            self.globe_color(tone),
         )
     }
-
-    /// The boundary tone moved toward white by `amount`, its alpha scaled
-    /// by `alpha`.
-    pub fn softened_boundary_color(color: Float4, amount: f32, alpha: f32) -> Float4 {
-        let white = [1.0, 1.0, 1.0, color[3]];
-        let softened: Float4 = [0, 1, 2, 3].map(|i| color[i] + (white[i] - color[i]) * amount);
-        [softened[0], softened[1], softened[2], color[3] * alpha]
-    }
-}
-
-/// `base` moved toward `target` by `amount`.
-pub(crate) fn blend(base: Float4, target: Float4, amount: f32) -> Float4 {
-    [0, 1, 2, 3].map(|i| base[i] + (target[i] - base[i]) * amount)
 }

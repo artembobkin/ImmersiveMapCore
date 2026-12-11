@@ -9,7 +9,8 @@
 mod support;
 
 use map_style::schema::{FeatureGeometry, RouteFacts};
-use map_style::style::default::{ProtomapsBasemapTheme, RouteShieldRule, RouteShields};
+use map_style::style::default::palette::shield_appearance;
+use map_style::style::default::{BasemapColor, ProtomapsBasemapTheme, RouteShieldRule, RouteShields};
 use map_style::style::{RoadStyle, RouteShieldShape};
 use support::*;
 
@@ -21,7 +22,8 @@ fn road(props: Props, zoom: i32) -> Option<RoadStyle> {
 fn a_national_number_leads_the_european_one() {
     let shields = RouteShields::default().shields(&[RouteFacts::new("e-road", "E22"), RouteFacts::new("ru:national", "М-9")]);
     assert_eq!(shields.iter().map(|shield| shield.text.as_str()).collect::<Vec<_>>(), ["М-9", "E22"]);
-    assert_eq!(shields.iter().map(|shield| shield.appearance.fill_color[0]).collect::<Vec<_>>(), [0.827, 0.0]);
+    let palette = BasemapColor::palette(&ProtomapsBasemapTheme::default());
+    assert_eq!(shields.iter().map(|shield| palette.get(shield.appearance.fill_color).color[0]).collect::<Vec<_>>(), [0.827, 0.0]);
 }
 
 #[test]
@@ -74,7 +76,15 @@ fn a_route_no_rule_names_takes_the_fallback_plate_and_the_same_number_stands_onc
     let signs = RouteShields::default();
     let shields = signs.shields(&[RouteFacts::unnetworked("46К-1011"), RouteFacts::new("ru:regional", "46К-1011")]);
     assert_eq!(shields.iter().map(|shield| shield.text.as_str()).collect::<Vec<_>>(), ["46К-1011"]);
-    assert_eq!(shields[0].appearance, RouteShields::default_fallback());
+    // The fallback's plate in the palette's places of the slot after the rules'.
+    assert_eq!(shields[0].appearance, shield_appearance(&RouteShields::default_fallback(), signs.rules.len()));
+    let palette = BasemapColor::palette(&ProtomapsBasemapTheme::default());
+    let fallback = RouteShields::default_fallback();
+    let rgb = |id| { let c = palette.get(id).color; [c[0], c[1], c[2]] };
+    assert_eq!(rgb(shields[0].appearance.fill_color), fallback.fill_color);
+    assert_eq!(rgb(shields[0].appearance.text_color), fallback.text_color);
+    assert_eq!(rgb(shields[0].appearance.border_color), fallback.border_color);
+    assert_eq!(shields[0].appearance.header_color, None);
     let unsigned = RouteShields { fallback: None, ..signs };
     assert!(unsigned.shields(&[RouteFacts::unnetworked("46К-1011")]).is_empty());
 }
@@ -89,7 +99,11 @@ fn a_changed_sign_changes_the_cache_fingerprint() {
         }
     });
     assert_ne!(base.cache_fingerprint(), resized.cache_fingerprint());
-    assert_ne!(base.cache_fingerprint(), recoloured.cache_fingerprint());
+    // The signs' colours are the palette's, read by the frame: a recolour
+    // keeps the tiles and changes the palette alone.
+    assert_eq!(base.cache_fingerprint(), recoloured.cache_fingerprint());
+    assert_ne!(BasemapColor::palette(&base), BasemapColor::palette(&recoloured));
+    assert_eq!(BasemapColor::palette(&base).layout_fingerprint(), BasemapColor::palette(&recoloured).layout_fingerprint());
 }
 
 #[test]

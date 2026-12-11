@@ -44,7 +44,17 @@ struct BuildingDraw {
 }
 
 @group(1) @binding(0) var<storage, read> draws: array<BuildingDraw>;
-@group(2) @binding(0) var<storage, read> styles: array<vec4f>;
+// The tile's extruded style table: each building style's place in the
+// frame's palette (the Swift `TilePolygonStyle`), and its flags.
+struct ExtrudedStyle {
+    paletteIndex: u32,
+    flags: u32,
+}
+
+// The frame's palette, in the standing frame (group 0): the colour every
+// style names, resolved for the frame.
+@group(0) @binding(7) var<storage, read> palette: array<vec4f>;
+@group(2) @binding(0) var<storage, read> styles: array<ExtrudedStyle>;
 @group(3) @binding(0) var<storage, read> buildingLifts: array<f32>;
 @group(3) @binding(1) var<uniform> buildingLift: BuildingLift;
 
@@ -91,7 +101,7 @@ fn tileExtrudedVertex(in: ExtrudedVertexIn, @builtin(instance_index) drawIndex: 
     out.position = camera.matrix * worldPosition;
     out.worldPosition = worldPosition.xyz;
     out.worldNormal = normalize(normalMatrix * vec3f(in.normalXY, in.normalZ));
-    out.color = styles[in.styleIndex].rgb;
+    out.color = palette[styles[in.styleIndex].paletteIndex].rgb;
     out.metersToWorldZ = draw.metersToWorldZ;
     out.groundZ = buildingLiftLocalZ(in.buildingOrdinal, draw.modelZScale) * draw.modelZScale;
     return out;

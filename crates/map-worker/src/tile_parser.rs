@@ -22,12 +22,11 @@ use tile_parse::tile::Tile;
 use tile_parse::unification::TileArenaMeta;
 
 /// What a worker is configured with, as JSON (camelCase).
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 struct ParserConfig {
-    /// "light" or "night": the built-in palette the theme starts from.
-    palette: String,
-    /// A whole theme, in place of the palette's.
+    /// A whole theme, in place of the built-in style's. A look of a style
+    /// file (the night) is sent as its theme.
     theme: Option<ProtomapsBasemapTheme>,
     language: LabelLanguage,
     fallback_policy: LabelFallbackPolicy,
@@ -35,12 +34,6 @@ struct ParserConfig {
     /// brings its own source of glyphs, which says what it can draw.
     glyphs: Vec<u32>,
     options: OptionsConfig,
-}
-
-impl Default for ParserConfig {
-    fn default() -> Self {
-        ParserConfig { palette: "light".into(), theme: None, language: LabelLanguage::default(), fallback_policy: LabelFallbackPolicy::default(), glyphs: Vec::new(), options: OptionsConfig::default() }
-    }
 }
 
 /// `TileParseOptions` as the settings tree states it.
@@ -136,11 +129,7 @@ impl TileParser {
 
     fn build(config: &str, source: Option<Arc<dyn GlyphSource>>) -> Result<TileParser, String> {
         let config: ParserConfig = if config.trim().is_empty() { ParserConfig::default() } else { serde_json::from_str(config).map_err(|e| format!("parser config: {e}"))? };
-        let style = match (config.theme, config.palette.as_str()) {
-            (Some(theme), _) => ProtomapsBasemapMapStyle::new(theme),
-            (None, "night") => ProtomapsBasemapMapStyle::night(),
-            (None, _) => ProtomapsBasemapMapStyle::default(),
-        };
+        let style = config.theme.map_or_else(ProtomapsBasemapMapStyle::default, ProtomapsBasemapMapStyle::new);
         let runtime = MapStyleRuntime::new(&AnyMapStyle::new(&style));
         let (layout, coverage) = match source {
             Some(source) => {

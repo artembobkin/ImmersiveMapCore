@@ -18,7 +18,9 @@ message StyleFile {
   string engine_version = 2;
   // The settings that differ from the defaults.
   Settings settings = 3;
-  // Files the settings name, carried in the file. None is read yet.
+  // Files the settings name, carried in the file, so that a look and the
+  // data it draws are one file: a setting names one by a string marked
+  // `asset` in the schema (`OverviewSourceAsset.name`).
   repeated Asset assets = 4;
 }
 

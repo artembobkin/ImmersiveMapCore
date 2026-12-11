@@ -5,12 +5,11 @@ use mvt::Value;
 
 use crate::schema::default::trim_whitespaces;
 use crate::schema::{FeatureGeometry, FeatureProperties, RoadFacts, RoadStructure};
-use crate::style::default::{LayerStyles, ProtomapsBasemapTheme};
+use crate::style::default::{BasemapColor, ProtomapsBasemapTheme};
 use crate::style::{
     BaseColors, FeatureStyle, FeatureStyleContext, FillStyle, Hillshade, LabelOpacity, LineGeometryStyle, LinePass,
-    LineStyle, RoadLevel, RoadTier, TerrainOcclusion, TreePalette, VectorTileStyle, WaterNameKind, ZoomFade,
+    LineStyle, Palette, RoadLevel, RoadTier, TerrainOcclusion, TreePalette, VectorTileStyle, WaterNameKind, ZoomFade,
 };
-use crate::{Float3, Float4};
 
 /// The built-in style, for the Protomaps basemap schema (tiles version 4):
 /// the layers `earth`, `landcover`, `landuse`, `water`, `buildings`,
@@ -29,7 +28,7 @@ pub struct ProtomapsBasemapDefaultMapStyle {
 }
 
 impl ProtomapsBasemapDefaultMapStyle {
-    pub const IMPLEMENTATION_REVISION: u32 = 27;
+    pub const IMPLEMENTATION_REVISION: u32 = 28;
 
     /// The style draws what the tile carries and adds no zoom gate of its
     /// own: the basemap already thins every layer per tile level, so a
@@ -39,7 +38,7 @@ impl ProtomapsBasemapDefaultMapStyle {
 
     /// The camera zoom the roads switch from the globe's look, the highway
     /// yellow under its veil, to their own colour and alpha, at once
-    /// (`LinePass::sphere_look_until_zoom`): where the globe has finished
+    /// (`PaletteColor::globe_look_until_zoom`): where the globe has finished
     /// its unroll and the land cover is fading out (`landcover_zoom_fade`).
     pub const ROAD_LOOK_SWITCH_ZOOM: f32 = 7.0;
 
@@ -107,7 +106,7 @@ impl ProtomapsBasemapDefaultMapStyle {
         let kind_detail = kind_detail_owned.as_deref();
 
         match layer.as_str() {
-            "earth" => self.painted_style(2, |layers| layers.land, ZoomFade::NONE),
+            "earth" => self.polygon(Self::LAND_KEY, BasemapColor::Land, ZoomFade::NONE),
             "landcover" => self.landcover_style(kind, z),
             "landuse" => self.landuse_style(kind, z),
             "biome" => self.biome_style(kind, z),
@@ -119,7 +118,7 @@ impl ProtomapsBasemapDefaultMapStyle {
                 // No tree stands in a pond or a river.
                 FeatureGeometry::Polygon | FeatureGeometry::Unknown => FeatureStyle::Fill(FillStyle {
                     excludes_trees: true,
-                    ..self.painted(Self::WATER_KEY, |layers| layers.water)
+                    ..self.fill(Self::WATER_KEY, BasemapColor::Water)
                 }),
             },
             "buildings" => {
@@ -146,43 +145,39 @@ impl ProtomapsBasemapDefaultMapStyle {
         }
     }
 
-    /// A fill whose colour is one pick from the palette: the plane's from
-    /// `layers`, the globe's from `globe_layers` where the theme has one, so
-    /// one rule colours both surfaces.
-    pub fn painted(&self, key: u8, pick: impl Fn(&LayerStyles) -> Float4) -> FillStyle {
-        FillStyle { sphere_color: self.globe_color(&pick), ..FillStyle::new(key, pick(&self.theme.layers)) }
+    /// A fill in a colour of the palette (`BasemapColor`), which holds its
+    /// look on the plane and on the globe.
+    pub fn fill(&self, key: u8, color: BasemapColor) -> FillStyle {
+        FillStyle::new(key, self.color(color))
     }
 
-    /// A painted fill (`painted`) that fades with the camera zoom.
-    pub fn painted_style(&self, key: u8, pick: impl Fn(&LayerStyles) -> Float4, zoom_fade: ZoomFade) -> FeatureStyle {
-        FeatureStyle::Fill(FillStyle { zoom_fade, ..self.painted(key, pick) })
-    }
-
-    /// The colour a pick from the palette wears on the globe, `None` where
-    /// the theme has no globe palette (the pick's own colour then).
-    pub fn globe_color(&self, pick: impl Fn(&LayerStyles) -> Float4) -> Option<Float3> {
-        self.theme.globe_layers.as_ref().map(|globe| {
-            let color = pick(globe);
-            [color[0], color[1], color[2]]
-        })
+    /// A fill (`fill`) that fades with the camera zoom.
+    pub fn polygon(&self, key: u8, color: BasemapColor, zoom_fade: ZoomFade) -> FeatureStyle {
+        FeatureStyle::Fill(FillStyle { zoom_fade, ..self.fill(key, color) })
     }
 
     /// A world-locked line of round caps and joins, its width in tile
     /// units.
-    pub fn round_line(&self, key: u8, color: Float4, width: f64, minimum_width_points: f32, sphere_color: Option<Float3>) -> FeatureStyle {
+    pub fn round_line(&self, key: u8, color: BasemapColor, width: f64, minimum_width_points: f32) -> FeatureStyle {
         FeatureStyle::Line(LineStyle::new(LinePass {
             minimum_width_points,
-            sphere_color,
-            ..LinePass::new(key, color, LineGeometryStyle::rounded(width, true, true))
+            ..LinePass::new(key, self.color(color), LineGeometryStyle::rounded(width, true, true))
         }))
     }
 }
 
 impl VectorTileStyle for ProtomapsBasemapDefaultMapStyle {
-    /// The palette's fingerprint and the rules' revision: a change to either
+    /// The theme's fingerprint, its colours left out (they are the
+    /// palette's, `palette`), and the rules' revision: a change to either
     /// re-prepares every tile.
     fn cache_fingerprint(&self) -> u32 {
         self.theme.cache_fingerprint().wrapping_add(Self::IMPLEMENTATION_REVISION)
+    }
+
+    /// The theme's palette (`BasemapColor`): every colour the fills, the
+    /// lines and the buildings draw in.
+    fn palette(&self) -> Palette {
+        BasemapColor::palette(&self.theme)
     }
 
     /// The land, the water and the ice of the theme, where no tile paints.
@@ -222,7 +217,7 @@ impl VectorTileStyle for ProtomapsBasemapDefaultMapStyle {
     /// quad only guards a tile with no earth feature (open ocean, where it
     /// lies under the water fill) and the holes an ocean's islands cut.
     fn background_style(&self, _tile_zoom: i32) -> FeatureStyle {
-        self.painted_style(1, |layers| layers.land, ZoomFade::NONE)
+        self.polygon(Self::LAND_KEY, BasemapColor::Land, ZoomFade::NONE)
     }
 
     /// The basemap ships the ocean names as points of `water` from z0, so

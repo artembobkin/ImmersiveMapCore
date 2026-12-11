@@ -21,7 +21,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use map_style::style::{LabelFontWeight, LabelOpacity, LabelOpacityFrame, LabelTextStyle, RouteShieldShape};
+use map_style::style::{ColorId, LabelFontWeight, LabelOpacity, LabelOpacityFrame, LabelTextStyle, RouteShieldShape};
 use tile_parse::prepared_labels::RouteShieldRunStyle;
 
 use super::atlases::LabelAtlases;
@@ -102,18 +102,21 @@ fn grown_size(current: u64, needed: u64) -> u64 {
     size
 }
 
-/// The colour a label wears at a point of the globe's handover to the plane:
-/// the globe's at 0, its own at 1 and wherever it states no globe colour.
-pub fn color_at_handover(sphere: Option<[f32; 3]>, own: [f32; 3], handover: f64) -> [f32; 3] {
-    let Some(sphere) = sphere else { return own };
-    let t = handover.clamp(0.0, 1.0) as f32;
-    [0, 1, 2].map(|channel| sphere[channel] + (own[channel] - sphere[channel]) * t)
+/// The RGB of a colour of the frame's palette (`FrameContext::palette`),
+/// black for a place the palette does not have. The colour's alpha is not
+/// a label's: its opacity is its style's.
+pub fn palette_rgb(palette: &[f32], color: ColorId) -> [f32; 3] {
+    let at = color.index() as usize * map_style::style::Palette::FRAME_FLOATS_PER_COLOR;
+    match palette.get(at..at + 3) {
+        Some(rgb) => [rgb[0], rgb[1], rgb[2]],
+        None => [0.0; 3],
+    }
 }
 
 /// A text style's draw record: fill, halo, halo width and fill bias in pixels, opacity, halo softness.
-pub fn text_style_record(style: &LabelTextStyle, handover: f64, pixels_per_point: f64, opacity: f32) -> [f32; 16] {
-    let fill = color_at_handover(style.sphere_fill_color, style.fill_color, handover);
-    let stroke = color_at_handover(style.sphere_stroke_color, style.stroke_color, handover);
+pub fn text_style_record(style: &LabelTextStyle, palette: &[f32], pixels_per_point: f64, opacity: f32) -> [f32; 16] {
+    let fill = palette_rgb(palette, style.fill_color);
+    let stroke = palette_rgb(palette, style.stroke_color);
     let ppp = pixels_per_point as f32;
     let mut f = [0.0; 16];
     f[..3].copy_from_slice(&fill);
@@ -128,9 +131,9 @@ pub fn text_style_record(style: &LabelTextStyle, handover: f64, pixels_per_point
 }
 
 /// A POI disc's draw record: the plate's colour, the icon white, the opacity.
-pub fn poi_style_record(style: &LabelTextStyle, opacity: f32) -> [f32; 16] {
+pub fn poi_style_record(style: &LabelTextStyle, palette: &[f32], opacity: f32) -> [f32; 16] {
     let mut f = [0.0; 16];
-    f[..3].copy_from_slice(&style.fill_color);
+    f[..3].copy_from_slice(&palette_rgb(palette, style.fill_color));
     f[3] = 1.0;
     f[4..8].fill(1.0);
     f[14] = opacity;
@@ -138,12 +141,12 @@ pub fn poi_style_record(style: &LabelTextStyle, opacity: f32) -> [f32; 16] {
 }
 
 /// A route plate's draw record: fill, border, band, border width, corner radius, band share, shape.
-pub fn route_shield_record(style: &RouteShieldRunStyle) -> [f32; 16] {
-    let header = style.header_color.unwrap_or(style.fill_color);
+pub fn route_shield_record(style: &RouteShieldRunStyle, palette: &[f32]) -> [f32; 16] {
+    let header = palette_rgb(palette, style.header_color.unwrap_or(style.fill_color));
     let mut f = [0.0; 16];
-    f[..3].copy_from_slice(&style.fill_color);
+    f[..3].copy_from_slice(&palette_rgb(palette, style.fill_color));
     f[3] = 1.0;
-    f[4..7].copy_from_slice(&style.border_color);
+    f[4..7].copy_from_slice(&palette_rgb(palette, style.border_color));
     f[7] = 1.0;
     f[8..11].copy_from_slice(&header);
     f[11] = 1.0;
@@ -363,20 +366,20 @@ impl ScreenLabelSubsystem {
     }
 
     /// The frame's draws in their order, with their records.
-    fn record_draws(&mut self, handover: f64, pixels_per_point: f64, opacity: LabelOpacityFrame) {
+    fn record_draws(&mut self, palette: &[f32], pixels_per_point: f64, opacity: LabelOpacityFrame) {
         self.draw_records.clear();
         self.draws.clear();
         let tiles: Vec<(Arc<TileLabels>, usize)> = self.prepare.cache.records.iter().filter(|record| record.count > 0).map(|record| (record.labels.clone(), record.start)).collect();
         for (tile, shift) in &tiles {
             let text = &tile.meta.text;
             for (span, style) in tile.runs.poi_icon_runs.iter().zip(&text.poi_icon_run_styles).filter(|(span, _)| span.vertex_count > 0) {
-                self.push_draw(Pipeline::Poi, Atlas::Poi, tile, *span, poi_style_record(style, opacity.opacity(style)), *shift);
+                self.push_draw(Pipeline::Poi, Atlas::Poi, tile, *span, poi_style_record(style, palette, opacity.opacity(style)), *shift);
             }
         }
         for (tile, shift) in &tiles {
             let text = &tile.meta.text;
             for (span, style) in tile.runs.route_shield_runs.iter().zip(&text.route_shield_run_styles).filter(|(span, _)| span.vertex_count > 0) {
-                self.push_draw(Pipeline::RouteShield, Atlas::Poi, tile, *span, route_shield_record(style), *shift);
+                self.push_draw(Pipeline::RouteShield, Atlas::Poi, tile, *span, route_shield_record(style, palette), *shift);
             }
         }
         for (tile, shift) in &tiles {
@@ -386,7 +389,7 @@ impl ScreenLabelSubsystem {
                     LabelFontWeight::Bold => Atlas::Bold,
                     LabelFontWeight::Thin => Atlas::Thin,
                 };
-                self.push_draw(Pipeline::Text, atlas, tile, *span, text_style_record(style, handover, pixels_per_point, opacity.opacity(style)), *shift);
+                self.push_draw(Pipeline::Text, atlas, tile, *span, text_style_record(style, palette, pixels_per_point, opacity.opacity(style)), *shift);
             }
         }
         // The road names, after every base label: their shift is the record's first glyph in the frame's glyph records.
@@ -400,7 +403,7 @@ impl ScreenLabelSubsystem {
                 LabelFontWeight::Thin => Atlas::Thin,
             };
             // The road names stand on the plane alone: the plane's colours.
-            self.push_draw(Pipeline::RoadText, atlas, tile, tile.runs.road_glyphs, text_style_record(style, 1.0, pixels_per_point, opacity.opacity(style)), *shift);
+            self.push_draw(Pipeline::RoadText, atlas, tile, tile.runs.road_glyphs, text_style_record(style, palette, pixels_per_point, opacity.opacity(style)), *shift);
         }
     }
 }
@@ -441,7 +444,7 @@ impl RenderSubsystem for ScreenLabelSubsystem {
             return;
         }
         let opacity = self.label_opacity.frame(context.planning_zoom);
-        self.record_draws(context.globe_handover, context.pixels_per_point, opacity);
+        self.record_draws(context.palette, context.pixels_per_point, opacity);
 
         // The frame: the screen matrix and the pixels per point, then the records.
         let mut frame = [0u8; LABEL_FRAME_BYTES as usize];

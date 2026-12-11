@@ -162,11 +162,6 @@ impl TreePalette {
     /// tree reads on it, lightening to the wood's own tone at the top.
     pub const DAY: TreePalette =
         TreePalette { crown_color: [0.64, 0.82, 0.46], crown_shade_color: [0.40, 0.63, 0.36], trunk_color: [0.48, 0.36, 0.25] };
-
-    /// The night's trees, for the night palette: the crown a dim green over
-    /// the night's wood, the trunk nearly lost in the dark.
-    pub const NIGHT: TreePalette =
-        TreePalette { crown_color: [0.17, 0.30, 0.22], crown_shade_color: [0.08, 0.16, 0.13], trunk_color: [0.14, 0.12, 0.11] };
 }
 
 impl Default for TreePalette {

@@ -201,3 +201,76 @@ fn the_schema_table_has_every_group_with_keys_and_ranges() {
             .contains("veils")
     );
 }
+
+/// The standard's defaults name every setting of the schema, each with a
+/// value it may hold, and survive the file.
+#[test]
+fn the_defaults_are_every_setting() {
+    let defaults: Value = serde_json::from_str(map_style_file::DEFAULTS).expect("defaults.json");
+    let settings = map_style_file::from_engine_json(&defaults).expect("the defaults are settings");
+    let problems = map_style_file::check_whole(&settings);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(to_engine_json(&settings), defaults);
+}
+
+/// The schema says how soon a changed setting shows on an open map: a
+/// field's class is in the table, where a port and an editor read it.
+#[test]
+fn the_table_carries_how_soon_a_setting_applies() {
+    let table: serde_json::Value = serde_json::from_str(&map_style_file::schema_json()).unwrap();
+    let field = |message: &str, key: &str| {
+        table["messages"][message]["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["key"] == key)
+            .unwrap_or_else(|| panic!("{message}.{key}"))
+            .clone()
+    };
+    assert_eq!(field("Settings", "mapStyle")["apply"], "tiles");
+    assert_eq!(field("LabelAppearance", "fillColor")["apply"], "frame");
+    assert_eq!(field("ProtomapsBasemapTheme", "globeLayers")["apply"], "frame");
+    assert_eq!(field("PostProcessingSettings", "multisampleCount")["apply"], "renderer");
+    assert!(field("LabelAppearance", "sizePoints").get("apply").is_none());
+}
+
+/// The night is a style file: `presets/night.imstyle` is `night.json` as
+/// this crate writes it, every value of it in its range, and it changes
+/// only how the map looks. `UPDATE_EXAMPLE=1` writes it again.
+#[test]
+fn the_night_is_a_style_file() {
+    let patch: Value = serde_json::from_str(map_style_file::presets::NIGHT_PATCH).expect("night.json");
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/presets/night.imstyle");
+    let bytes = write(&file_of(&patch));
+    if std::env::var_os("UPDATE_EXAMPLE").is_some() {
+        std::fs::write(path, &bytes).expect("night.imstyle written");
+    }
+    assert_eq!(std::fs::read(path).expect("night.imstyle"), bytes, "UPDATE_EXAMPLE=1 writes it again");
+    let back = read(&bytes).expect("the night reads");
+    assert_eq!(to_engine_json(&back.settings), patch);
+    assert_eq!(map_style_file::check(&back), vec![]);
+    let groups: Vec<&String> = patch.as_object().unwrap().keys().collect();
+    assert_eq!(groups, ["mapStyle", "scene"]);
+}
+
+/// A look and the data it draws are one file: the overview's archive is
+/// carried as an asset the settings name, and a file that names an asset
+/// it does not carry is refused.
+#[test]
+fn the_settings_name_the_assets_the_file_carries() {
+    let patch = json!({ "tiles": { "overview": { "source": { "kind": "asset", "name": "overview" } } } });
+    let mut file = file_of(&patch);
+    let problems = map_style_file::check(&file);
+    assert_eq!(problems.len(), 1);
+    assert_eq!(problems[0].path, "tiles.overview.source.asset.name");
+
+    file.assets.push(map_style_file::Asset {
+        name: "overview".into(),
+        media_type: "application/vnd.pmtiles".into(),
+        data: vec![1, 2, 3],
+    });
+    assert_eq!(map_style_file::check(&file), vec![]);
+    let back = read(&write(&file)).expect("the file reads");
+    assert_eq!(back.assets, file.assets);
+    assert_eq!(to_engine_json(&back.settings), patch);
+}

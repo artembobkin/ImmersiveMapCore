@@ -322,9 +322,11 @@ impl BuildingPipelines {
                 sampler(4, S::FRAGMENT, wgpu::SamplerBindingType::Comparison),
                 uniform(5, S::FRAGMENT, GROUND_FOG_BYTES),
                 uniform(6, both, TREE_FRAME_BYTES),
+                // The frame's palette, the buildings' colours among it.
+                storage(7, S::VERTEX, Some(super::pipelines::PALETTE_COLOR_BYTES)),
             ],
         });
-        let styles_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("extruded styles"), entries: &[storage(0, S::VERTEX, Some(16))] });
+        let styles_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("extruded styles"), entries: &[storage(0, S::VERTEX, Some(map_style::style::TilePolygonStyle::BYTES as u64))] });
         let lifts_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("building lifts"), entries: &[storage(0, S::VERTEX, Some(4)), uniform(1, S::VERTEX, BUILDING_LIFT_UNIFORM_BYTES)] });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("tile extruded"),

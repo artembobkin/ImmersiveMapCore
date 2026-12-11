@@ -53,6 +53,11 @@ pub const GROUND_FOG_BYTES: u64 = 80;
 pub const SHADOW_BYTES: u64 = 288;
 pub const GROUND_RELIEF_BYTES: u64 = 144;
 pub const TILE_DRAW_BYTES: u64 = 80;
+/// One colour of the frame's palette, a `vec4f`.
+pub const PALETTE_COLOR_BYTES: u64 = 16;
+/// The colours the palette's buffer holds: a style's palette past it draws
+/// its last colours transparent. Fixed, so the frame groups never change.
+pub const PALETTE_CAPACITY: usize = 1024;
 
 /// The tile-priority stencil (`TileSourceStencilPriority`).
 pub mod stencil {
@@ -224,6 +229,8 @@ impl FlatTilePipelines {
                 // and the shadow map's windows, which the relief samples at its raised points.
                 texture(7, S::FRAGMENT, wgpu::TextureSampleType::Depth, wgpu::TextureViewDimension::D2Array),
                 sampler(8, S::FRAGMENT, wgpu::SamplerBindingType::Comparison),
+                // The frame's palette (`kTilePaletteBinding`): the colour every style names.
+                storage(9, both, Some(PALETTE_COLOR_BYTES)),
             ],
         });
         let draw_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("tile draw"), entries: &[storage(0, both, Some(TILE_DRAW_BYTES))] });

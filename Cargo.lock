@@ -682,6 +682,7 @@ dependencies = [
  "naga",
  "pmtiles",
  "pollster",
+ "serde_json",
  "text-layout",
  "tile-loading",
  "tile-parse",
