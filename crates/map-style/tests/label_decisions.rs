@@ -204,7 +204,7 @@ fn the_decisions_answer_for_roads_signs_and_synthesized_names() {
     assert_eq!(decisions.road_label_text(Some(&road), Some(&capitals)).as_deref(), Some("SHCHEPKINA STREET"));
     assert_eq!(decisions.road_label_text(None, Some(&capitals)), None);
     assert_eq!(decisions.road_label_text(Some(&road), None), None);
-    let shields = map_style::style::default::RouteShields::default()
+    let shields = day_theme().route_shields
         .shields(&[map_style::schema::RouteFacts::unnetworked("M10"), map_style::schema::RouteFacts::unnetworked("東1")]);
     assert_eq!(decisions.renderable_route_shields(&shields).iter().map(|shield| shield.text.as_str()).collect::<Vec<_>>(), ["M10"]);
     let key = decisions.route_shield_key(Tile::new(1, 2, 3), "M10", [10, 20]);
@@ -375,6 +375,26 @@ struct CustomLabelTestStyle {
 }
 
 impl VectorTileStyle for CustomLabelTestStyle {
+    fn base_colors(&self) -> map_style::style::BaseColors {
+        map_style::style::BaseColors { map: [0.0; 4], north_cap: [0.0; 4], south_cap: [0.0; 4] }
+    }
+
+    fn hillshade(&self) -> map_style::style::Hillshade {
+        map_style::style::Hillshade::none()
+    }
+
+    fn terrain_occlusion(&self) -> map_style::style::TerrainOcclusion {
+        map_style::style::TerrainOcclusion::none()
+    }
+
+    fn tree_palette(&self) -> map_style::style::TreePalette {
+        map_style::style::TreePalette { crown_color: [0.0; 3], crown_shade_color: [0.0; 3], trunk_color: [0.0; 3] }
+    }
+
+    fn label_opacity(&self) -> map_style::style::LabelOpacity {
+        map_style::style::LabelOpacity::solid()
+    }
+
     fn cache_fingerprint(&self) -> u32 {
         1
     }

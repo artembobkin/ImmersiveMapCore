@@ -22,7 +22,7 @@ use crate::style::{
 /// policy every road feature carries, and the builders the rules share. The
 /// rules themselves are split by layer family into the modules next to it:
 /// `ground`, `buildings`, `roads` and `labels`.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ProtomapsBasemapDefaultMapStyle {
     pub theme: ProtomapsBasemapTheme,
 }

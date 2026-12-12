@@ -122,22 +122,22 @@ mod tests {
 
     #[test]
     fn the_fog_comes_in_past_the_unroll_and_never_on_the_globe() {
-        let presentation = PresentationSettings::default();
+        let presentation = crate::settings::day().presentation;
         assert_eq!(morph_fade(&presentation, 7.0), 0.0);
         assert!((morph_fade(&presentation, 7.05) - 0.5).abs() < 1e-12);
         assert_eq!(morph_fade(&presentation, 7.1), 1.0);
-        let (fog, sky) = (GroundFogSettings::default(), FogSettings::day());
+        let (fog, sky) = (crate::settings::day().scene.ground_fog, crate::settings::day().scene.fog);
         assert_eq!(resolve(&input(&fog, &sky, &presentation, SurfaceMode::Spherical, 12.0)), GroundFogUniform::DISABLED);
         // Below zoom 8 its opacity is zero: no fog either.
         assert_eq!(resolve(&input(&fog, &sky, &presentation, SurfaceMode::Flat, 7.5)), GroundFogUniform::DISABLED);
-        let off = GroundFogSettings { is_enabled: false, ..GroundFogSettings::default() };
+        let off = GroundFogSettings { is_enabled: false, ..crate::settings::day().scene.ground_fog };
         assert_eq!(resolve(&input(&off, &sky, &presentation, SurfaceMode::Flat, 12.0)), GroundFogUniform::DISABLED);
     }
 
     #[test]
     fn the_fog_reads_its_curves_at_the_zoom_in_the_airs_colour() {
-        let presentation = PresentationSettings::default();
-        let (fog, sky) = (GroundFogSettings::default(), FogSettings::day());
+        let presentation = crate::settings::day().presentation;
+        let (fog, sky) = (crate::settings::day().scene.ground_fog, crate::settings::day().scene.fog);
         let uniform = resolve(&input(&fog, &sky, &presentation, SurfaceMode::Flat, 12.0));
         // At a stop the curves give the stop's value: 0.06 per kilometer, 8 km, from 40 km, over 150 km.
         assert_eq!(&uniform.color_and_density[..3], &sky.horizon_color);
@@ -146,12 +146,12 @@ mod tests {
         assert_eq!([uniform.parameters[2], uniform.parameters[3]], [1.0, 1.0]);
         assert!((uniform.start_softness[0] - 150_000.0).abs() < 1e-2);
         assert_eq!(uniform.eye_and_meters_per_unit, [0.1, -0.2, 0.3, 1e4]);
-        assert_eq!(uniform.sky_color_and_gradient[3], 0.0, "the default fog keeps its own colour");
+        assert_eq!(uniform.sky_color_and_gradient[3], 0.0, "the day's fog keeps its own colour");
         // Between stops the lengths follow the map's scale: halfway in zoom, the geometric mean.
         let between = resolve(&input(&fog, &sky, &presentation, SurfaceMode::Flat, 14.0));
         assert!((between.parameters[0] - (8000.0f64 * 150.0).sqrt()).abs() < 1.0, "{}", between.parameters[0]);
         // A colour of its own, and the sky's above the line when asked.
-        let own = GroundFogSettings { color: Some([0.5, 0.4, 0.3]), takes_sky_color: true, ..GroundFogSettings::default() };
+        let own = GroundFogSettings { color: Some([0.5, 0.4, 0.3]), takes_sky_color: true, ..crate::settings::day().scene.ground_fog };
         let uniform = resolve(&input(&own, &sky, &presentation, SurfaceMode::Flat, 12.0));
         assert_eq!(&uniform.color_and_density[..3], &[0.5, 0.4, 0.3]);
         assert!((uniform.sky_color_and_gradient[3] - SKY_GRADIENT_RADIANS).abs() < 1e-12);

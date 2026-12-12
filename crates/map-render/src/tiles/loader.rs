@@ -72,32 +72,19 @@ pub enum Outcome {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LabelSettings {
     /// Whether the map has labels at all: off, the parse lays no text out
-    /// and the label subsystems have nothing to place. On by default.
+    /// and the label subsystems have nothing to place.
     pub is_enabled: bool,
-    /// The language the names are shown in. English by default.
+    /// The language the names are shown in: the file's, or the system's
+    /// where the file names none.
     pub language: LabelLanguage,
-    /// What a name shows when a feature has none in the language. International by default.
+    /// What a name shows when a feature has none in the language.
     pub fallback_policy: LabelFallbackPolicy,
-}
-
-impl LabelSettings {
-    /// Labels on, in English, with the international fallback.
-    pub fn new() -> LabelSettings {
-        LabelSettings { is_enabled: true, language: LabelLanguage::english(), fallback_policy: LabelFallbackPolicy::default() }
-    }
-}
-
-impl Default for LabelSettings {
-    fn default() -> LabelSettings {
-        LabelSettings::new()
-    }
 }
 
 /// What the workers parse with: the style and the label settings.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ParseSettings {
-    /// The built-in style with its theme: the day's by default, or a look
-    /// of a style file (the night, `map_style_file::presets`).
+    /// The built-in style in the theme of the style file the map draws by.
     pub style: ProtomapsBasemapMapStyle,
     pub labels: LabelSettings,
     /// The most trees a tile stands, 0 for none: trees off, or no tree

@@ -26,23 +26,24 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use map_render::{MapEngine, TileArchiveLocation, TileSettings};
+use map_render::{MapEngine, MapSettings, TileArchiveLocation, TileSettings};
 
 /// The longest a host waits for the map to fill in, in seconds, when `CAP` in the environment names no other.
 const CAP_SECONDS: u64 = 60;
 /// The pause between the frames of a host with tiles on their way.
 const LOADING_FRAME: Duration = Duration::from_millis(16);
 
-fn tiles(template: Option<String>) -> TileSettings {
-    let mut settings = TileSettings { cache_dir: None, loader_threads: None, ..TileSettings::hosted(None) };
+/// The day's file, its tiles by the addresses of `template` when one is named.
+fn settings(template: Option<String>) -> MapSettings {
+    let mut settings = MapSettings::day("en");
     if let Some(template) = template {
-        settings.archive = TileArchiveLocation::Addresses { template, max_zoom: 15 };
+        settings.tile_source = TileArchiveLocation::Addresses { template, max_zoom: 15 };
     }
     settings
 }
 
 fn engine(template: Option<String>, camera: &[f64]) -> MapEngine {
-    let mut engine = pollster::block_on(MapEngine::offscreen(1080, 1920, &tiles(template))).expect("an engine");
+    let mut engine = pollster::block_on(MapEngine::offscreen(1080, 1920, &TileSettings::new(None), &settings(template))).expect("an engine");
     engine.set_camera_position(camera[0], camera[1], camera[2], 0.0, camera.get(3).copied().unwrap_or(0.0).to_radians()).expect("a camera");
     engine
 }

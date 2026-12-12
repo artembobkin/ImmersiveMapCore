@@ -379,9 +379,6 @@ impl TreeFillStyle {
         }
     }
 
-    /// The default verge from a road's edge, in metres.
-    pub const DEFAULT_ROAD_CLEARANCE_METRES: f32 = 3.0;
-
     /// The lattice's salt: fills of different spacing hash their cells
     /// apart, so a park inside a wood grows its own trees.
     pub fn lattice(&self) -> u32 {
@@ -395,12 +392,7 @@ struct TreeFillStyleRepr {
     spacing_metres: f32,
     minimum_height_metres: f32,
     maximum_height_metres: f32,
-    #[serde(default = "default_road_clearance")]
     road_clearance_metres: f32,
-}
-
-fn default_road_clearance() -> f32 {
-    TreeFillStyle::DEFAULT_ROAD_CLEARANCE_METRES
 }
 
 impl From<TreeFillStyleRepr> for TreeFillStyle {
@@ -431,9 +423,6 @@ pub struct TreePointStyle {
 }
 
 impl TreePointStyle {
-    /// The default clearance around a mapped tree's trunk, in metres.
-    pub const DEFAULT_CROWN_CLEARANCE_METRES: f32 = 4.0;
-
     pub fn new(height_metres: std::ops::RangeInclusive<f32>, crown_clearance_metres: f32) -> Self {
         let minimum = height_metres.start().max(0.0);
         TreePointStyle {
@@ -449,12 +438,7 @@ impl TreePointStyle {
 struct TreePointStyleRepr {
     minimum_height_metres: f32,
     maximum_height_metres: f32,
-    #[serde(default = "default_crown_clearance")]
     crown_clearance_metres: f32,
-}
-
-fn default_crown_clearance() -> f32 {
-    TreePointStyle::DEFAULT_CROWN_CLEARANCE_METRES
 }
 
 impl From<TreePointStyleRepr> for TreePointStyle {

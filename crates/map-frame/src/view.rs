@@ -150,7 +150,7 @@ mod tests {
     use map_geo::projection::world_mercator;
 
     fn settings() -> ViewSettings {
-        ViewSettings { presentation: PresentationSettings::default(), maximum_zoom_level: 15, raster_band_margin_share: 0.0, rule_sets: RingRuleSets::default() }
+        ViewSettings { presentation: crate::test_support::day_presentation(), maximum_zoom_level: 15, raster_band_margin_share: 0.0, rule_sets: RingRuleSets::default() }
     }
 
     fn input(zoom: f64, pitch_degrees: f64) -> ViewInput {

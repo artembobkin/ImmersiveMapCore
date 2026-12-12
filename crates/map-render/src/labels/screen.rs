@@ -185,7 +185,7 @@ pub struct ScreenLabelSubsystem {
 }
 
 impl ScreenLabelSubsystem {
-    pub fn new(device: &wgpu::Device, formats: FrameFormats, atlases: LabelAtlases, sources: SharedLabelSources) -> ScreenLabelSubsystem {
+    pub fn new(device: &wgpu::Device, formats: FrameFormats, atlases: LabelAtlases, sources: SharedLabelSources, settings: LabelBaseSettings) -> ScreenLabelSubsystem {
         let (source, depth_as_float) = label_text_source(map_shaders::source("labels/shaders/label-text.wgsl").expect("map-shaders has the label shader"));
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("labels"), source: wgpu::ShaderSource::Wgsl(source.into()) });
         let scene_sample_type = if depth_as_float { wgpu::TextureSampleType::Float { filterable: false } } else { wgpu::TextureSampleType::Depth };
@@ -306,8 +306,8 @@ impl ScreenLabelSubsystem {
         ScreenLabelSubsystem {
             device: device.clone(),
             sources,
-            prepare: BaseLabelPrepare::new(LabelBaseSettings { road_names, ..LabelBaseSettings::default() }),
-            label_opacity: LabelOpacity::default(),
+            prepare: BaseLabelPrepare::new(LabelBaseSettings { road_names, ..settings }),
+            label_opacity: LabelOpacity::solid(),
             pipelines,
             road_pipeline,
             frame_layout,
@@ -338,6 +338,12 @@ impl ScreenLabelSubsystem {
     }
 
     /// The style's label opacity by zoom.
+    /// How the labels place, fade and reach from now on. Whether the road
+    /// names are drawn stays the device's.
+    pub fn set_base_settings(&mut self, settings: LabelBaseSettings) {
+        self.prepare.set_settings(settings);
+    }
+
     pub fn set_label_opacity(&mut self, opacity: LabelOpacity) {
         self.label_opacity = opacity;
     }

@@ -20,7 +20,7 @@ mod support;
 /// released.
 #[test]
 fn the_fingerprints_are_the_engines() {
-    let day = ProtomapsBasemapTheme::default();
+    let day = support::day_theme();
     let globe = day
         .with_globe_layers(|layers| layers.water = [1.0, 0.0, 1.0, 1.0])
         .with_globe_labels(|labels| labels.country.fill_color = [1.0, 0.0, 1.0]);
@@ -40,7 +40,7 @@ fn the_fingerprints_are_the_engines() {
 /// and changes the palette alone.
 #[test]
 fn cache_fingerprint_changes_with_what_the_tiles_are_prepared_by() {
-    let base = ProtomapsBasemapTheme::default();
+    let base = support::day_theme();
     let fingerprint = base.cache_fingerprint();
     assert_ne!(fingerprint, base.with_labels(|labels| labels.town.halo_em += 0.05).cache_fingerprint());
     // The zoom the biomes stop at decides which tiles carry them.
@@ -65,13 +65,13 @@ fn cache_fingerprint_changes_with_what_the_tiles_are_prepared_by() {
 /// style built from it carries them.
 #[test]
 fn apply_makes_a_changed_copy() {
-    let base = ProtomapsBasemapTheme::default();
+    let base = support::day_theme();
     let water = [0.2, 0.4, 0.8, 1.0];
     let recoloured = base.apply(|theme| theme.layers.water = water);
-    assert_eq!(base, ProtomapsBasemapTheme::default());
+    assert_eq!(base, support::day_theme());
     assert_eq!(recoloured.layers.water, water);
     assert_eq!(base.cache_fingerprint(), recoloured.cache_fingerprint(), "a recolour is the palette's");
-    let style = ProtomapsBasemapMapStyle::default().apply(|theme| theme.layers.water = water);
+    let style = ProtomapsBasemapMapStyle::new(support::day_theme()).apply(|theme| theme.layers.water = water);
     assert_eq!(style.theme, recoloured);
     let any = AnyMapStyle::new(&style);
     let palette = ProtomapsBasemapDefaultMapStyle::new(recoloured.clone()).palette();
@@ -80,7 +80,7 @@ fn apply_makes_a_changed_copy() {
         recoloured.cache_fingerprint() as u64 ^ ((palette.layout_fingerprint() as u64) << 16)
     );
     assert_eq!(any.palette(), &palette);
-    let original = AnyMapStyle::new(&ProtomapsBasemapMapStyle::default());
+    let original = AnyMapStyle::new(&ProtomapsBasemapMapStyle::new(support::day_theme()));
     assert!(any.prepares_tiles_alike(&original), "the recoloured map draws from the same tiles");
     assert_ne!(any, original, "and is another map");
 }
@@ -89,8 +89,8 @@ fn apply_makes_a_changed_copy() {
 /// hash differently and thrash the prepared-tile disk cache.
 #[test]
 fn cache_fingerprint_canonicalizes_signed_zero_float_values() {
-    let positive = ProtomapsBasemapTheme::default().with_labels(|labels| labels.town.halo_em = 0.0);
-    let negative = ProtomapsBasemapTheme::default().with_labels(|labels| labels.town.halo_em = -0.0);
+    let positive = support::day_theme().with_labels(|labels| labels.town.halo_em = 0.0);
+    let negative = support::day_theme().with_labels(|labels| labels.town.halo_em = -0.0);
     assert_eq!(positive, negative);
     assert_eq!(positive.cache_fingerprint(), negative.cache_fingerprint());
 }
@@ -110,7 +110,7 @@ fn label_font_weight_raw_values_are_stable() {
 /// frame reads, so the tiles' identity is the day's.
 #[test]
 fn the_night_palette_is_dark_over_the_days_tiles() {
-    let day = ProtomapsBasemapTheme::default();
+    let day = support::day_theme();
     let night = support::night_theme();
     assert_eq!(night.cache_fingerprint(), day.cache_fingerprint());
     assert!(night.layers.land[0] + night.layers.land[1] + night.layers.land[2] < 0.5);
@@ -153,7 +153,7 @@ fn the_night_palette_is_dark_over_the_days_tiles() {
 /// identity.
 #[test]
 fn the_globe_of_the_night_is_the_days() {
-    let day = ProtomapsBasemapTheme::default();
+    let day = support::day_theme();
     let night = support::night_theme();
     assert_eq!(night.globe_layers, Some(day.layers));
     assert_eq!(night.globe_labels, Some(day.labels), "The globe's names are the day's lettering");
@@ -182,7 +182,7 @@ fn the_globe_of_the_night_is_the_days() {
 /// prepared-cache identity, and it is on by default.
 #[test]
 fn the_extrusion_switch_is_part_of_the_theme_fingerprint() {
-    let with = ProtomapsBasemapTheme::default();
+    let with = support::day_theme();
     let without = with.with_features(|features| features.building_extrusion = false);
     assert_ne!(with.cache_fingerprint(), without.cache_fingerprint());
     assert!(with.features.building_extrusion, "Buildings rise unless asked not to");
@@ -193,7 +193,7 @@ fn the_extrusion_switch_is_part_of_the_theme_fingerprint() {
 /// Antarctica with, so the caps continue the tiles seamlessly.
 #[test]
 fn the_base_colours_are_the_themes_land_water_and_ice() {
-    let theme = ProtomapsBasemapTheme::default();
+    let theme = support::day_theme();
     let base = ProtomapsBasemapDefaultMapStyle::new(theme.clone()).base_colors();
     assert_eq!(base.map, theme.layers.land);
     assert_eq!(base.north_cap, theme.layers.water);
@@ -206,7 +206,7 @@ fn the_base_colours_are_the_themes_land_water_and_ice() {
 fn the_map_style_hands_back_its_theme() {
     let night = AnyMapStyle::new(&ProtomapsBasemapMapStyle::new(support::night_theme()));
     assert_eq!(night.basemap_theme(), Some(&support::night_theme()));
-    assert_ne!(night, AnyMapStyle::new(&ProtomapsBasemapMapStyle::default()));
+    assert_ne!(night, AnyMapStyle::new(&ProtomapsBasemapMapStyle::new(support::day_theme())));
     assert_eq!(ProtomapsBasemapMapStyle::new(support::night_theme()).schema().cache_fingerprint(), 4);
 }
 
@@ -229,7 +229,7 @@ fn the_theme_reads_and_writes_json() {
         r#"{"layers": {"water": [0.2, 0.4, 0.8, 1]}, "labelOpacity": {"pois": {"14": 0.6, "16": 1}}}"#,
     )
     .unwrap();
-    let expected = ProtomapsBasemapTheme::default().apply(|theme| theme.layers.water = [0.2, 0.4, 0.8, 1.0]);
+    let expected = support::day_theme().apply(|theme| theme.layers.water = [0.2, 0.4, 0.8, 1.0]);
     assert_eq!(partial.layers, expected.layers);
     assert_eq!(partial.labels, expected.labels);
     assert_eq!(partial.label_opacity.pois.value(15.0), 0.8);

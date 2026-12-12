@@ -10,7 +10,7 @@
 mod support;
 
 use map_style::schema::FeatureGeometry;
-use map_style::style::default::{OverviewRoadStroke, ProtomapsBasemapDefaultMapStyle, ProtomapsBasemapTheme, RoadClass, RoadMetrics};
+use map_style::style::default::{OverviewRoadStroke, ProtomapsBasemapDefaultMapStyle, RoadClass};
 use map_style::style::{
     ColorId, FeatureStyle, LineGeometryStyle, LinePass, LineStyle, Palette, PaletteColor, RoadPassRole,
     RoadTier, TileLineStyle, TilePolygonStyle, VectorTileStyle, ZoomFade,
@@ -79,7 +79,7 @@ fn the_tiles_say_nothing_about_the_width() {
     let eight_lanes = fill(moscow_road("primary", Some(8), 15, false, None));
     let stated = fill(moscow_road("primary", Some(8), 15, false, Some(75)));
     for pass in [two_lanes, eight_lanes, stated] {
-        assert_eq!(pass.line_width_points, RoadMetrics::DEFAULT_SYMBOL_WIDTH_POINTS.primary);
+        assert_eq!(pass.line_width_points, day_theme().road_metrics.symbol_width_points.primary);
         assert_eq!(pass.line_geometry.line_width, two_lanes.line_geometry.line_width, "and its ribbon hosts the same points");
     }
 }
@@ -93,7 +93,7 @@ fn the_symbol_is_the_same_on_every_tile_zoom() {
     assert_eq!(passes.len(), 3);
     for pass in &passes {
         assert_eq!(pass.line_width_points, passes[0].line_width_points);
-        assert_eq!(pass.point_width_world_lock_zoom, RoadMetrics::default().world_lock_zoom);
+        assert_eq!(pass.point_width_world_lock_zoom, day_theme().road_metrics.world_lock_zoom);
     }
 }
 
@@ -143,14 +143,14 @@ fn paint_draws_over_every_carriageway() {
 fn roads_are_symbols_of_a_fixed_width_on_screen() {
     let primary = style_on_tile(&default_style(), "roads", &road_class_props("primary"), Tile::new(19807, 10243, 15), FeatureGeometry::Unknown);
     let fill = pass_of(&primary, RoadPassRole::Fill).unwrap();
-    assert_eq!(fill.line_width_points, RoadMetrics::DEFAULT_SYMBOL_WIDTH_POINTS.primary);
+    assert_eq!(fill.line_width_points, day_theme().road_metrics.symbol_width_points.primary);
     assert!(pass_of(&primary, RoadPassRole::Casing).is_none());
     assert!(fill.line_geometry.line_width > 0.0, "the ribbon hosts the point width");
 }
 
 #[test]
 fn the_theme_states_the_symbol_width_the_world_lock_and_the_first_zoom_of_a_class() {
-    let standard = ProtomapsBasemapTheme::default();
+    let standard = day_theme();
     let style = ProtomapsBasemapDefaultMapStyle::new(standard.clone());
     assert_eq!(fill_of(&style, "minor", 14).unwrap().point_width_world_lock_zoom, 15.0);
     assert!(fill_of(&style, "minor", 12).is_some(), "the small network draws from the tile that ships it");
@@ -206,7 +206,7 @@ fn the_palette_resolves_the_globe_look() {
 /// symbols do not: a road of the street zooms is never on the sphere.
 #[test]
 fn the_overview_strokes_wear_the_globe_veil() {
-    let standard = ProtomapsBasemapTheme::default();
+    let standard = day_theme();
     let style = ProtomapsBasemapDefaultMapStyle::new(standard.clone());
     let look = |style: &ProtomapsBasemapDefaultMapStyle, class: &'static str, zoom: i32| {
         style.palette().get(fill_of(style, class, zoom).unwrap().color)
@@ -269,7 +269,7 @@ fn the_overview_stroke_is_a_line_below_the_road_path_zoom_and_a_road_from_it() {
 fn the_casing_carries_its_zoom_as_the_fade_band() {
     assert_eq!(ProtomapsBasemapDefaultMapStyle::CASING_MINIMUM_CAMERA_ZOOM, 16);
     assert!(pass_of(&road_of(&default_style(), "motorway", 14), RoadPassRole::Casing).is_none());
-    let cased = ProtomapsBasemapDefaultMapStyle::new(ProtomapsBasemapTheme::default().with_road_metrics(|metrics| metrics.draws_casing = true));
+    let cased = ProtomapsBasemapDefaultMapStyle::new(day_theme().with_road_metrics(|metrics| metrics.draws_casing = true));
     let street = road_of(&cased, "motorway", 14);
     let casing = pass_of(&street, RoadPassRole::Casing).unwrap();
     let fill = pass_of(&street, RoadPassRole::Fill).unwrap();

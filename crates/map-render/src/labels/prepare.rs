@@ -34,7 +34,9 @@ use crate::globe::GlobeFrameConstants;
 use super::visibility::{self, ACTIVE_ALPHA_THRESHOLD, DEFAULT_DISTANCE_RULES, LabelFrameColumns, LocalDetailReach};
 use super::working_set::{BaseLabelFadeState, LabelActiveSpans};
 
-/// How the base labels place, fade and reach (the web's `LabelBaseSettings`).
+/// How the base labels place, fade and reach (the web's `LabelBaseSettings`
+/// and the road names' turn): the style file's `labels.base` and
+/// `labels.road`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LabelBaseSettings {
     /// The collision grid's cell in layout points.
@@ -51,12 +53,6 @@ pub struct LabelBaseSettings {
     pub max_glyph_turn_radians: f64,
     /// Whether the road names take part: off where their pipeline could not be built.
     pub road_names: bool,
-}
-
-impl Default for LabelBaseSettings {
-    fn default() -> Self {
-        LabelBaseSettings { grid_cell_size_points: 16.0, fade_in_seconds: 0.15, fade_out_seconds: 0.25, collision_spacing_points: 10.0, perspective_minimum_scale: 0.75, local_detail_maximum_distance_meters: 400.0, max_glyph_turn_radians: std::f64::consts::PI / 6.0, road_names: true }
-    }
 }
 
 /// What the label decisions read of a frame.
@@ -112,7 +108,6 @@ fn camera_fingerprint(frame: &LabelFrameInput) -> CameraFingerprint {
 }
 
 /// The frame's label decisions, kept between frames.
-#[derive(Default)]
 pub struct BaseLabelPrepare {
     settings: LabelBaseSettings,
     pub cache: BaseLabelCache,
@@ -159,7 +154,46 @@ pub struct BaseLabelPrepare {
 
 impl BaseLabelPrepare {
     pub fn new(settings: LabelBaseSettings) -> BaseLabelPrepare {
-        BaseLabelPrepare { settings, ..BaseLabelPrepare::default() }
+        BaseLabelPrepare {
+            settings,
+            cache: Default::default(),
+            solver: Default::default(),
+            fade: Default::default(),
+            spans: Default::default(),
+            sources: Default::default(),
+            projected: Default::default(),
+            solved: Default::default(),
+            solved_pixels_per_point: Default::default(),
+            base_fades_active: Default::default(),
+            road: Default::default(),
+            road_fade: Default::default(),
+            road_fades_active: Default::default(),
+            road_collision_visible: Default::default(),
+            road_target_visible: Default::default(),
+            road_record_active: Default::default(),
+            road_items: Default::default(),
+            road_boxes: Default::default(),
+            road_scratch: Default::default(),
+            road_glyph_records: Default::default(),
+            road_glyph_count: Default::default(),
+            road_draws: Default::default(),
+            horizon_visible: Default::default(),
+            local_suppressed: Default::default(),
+            screen_visible: Default::default(),
+            anchors: Default::default(),
+            perspective_scales: Default::default(),
+            centers: Default::default(),
+            half_sizes_px: Default::default(),
+            scaled_half_sizes_px: Default::default(),
+            reserves_space: Default::default(),
+            collision_visible: Default::default(),
+            target_visible: Default::default(),
+        }
+    }
+
+    /// New settings, the road names kept as they are.
+    pub fn set_settings(&mut self, settings: LabelBaseSettings) {
+        self.settings = LabelBaseSettings { road_names: self.settings.road_names, ..settings };
     }
 
     /// Whether the frame has labels to draw.

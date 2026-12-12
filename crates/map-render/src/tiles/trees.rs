@@ -355,10 +355,11 @@ mod tests {
     #[test]
     fn the_frame_uniform_normalizes_the_light_and_sizes_the_crown() {
         let contents = TreeModelContents { levels: vec![], height_metres: 10.0, radius_metres: 2.0 };
-        let bytes = tree_frame_bytes([0.0, 0.0, 2.0], &TreePalette::DAY, &contents);
+        let palette = crate::settings::day().style.theme.tree_palette();
+        let bytes = tree_frame_bytes([0.0, 0.0, 2.0], &palette, &contents);
         let float = |index: usize| f32::from_le_bytes(bytes[index * 4..index * 4 + 4].try_into().unwrap());
         assert_eq!([float(0), float(1), float(2)], [0.0, 0.0, 1.0]);
-        assert_eq!(float(4), TreePalette::DAY.crown_color[0]);
+        assert_eq!(float(4), palette.crown_color[0]);
         assert!((float(16) - 1.8).abs() < 1e-6 && (float(17) - 6.2).abs() < 1e-6);
     }
 }

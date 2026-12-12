@@ -70,7 +70,7 @@ fn icon(style: &FeatureStyle) -> Option<PoiSpriteIcon> {
 /// The default theme with the overview's biomes never drawn: the land cover
 /// rules as they stand with the overview off.
 fn theme_without_the_overview() -> ProtomapsBasemapTheme {
-    ProtomapsBasemapTheme::default().with_layers(|layers| layers.biomes.maximum_tile_zoom = -1)
+    day_theme().with_layers(|layers| layers.biomes.maximum_tile_zoom = -1)
 }
 
 fn blend(base: [f32; 4], target: [f32; 4], amount: f32) -> [f32; 4] {
@@ -240,11 +240,11 @@ fn the_cover_comes_in_over_the_themes_span() {
     assert_eq!(standard.cover_fade_in(2), Some(ZoomFade::fade_in(2.0, 3.0)));
     assert_eq!(standard.cover_fade_in(3), None);
     assert_eq!(standard.cover_fade_in(1), None, "Under the cover zoom there is no cover");
-    let wide = ProtomapsBasemapDefaultMapStyle::new(ProtomapsBasemapTheme::default().with_layers(|layers| layers.biomes.cover_fade_in_zooms = 2.0));
+    let wide = ProtomapsBasemapDefaultMapStyle::new(day_theme().with_layers(|layers| layers.biomes.cover_fade_in_zooms = 2.0));
     assert_eq!(wide.cover_fade_in(2), Some(ZoomFade::fade_in(2.0, 4.0)));
     assert_eq!(wide.cover_fade_in(3), Some(ZoomFade::fade_in(2.0, 4.0)));
     assert_eq!(wide.cover_fade_in(4), None);
-    let whole = ProtomapsBasemapDefaultMapStyle::new(ProtomapsBasemapTheme::default().with_layers(|layers| layers.biomes.cover_fade_in_zooms = 0.0));
+    let whole = ProtomapsBasemapDefaultMapStyle::new(day_theme().with_layers(|layers| layers.biomes.cover_fade_in_zooms = 0.0));
     assert_eq!(whole.cover_fade_in(2), None);
     assert_eq!(zoom_fade(&kind(&whole, "landcover", "forest", 2)), ProtomapsBasemapDefaultMapStyle::landcover_zoom_fade());
     assert_ne!(whole.cache_fingerprint(), standard.cache_fingerprint(), "The span is baked into the tiles");
@@ -258,7 +258,7 @@ fn the_cover_comes_in_over_the_themes_span() {
 /// land use draws as on the street map.
 #[test]
 fn overview_biomes_paint_the_globe_and_the_land_cover_draws_over_them() {
-    let configuration = ProtomapsBasemapTheme::default();
+    let configuration = day_theme();
     let colors = configuration.layers;
     let biomes = colors.biomes;
     let style = ProtomapsBasemapDefaultMapStyle::new(configuration.clone());
@@ -403,9 +403,9 @@ fn every_road_draws_from_the_first_tile_that_ships_it() {
     }
     // A subway in its tunnel draws at the tunnel opacity.
     let subway = road_with(&style, "rail", Some("subway"), 14, &[("is_tunnel", b(true))]);
-    assert!(color(&style, &subway)[3] < ProtomapsBasemapTheme::default().layers.roads.rail[3]);
+    assert!(color(&style, &subway)[3] < day_theme().layers.roads.rail[3]);
     // A theme can still hold a class back.
-    let held_back = ProtomapsBasemapDefaultMapStyle::new(ProtomapsBasemapTheme::default().with_road_metrics(|metrics| metrics.minimum_tile_zoom.minor = 14));
+    let held_back = ProtomapsBasemapDefaultMapStyle::new(day_theme().with_road_metrics(|metrics| metrics.minimum_tile_zoom.minor = 14));
     assert_eq!(road(&held_back, "minor_road", Some("residential"), 13).key(), 0);
 }
 
@@ -439,7 +439,7 @@ fn a_one_way_street_carries_arrows_in_the_paint_role() {
     let oneway = road_with(&style, "minor_road", Some("residential"), 14, &[("oneway", b(true))]);
     assert_eq!(oneway.road_style().unwrap().decoration, RoadDecorationKind::OnewayArrow(OnewayArrowDecoration::default()));
     let paint = pass_of(&oneway, RoadPassRole::Detail).expect("the arrows are stamped in a paint stroke");
-    assert_eq!(style.palette().get(paint.color).color, ProtomapsBasemapTheme::default().layers.roads.marking);
+    assert_eq!(style.palette().get(paint.color).color, day_theme().layers.roads.marking);
     assert_eq!(paint.zoom_fade, ZoomFade::NONE);
     let two_way = road(&style, "minor_road", Some("residential"), 14);
     assert_eq!(two_way.road_style().unwrap().decoration, RoadDecorationKind::None);
@@ -497,7 +497,7 @@ fn automobile_roads_carry_no_casing_pass() {
 /// roads draw as before, and a theme without the overview never hides them.
 #[test]
 fn overview_road_network_stands_in_for_the_motorways() {
-    let configuration = ProtomapsBasemapTheme::default();
+    let configuration = day_theme();
     let network = configuration.layers.overview_roads;
     let style = ProtomapsBasemapDefaultMapStyle::new(configuration.clone());
     assert_eq!(network.maximum_tile_zoom, 5, "The basemap's trunks arrive at tile zoom 6");
@@ -543,7 +543,7 @@ fn overview_road_network_stands_in_for_the_motorways() {
 
 #[test]
 fn overview_roads_are_one_asphalt_grey_with_seamless_joins() {
-    let configuration = ProtomapsBasemapTheme::default();
+    let configuration = day_theme();
     let style = ProtomapsBasemapDefaultMapStyle::new(configuration.clone());
     let motorway = road(&style, "highway", Some("motorway"), 7);
     assert_eq!(passes(&motorway).iter().map(|pass| pass.role).collect::<Vec<_>>(), vec![RoadPassRole::Fill]);
@@ -608,7 +608,7 @@ fn overview_roads_are_one_asphalt_grey_with_seamless_joins() {
 /// the cache identity folds in.
 #[test]
 fn a_recolour_keeps_the_prepared_tiles_and_a_translucent_one_does_not() {
-    let original = ProtomapsBasemapTheme::default();
+    let original = day_theme();
     let updated = original.with_layers(|layers| layers.water = [0.1, 0.2, 0.3, 1.0]);
     assert_eq!(original.cache_fingerprint(), updated.cache_fingerprint());
     let (original_style, updated_style) =
@@ -666,14 +666,14 @@ fn every_poi_waits_for_its_zoom_and_takes_an_icon() {
 
 #[test]
 fn poi_minimum_zoom_floors_every_poi_above_the_stated_zoom() {
-    let style = ProtomapsBasemapDefaultMapStyle::new(ProtomapsBasemapTheme::default().with_label_visibility(|visibility| visibility.poi_minimum_zoom = 30));
+    let style = ProtomapsBasemapDefaultMapStyle::new(day_theme().with_label_visibility(|visibility| visibility.poi_minimum_zoom = 30));
     assert_eq!(label_min_camera_zoom(&poi(&style, "hospital", 12, 14)), 30.0);
     assert_eq!(label_min_camera_zoom(&poi(&style, "supermarket", 15, 14)), 30.0);
 }
 
 #[test]
 fn label_visibility_changes_the_prepared_tile_revision() {
-    let original = ProtomapsBasemapTheme::default();
+    let original = day_theme();
     let changes: [fn(&mut map_style::style::default::LabelVisibility); 5] = [
         |visibility| visibility.poi_minimum_zoom = 30,
         |visibility| visibility.poi_requires_icon = true,
@@ -702,10 +702,10 @@ fn an_iconless_poi_draws_unless_the_configuration_leaves_it_out() {
     let by_default = default_style();
     assert_ne!(poi(&by_default, "office", 12, 14).key(), 0);
     assert_ne!(poi(&by_default, "monument", 12, 15).key(), 0);
-    let icon_only = ProtomapsBasemapDefaultMapStyle::new(ProtomapsBasemapTheme::default().with_label_visibility(|visibility| visibility.poi_requires_icon = true));
+    let icon_only = ProtomapsBasemapDefaultMapStyle::new(day_theme().with_label_visibility(|visibility| visibility.poi_requires_icon = true));
     assert_eq!(poi(&icon_only, "office", 12, 14).key(), 0);
     assert_ne!(poi(&icon_only, "museum", 12, 14).key(), 0, "A category with an icon is untouched");
-    let held_back = ProtomapsBasemapDefaultMapStyle::new(ProtomapsBasemapTheme::default().with_label_visibility(|visibility| visibility.poi_iconless_minimum_zoom = 16));
+    let held_back = ProtomapsBasemapDefaultMapStyle::new(day_theme().with_label_visibility(|visibility| visibility.poi_iconless_minimum_zoom = 16));
     assert_eq!(label_min_camera_zoom(&poi(&held_back, "office", 12, 14)), 16.0, "it arrives at the iconless floor");
 }
 
@@ -731,7 +731,7 @@ fn boundary_width_is_point_locked_with_feathered_butt_dashes() {
     assert_eq!(line_width_points(&disputed), 1.0);
     assert!(dash_length_points(&disputed) < dash_length_points(&boundary));
     let motorway = road(&style, "highway", Some("motorway"), 12);
-    assert_eq!(line_width_points(&motorway), ProtomapsBasemapTheme::default().road_metrics.symbol_width_points.motorway);
+    assert_eq!(line_width_points(&motorway), day_theme().road_metrics.symbol_width_points.motorway);
     assert!(!passes(&motorway).is_empty());
     for pass in passes(&motorway) {
         assert!(pass.pass.line_width_points > 0.0, "Every pass of the symbol has a width in points");
@@ -759,7 +759,7 @@ fn every_boundary_level_draws_at_every_zoom() {
     let disputed = make(&style, "boundaries", Some("country"), None, None, 5, FeatureGeometry::Unknown, &[("disputed", b(true))]);
     assert_eq!(dash_length_points(&disputed), dash_length_points(&unrecognized));
     assert_eq!(disputed.key(), unrecognized.key());
-    let purple = ProtomapsBasemapTheme::default().layers.boundary;
+    let purple = day_theme().layers.boundary;
     let distance_from_white = |color: [f32; 4]| ((1.0 - color[0]).powi(2) + (1.0 - color[1]).powi(2) + (1.0 - color[2]).powi(2)).sqrt();
     for zoom in [1, 2, 5, 10] {
         let country = kind(&style, "boundaries", "country", zoom);

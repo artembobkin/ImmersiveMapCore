@@ -648,6 +648,7 @@ name = "map-camera"
 version = "0.1.0"
 dependencies = [
  "map-geo",
+ "serde_json",
 ]
 
 [[package]]
@@ -658,6 +659,7 @@ dependencies = [
  "map-camera",
  "map-geo",
  "map-visibility",
+ "serde_json",
 ]
 
 [[package]]
@@ -677,11 +679,13 @@ dependencies = [
  "map-geo",
  "map-shaders",
  "map-style",
+ "map-style-file",
  "map-visibility",
  "mvt",
  "naga",
  "pmtiles",
  "pollster",
+ "serde",
  "serde_json",
  "system-glyphs",
  "text-layout",

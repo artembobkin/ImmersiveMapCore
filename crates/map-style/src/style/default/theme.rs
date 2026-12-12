@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::style::{
-    BaseColors, Hillshade, LabelFontWeight, LabelOpacity, LabelTextStyle, TerrainOcclusion, TreeFillStyle, TreePalette,
+    BaseColors, Hillshade, LabelFontWeight, LabelOpacity, TerrainOcclusion, TreeFillStyle, TreePalette,
     TreePointStyle,
 };
 use crate::style::default::RouteShields;
@@ -12,20 +12,10 @@ use crate::{Float3, Float4};
 
 /// The look of the built-in style (the Protomaps basemap) as plain values:
 /// the colour of every layer and road class, the building fill, the label
-/// appearances and which labels show, and the route signs. An app recolours
-/// the map by changing a field of the default and never touches the layer
-/// logic:
-///
-/// ```
-/// use map_style::style::default::{BasemapColor, ProtomapsBasemapTheme};
-/// let theme = ProtomapsBasemapTheme::default().apply(|theme| {
-///     theme.layers.water = [0.2, 0.4, 0.8, 1.0];
-///     theme.layers.roads.motorway = [0.95, 0.6, 0.2, 1.0];
-/// });
-/// // A recolour draws from the tiles already prepared: only the palette changes.
-/// assert_eq!(theme.cache_fingerprint(), ProtomapsBasemapTheme::default().cache_fingerprint());
-/// assert_ne!(BasemapColor::palette(&theme), BasemapColor::palette(&ProtomapsBasemapTheme::default()));
-/// ```
+/// appearances and which labels show, and the route signs. Every value is
+/// the style file's (`mapStyle.theme` of an .imstyle file): the theme has no
+/// value of its own, and an app recolours the map by changing a field of the
+/// theme its file holds, never the layer logic (`apply`).
 ///
 /// Colours are RGBA in 0...1. The colours of the fills, the lines and the
 /// buildings (`layers`, `globe_layers`, `FeatureStyles::building_fill_color`)
@@ -38,13 +28,11 @@ use crate::{Float3, Float4};
 ///
 /// The theme is the serde entry point the browser configures the built-in
 /// style with: JSON field names are the engine's property names in camel
-/// case (`labelVisibility`, `roadMetrics`, `globeLayers`). A struct with a
-/// default of its own fills the fields a JSON object leaves out from it. A
-/// value whose default depends on where it stands (a label appearance, one
-/// value per road class) is given whole: a partial patch is merged over the
-/// serialized default theme by the caller.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
+/// case (`labelVisibility`, `roadMetrics`, `globeLayers`), the shape a style
+/// file's settings have (`map_style_file::to_engine_json`). Every field is
+/// read: a theme that leaves one out is refused.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ProtomapsBasemapTheme {
     pub labels: LabelStyles,
     /// The labels the globe wears, `None` for `labels`: the fill and the
@@ -97,59 +85,27 @@ pub struct LabelAppearance {
     pub size_points: f32,
     pub weight: LabelFontWeight,
     /// Whether the label is set in capitals.
-    #[serde(default)]
     pub uppercased: bool,
     /// How far the letters are grown past the font's outline, in layout
     /// points (`LabelTextStyle::embolden_points`).
-    #[serde(default = "default_embolden_points")]
     pub embolden_points: f32,
     /// Extra room after every letter, in ems
     /// (`LabelTextStyle::letter_spacing_em`): the tracking of a name spaced
     /// out over the land it names.
-    #[serde(default)]
     pub letter_spacing_em: f32,
     /// The opacity of the label, fill and halo alike
     /// (`LabelTextStyle::opacity`): 1 solid, less lets the map show through
     /// a name laid over it.
-    #[serde(default = "default_opacity")]
     pub opacity: f32,
     /// How softly the halo ends (`LabelTextStyle::halo_softness`): the
     /// share of its width over which it fades out into the map, 0 a halo
     /// solid to its edge.
-    #[serde(default)]
     pub halo_softness: f32,
-}
-
-fn default_embolden_points() -> f32 {
-    LabelTextStyle::DEFAULT_EMBOLDEN_POINTS
-}
-
-fn default_opacity() -> f32 {
-    1.0
-}
-
-impl LabelAppearance {
-    /// An appearance of these colours, halo, size and weight, with the
-    /// default growth, no capitals, no tracking, solid, a hard halo.
-    pub const fn new(fill_color: Float3, stroke_color: Float3, halo_em: f32, size_points: f32, weight: LabelFontWeight) -> Self {
-        LabelAppearance {
-            fill_color,
-            stroke_color,
-            halo_em,
-            size_points,
-            weight,
-            uppercased: false,
-            embolden_points: LabelTextStyle::DEFAULT_EMBOLDEN_POINTS,
-            letter_spacing_em: 0.0,
-            opacity: 1.0,
-            halo_softness: 0.0,
-        }
-    }
 }
 
 /// The appearance of every class of label.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
+#[serde(rename_all = "camelCase")]
 pub struct LabelStyles {
     pub city: LabelAppearance,
     pub town: LabelAppearance,
@@ -157,7 +113,7 @@ pub struct LabelStyles {
     /// they make up, and the places smaller than a town (a village, a
     /// hamlet, a named square).
     pub district: LabelAppearance,
-    /// A country's name: the name of a land, not of a point, so by default
+    /// A country's name: the name of a land, not of a point, so in the day's file
     /// it is set apart from the places in it, in spaced capitals above
     /// every city's size.
     pub country: LabelAppearance,
@@ -176,107 +132,12 @@ pub struct LabelStyles {
     pub address_fill_color: Float3,
 }
 
-impl Default for LabelStyles {
-    /// Sizes are layout points: the pixel size this style used before
-    /// labels carried a unit, divided by the 2x reference scale the palette
-    /// was authored against.
-    ///
-    /// The curve below is the design, not the final size. Sizes are raised
-    /// to `LabelTypeScale::MINIMUM_SIZE_POINTS` where they fall under the
-    /// floor for readable type, and that happens once, where a style is
-    /// resolved, so that a class derived from another (an ocean label is the
-    /// water appearance a few points larger) is measured against the floor
-    /// after its own adjustment rather than on top of a base that was
-    /// already lifted.
-    ///
-    /// Every name is laid over the map a little transparent (0.8, the
-    /// countries and the regions lighter still), and every halo fades out
-    /// over the outer half of its width, so a name reads without standing
-    /// out of the map as a sticker would.
-    fn default() -> Self {
-        let white = [1.0, 1.0, 1.0];
-        LabelStyles {
-            city: LabelAppearance {
-                opacity: 0.8,
-                halo_softness: 0.5,
-                ..LabelAppearance::new([0.20, 0.20, 0.22], white, 0.153, 15.0, LabelFontWeight::Bold)
-            },
-            town: LabelAppearance {
-                opacity: 0.8,
-                halo_softness: 0.5,
-                ..LabelAppearance::new([0.30, 0.30, 0.32], white, 0.173, 11.0, LabelFontWeight::Thin)
-            },
-            // The districts are lettered like the streets, the deep black
-            // being the cities' alone: light grey capitals in the thin face
-            // with a little added weight and a narrow halo, so a district
-            // names the stretch of the city it lies over without standing
-            // out of it.
-            district: LabelAppearance {
-                uppercased: true,
-                embolden_points: 0.2,
-                opacity: 0.8,
-                halo_softness: 0.5,
-                ..LabelAppearance::new([0.45, 0.45, 0.46], white, 0.1, 10.0, LabelFontWeight::Thin)
-            },
-            // A country's name is the name of a land: spaced capitals in the
-            // thin face with a little added weight, a shade above a
-            // capital's size (16.5), in a lighter grey of its own with a
-            // narrow halo, so it reads as lettering over the country and not
-            // as one more town, and a globe full of them stays quiet. Both
-            // are lettering laid over the land, so they let the map show
-            // through them. A region's name is the same manner, a city's
-            // size and lighter still.
-            country: LabelAppearance {
-                uppercased: true,
-                embolden_points: 0.3,
-                letter_spacing_em: 0.12,
-                opacity: 0.65,
-                halo_softness: 0.5,
-                ..LabelAppearance::new([0.38, 0.37, 0.44], white, 0.1, 17.0, LabelFontWeight::Thin)
-            },
-            region: LabelAppearance {
-                uppercased: true,
-                embolden_points: 0.3,
-                letter_spacing_em: 0.1,
-                opacity: 0.7,
-                halo_softness: 0.5,
-                ..LabelAppearance::new([0.46, 0.45, 0.51], white, 0.1, 15.0, LabelFontWeight::Thin)
-            },
-            poi: LabelAppearance {
-                opacity: 0.8,
-                halo_softness: 0.5,
-                ..LabelAppearance::new([0.40, 0.42, 0.40], white, 0.225, 8.0, LabelFontWeight::Thin)
-            },
-            // The water names lie on the water: a deeper blue of its own hue
-            // and no halo, so they read as part of the surface.
-            water: LabelAppearance {
-                opacity: 0.8,
-                ..LabelAppearance::new([0.29, 0.49, 0.71], white, 0.0, 9.5, LabelFontWeight::Thin)
-            },
-            // The street names stay under the places and the landmarks:
-            // small light grey capitals in the thin face with a little added
-            // weight and a narrow halo, the way a commercial map letters its
-            // streets, so a street reads as a street and never outweighs the
-            // city it runs through.
-            road: LabelAppearance {
-                uppercased: true,
-                embolden_points: 0.2,
-                opacity: 0.8,
-                halo_softness: 0.5,
-                ..LabelAppearance::new([0.45, 0.45, 0.46], white, 0.1, 11.0, LabelFontWeight::Thin)
-            },
-            poi_categories: PoiCategoryColors::default(),
-            address_fill_color: [0.45, 0.45, 0.47],
-        }
-    }
-}
-
 /// The colours of the POI icons' plates, one per category of place, RGB in
 /// `0...1`: the icon stands white on the plate, and the POI's name is set
 /// in the same colour. The categories are the built-in style's reading of
 /// the basemap's POI kinds (`ProtomapsBasemapDefaultMapStyle::poi_category_color`).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
+#[serde(rename_all = "camelCase")]
 pub struct PoiCategoryColors {
     /// Restaurants and fast food.
     pub food: Float3,
@@ -304,26 +165,6 @@ pub struct PoiCategoryColors {
     pub worship: Float3,
 }
 
-impl Default for PoiCategoryColors {
-    /// The day's plates.
-    fn default() -> Self {
-        PoiCategoryColors {
-            food: [0.85, 0.40, 0.12],
-            coffee: [0.58, 0.37, 0.18],
-            bar: [0.62, 0.16, 0.34],
-            shop: [0.16, 0.44, 0.78],
-            hotel: [0.66, 0.26, 0.60],
-            health: [0.82, 0.22, 0.26],
-            education: [0.22, 0.46, 0.52],
-            culture: [0.46, 0.30, 0.66],
-            leisure: [0.22, 0.54, 0.30],
-            transport: [0.32, 0.42, 0.55],
-            civic: [0.40, 0.44, 0.52],
-            worship: [0.55, 0.45, 0.22],
-        }
-    }
-}
-
 impl PoiCategoryColors {
     /// Every plate, in the order declared.
     pub fn colors(&self) -> [Float3; 12] {
@@ -347,7 +188,7 @@ impl PoiCategoryColors {
 /// The zoom a POI category waits for, whatever the basemap ranks the POI
 /// at. The categories not named here follow the basemap alone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
+#[serde(rename_all = "camelCase")]
 pub struct PoiCategoryZooms {
     /// Universities, colleges and institutes: many, large and named at
     /// length, so they would crowd out the landmarks at z13.
@@ -363,12 +204,6 @@ pub struct PoiCategoryZooms {
     /// ranks, parking and bike docks. The stations themselves follow the
     /// basemap.
     pub transit_detail: i32,
-}
-
-impl Default for PoiCategoryZooms {
-    fn default() -> Self {
-        PoiCategoryZooms { campus: 14, shop: 16, service: 17, transit_detail: 17 }
-    }
 }
 
 /// A POI category that waits for a zoom of its own, see
@@ -395,7 +230,7 @@ impl PoiCategoryZooms {
 /// Zoom thresholds that decide whether a label class is drawn at all (as
 /// opposed to `LabelStyles`, which only decides how a drawn label looks).
 ///
-/// The default is a density curve, not a filter: a city centre reads at
+/// The day's file has a density curve, not a filter: a city centre reads at
 /// every zoom instead of drowning in names. A POI shows from the zoom the
 /// basemap ranks it at (its `min_zoom`), so the landmarks, the parks and
 /// the metro lead at z13 and z14, and the restaurants, cafés and shops come
@@ -404,7 +239,7 @@ impl PoiCategoryZooms {
 /// stops and entrances, parking, named plots without a symbol) wait for the
 /// street zooms, and so do the house numbers and the longest names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
+#[serde(rename_all = "camelCase")]
 pub struct LabelVisibility {
     /// Minimum camera zoom from which icon-less POIs (offices, companies,
     /// and other categories outside the set of recognized icons) are drawn.
@@ -414,7 +249,7 @@ pub struct LabelVisibility {
     /// otherwise icon-less POIs are not drawn at any zoom.
     pub poi_iconless_minimum_zoom: i32,
     /// Minimum camera zoom from which any POI label (icon or icon-less) is
-    /// drawn, applied on top of the rank-derived thresholds. The default 0
+    /// drawn, applied on top of the rank-derived thresholds. The day's 0
     /// keeps the rank behavior. A value above the camera's maximum zoom
     /// hides POIs entirely (useful for clean cinematic footage).
     pub poi_minimum_zoom: i32,
@@ -424,7 +259,7 @@ pub struct LabelVisibility {
     /// monument, a named building) has nothing to draw but its name, and
     /// those names are the bulk of a city centre's POIs: bare text over the
     /// buildings, in the type size of a landmark, saying nothing about what
-    /// the place is. The default draws their names alone, without an icon,
+    /// the place is. The day's file draws their names alone, without an icon,
     /// from `poi_iconless_minimum_zoom` on. Set to true to leave them out
     /// altogether.
     pub poi_requires_icon: bool,
@@ -444,7 +279,7 @@ pub struct LabelVisibility {
     /// The camera zoom a country's name goes away at: shown below it,
     /// hidden from it on. The basemap ships the names of the countries into
     /// the street zooms, where a name that stands for the whole land reads
-    /// as one more town among the towns. The default keeps it to the views
+    /// as one more town among the towns. The day's file keeps it to the views
     /// that hold a country, below zoom 8.
     pub country_maximum_zoom: i32,
     /// The camera zoom a region's name goes away at, as
@@ -461,24 +296,6 @@ pub struct LabelVisibility {
     /// zoom lets them. Baked into the prepared tiles, so a change re-parses
     /// them.
     pub local_detail_in_look_at_tile_only: bool,
-}
-
-impl Default for LabelVisibility {
-    fn default() -> Self {
-        LabelVisibility {
-            poi_iconless_minimum_zoom: 17,
-            poi_minimum_zoom: 0,
-            poi_requires_icon: false,
-            poi_follows_source_minimum_zoom: true,
-            poi_category_minimum_zoom: PoiCategoryZooms::default(),
-            poi_long_name_minimum_zoom: 17,
-            poi_long_name_character_count: 32,
-            address_minimum_zoom: 17,
-            country_maximum_zoom: 8,
-            region_maximum_zoom: 10,
-            local_detail_in_look_at_tile_only: true,
-        }
-    }
 }
 
 /// The road classes the style draws, the tiers it folds the Protomaps
@@ -516,7 +333,7 @@ impl RoadClass {
 /// One colour per road class, plus the rail, the casing and the paint on
 /// the asphalt.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
+#[serde(rename_all = "camelCase")]
 pub struct RoadLayerStyles {
     pub motorway: Float4,
     pub trunk: Float4,
@@ -531,41 +348,6 @@ pub struct RoadLayerStyles {
     /// opaque, since two overlapping quads of a translucent colour composite
     /// twice and stamp a denser patch.
     pub marking: Float4,
-}
-
-impl RoadLayerStyles {
-    /// An off-white that reads on the asphalt grey without glaring.
-    pub const DEFAULT_MARKING: Float4 = [0.97, 0.97, 0.96, 1.0];
-}
-
-impl Default for RoadLayerStyles {
-    /// Asphalt streets in the driving-map manner: every drive tier is the
-    /// same cool neutral grey, one road surface across the network, and
-    /// importance reads as width alone, motorways widest down to narrow
-    /// service alleys. Paths keep their warm gravel tone (they are not
-    /// asphalt) and the casing the style derives from these fills is a
-    /// uniformly darker grey, so every road sits in a slightly deeper edge.
-    fn default() -> Self {
-        let asphalt = [0.757, 0.769, 0.784, 1.0];
-        RoadLayerStyles {
-            motorway: asphalt,
-            trunk: asphalt,
-            primary: asphalt,
-            secondary: asphalt,
-            tertiary: asphalt,
-            minor: asphalt,
-            service: asphalt,
-            // A pedestrian path is a warm sand tone a clear step under the
-            // ground, the way Apple draws park walks: visible against the
-            // beige land AND against park green, yet quiet enough that the
-            // footway network stays a texture rather than a second road
-            // system. It used to be the exact ground off-white, which made
-            // every path invisible until it crossed a park.
-            path: [0.898, 0.871, 0.812, 1.0],
-            rail: [0.741, 0.741, 0.765, 1.0],
-            marking: Self::DEFAULT_MARKING,
-        }
-    }
 }
 
 /// One value per road class (`RoadClass`), `other` standing for every road
@@ -619,7 +401,7 @@ impl<T: Copy> RoadClassValues<T> {
 /// How wide the roads of the street era draw and from where, as opposed to
 /// `RoadLayerStyles`, which is only their colours.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
+#[serde(rename_all = "camelCase")]
 pub struct RoadMetrics {
     /// The width of a class as a symbol, in points: what it draws at on
     /// screen from `symbol_zoom` up to `world_lock_zoom`.
@@ -636,7 +418,7 @@ pub struct RoadMetrics {
     /// The camera zoom from which a road is its full symbol.
     pub symbol_zoom: f32,
     /// The opacity of the overview stroke. It grows to one along with the
-    /// width, by `symbol_zoom`. One by default: a road is opaque at every
+    /// width, by `symbol_zoom`. One in the day's file: a road is opaque at every
     /// zoom, which is what lets the engine shade each of its pixels once,
     /// with no blending. Below one the stroke is a veil that lets the
     /// ground colours stay the picture over a country view, and the roads
@@ -644,7 +426,7 @@ pub struct RoadMetrics {
     pub overview_opacity: f32,
     /// The opacity of the overview stroke on the globe, `0...1`: a veil the
     /// globe's view lays over the roads, so the painted ground stays the
-    /// picture of a continent and the roads a net over it. 0.6 by default.
+    /// picture of a continent and the roads a net over it. 0.6 in the day's file.
     /// One is the same stroke as on the plane. It holds through the globe's
     /// view and its unroll into the plane, is handed over with the globe's
     /// air at the end of the unroll, and the plane never has it, whatever
@@ -661,76 +443,16 @@ pub struct RoadMetrics {
     pub world_lock_zoom: f32,
     /// Whether the automobile roads wear a casing: an outline a point wide
     /// on each side of a road's symbol that eases in at street zoom, and
-    /// the kerb of a measured junction surface. Off by default: the roads
+    /// the kerb of a measured junction surface. Off in the day's file: the roads
     /// read as one sheet of asphalt against the ground, and an outline
     /// around every street turns the sheet back into separate ribbons.
     pub draws_casing: bool,
     /// The tile zoom a class first draws at. The style draws what the tiles
-    /// carry from this zoom on. The default is 0 for every class, so a road
+    /// carry from this zoom on. The day's file has 0 for every class, so a road
     /// shows from the first tile the Protomaps basemap ships it in
     /// (motorways from z4, trunks from z6, primaries from z7, secondaries
     /// from z10, the minor network from z12).
     pub minimum_tile_zoom: RoadClassValues<i32>,
-}
-
-impl RoadMetrics {
-    /// With every drive tier sharing one asphalt grey, width is the whole
-    /// hierarchy, so the ramp is spread wide.
-    pub const DEFAULT_SYMBOL_WIDTH_POINTS: RoadClassValues<f32> = RoadClassValues {
-        motorway: 13.65,
-        trunk: 12.7,
-        primary: 11.7,
-        secondary: 5.0,
-        tertiary: 4.5,
-        minor: 4.0,
-        service: 2.5,
-        path: 2.0,
-        other: 2.0,
-    };
-
-    /// The country view's ladder: hairlines whose rank still reads as width
-    /// alone.
-    pub const DEFAULT_OVERVIEW_WIDTH_POINTS: RoadClassValues<f32> = RoadClassValues {
-        motorway: 1.3,
-        trunk: 1.1,
-        primary: 0.9,
-        secondary: 0.8,
-        tertiary: 0.7,
-        minor: 0.6,
-        service: 0.5,
-        path: 0.4,
-        other: 0.4,
-    };
-
-    /// No class is held back: the basemap's own tile levels decide where
-    /// each road first appears.
-    pub const DEFAULT_MINIMUM_TILE_ZOOM: RoadClassValues<i32> = RoadClassValues {
-        motorway: 0,
-        trunk: 0,
-        primary: 0,
-        secondary: 0,
-        tertiary: 0,
-        minor: 0,
-        service: 0,
-        path: 0,
-        other: 0,
-    };
-}
-
-impl Default for RoadMetrics {
-    fn default() -> Self {
-        RoadMetrics {
-            symbol_width_points: Self::DEFAULT_SYMBOL_WIDTH_POINTS,
-            overview_width_points: Self::DEFAULT_OVERVIEW_WIDTH_POINTS,
-            overview_zoom: 6.0,
-            symbol_zoom: 14.0,
-            overview_opacity: 1.0,
-            globe_opacity: 0.6,
-            world_lock_zoom: 15.0,
-            draws_casing: false,
-            minimum_tile_zoom: Self::DEFAULT_MINIMUM_TILE_ZOOM,
-        }
-    }
 }
 
 /// The biomes of the globe's overview: the colour of each of the fourteen
@@ -745,7 +467,7 @@ impl Default for RoadMetrics {
 /// Every value is baked into the prepared tiles, so a change re-parses
 /// them.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
+#[serde(rename_all = "camelCase")]
 pub struct BiomeStyles {
     /// `tropical_moist_forest`: the Amazon, the Congo, Southeast Asia.
     pub tropical_moist_forest: Float4,
@@ -798,7 +520,7 @@ pub struct BiomeStyles {
     /// The bare ground (the basemap's `barren`, the sand and the rock of
     /// the land use) drawn over the biomes: the sand.
     pub barren_cover: Float4,
-    /// The deepest tile zoom the biomes draw at, 7 by default, the last
+    /// The deepest tile zoom the biomes draw at, 7 in the day's file, the last
     /// zoom the basemap ships its land cover for. Through it the biomes
     /// paint the land in place of the tiles' own land cover and land use,
     /// which draw over them from `cover_minimum_tile_zoom`, and the biomes
@@ -810,48 +532,20 @@ pub struct BiomeStyles {
     pub maximum_tile_zoom: i32,
     /// The tile zoom from which the tiles' own forests, fields, bare
     /// ground, wetlands and ice draw over the biomes, in the cover tones
-    /// above, 2 by default. Under it the globe is the biomes alone, with the
+    /// above, 2 in the day's file. Under it the globe is the biomes alone, with the
     /// ice and the cities: a region of one climate in one tone. From it the
     /// cover gives the ground its structure, the fields against the woods,
     /// and the holes between the land cover's raster-derived blobs show the
     /// biome instead of bare land.
     pub cover_minimum_tile_zoom: i32,
     /// How many camera zooms the cover takes to come in over the biomes
-    /// from `cover_minimum_tile_zoom`, 1 by default: the forests, the
+    /// from `cover_minimum_tile_zoom`, 1 in the day's file: the forests, the
     /// fields and the bare ground of the first cover tiles fade in with the
     /// camera over that span rather than appearing whole at the zoom, a
     /// fixed fade by the camera's zoom, not an animation. Zero shows them
     /// whole from the zoom. A span longer than one zoom fades the tiles of
     /// the next zooms too, while the camera is within it.
     pub cover_fade_in_zooms: f32,
-}
-
-impl Default for BiomeStyles {
-    /// The atlas palette.
-    fn default() -> Self {
-        BiomeStyles {
-            tropical_moist_forest: [0.624, 0.812, 0.541, 1.0],
-            tropical_dry_forest: [0.706, 0.847, 0.580, 1.0],
-            tropical_conifer_forest: [0.651, 0.820, 0.561, 1.0],
-            temperate_broadleaf_forest: [0.667, 0.835, 0.576, 1.0],
-            temperate_conifer_forest: [0.639, 0.812, 0.576, 1.0],
-            boreal_forest: [0.686, 0.827, 0.643, 1.0],
-            tropical_grassland: [0.812, 0.886, 0.643, 1.0],
-            temperate_grassland: [0.788, 0.865, 0.654, 1.0],
-            flooded_grassland: [0.741, 0.855, 0.698, 1.0],
-            montane_grassland: [0.804, 0.863, 0.690, 1.0],
-            tundra: [0.867, 0.894, 0.839, 1.0],
-            mediterranean_scrub: [0.788, 0.851, 0.604, 1.0],
-            desert: [0.949, 0.922, 0.808, 1.0],
-            mangrove: [0.741, 0.855, 0.698, 1.0],
-            forest_cover: [0.580, 0.770, 0.490, 1.0],
-            farmland_cover: [0.728, 0.865, 0.654, 1.0],
-            barren_cover: [0.950, 0.910, 0.780, 1.0],
-            maximum_tile_zoom: 7,
-            cover_minimum_tile_zoom: 2,
-            cover_fade_in_zooms: 1.0,
-        }
-    }
 }
 
 impl BiomeStyles {
@@ -891,7 +585,7 @@ impl BiomeStyles {
 /// unroll into the plane, where the asphalt arrives. Every value is baked
 /// into the prepared tiles, so a change re-parses them.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
+#[serde(rename_all = "camelCase")]
 pub struct OverviewRoadStyles {
     /// The main roads, rank up to `major_maximum_rank`: the yellow of an
     /// atlas's highways over the painted land.
@@ -900,26 +594,13 @@ pub struct OverviewRoadStyles {
     pub minor: Float4,
     pub major_width_points: f32,
     pub minor_width_points: f32,
-    /// The last rank that draws as a main road, 4 by default: the
+    /// The last rank that draws as a main road, 4 in the day's file: the
     /// continental routes and the first regional ones.
     pub major_maximum_rank: i32,
-    /// The last tile zoom the network draws at, 5 by default, the zoom
+    /// The last tile zoom the network draws at, 5 in the day's file, the zoom
     /// before the basemap ships its trunks. The archive carries the roads
     /// through tile zoom 5, so a higher value shows nothing more.
     pub maximum_tile_zoom: i32,
-}
-
-impl Default for OverviewRoadStyles {
-    fn default() -> Self {
-        OverviewRoadStyles {
-            major: [0.961, 0.780, 0.302, 1.0],
-            minor: [0.945, 0.863, 0.600, 1.0],
-            major_width_points: 1.6,
-            minor_width_points: 1.0,
-            major_maximum_rank: 4,
-            maximum_tile_zoom: 5,
-        }
-    }
 }
 
 /// The trees the street zooms' greenery grows (`TreeFillStyle`): the
@@ -927,7 +608,7 @@ impl Default for OverviewRoadStyles {
 /// and height, `None` for a kind that grows none. When they draw is the
 /// settings'. Baked into the prepared tiles, so a change re-parses them.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
+#[serde(rename_all = "camelCase")]
 pub struct TreeStyles {
     /// The trees of a wood or a forest (`landuse` forest and wood): a close
     /// stand, the crowns touching.
@@ -942,17 +623,6 @@ pub struct TreeStyles {
     /// The colours of every tree (`TreePalette`), drawn at frame time: a
     /// change needs no re-parse.
     pub palette: TreePalette,
-}
-
-impl Default for TreeStyles {
-    fn default() -> Self {
-        TreeStyles {
-            wood: Some(TreeFillStyle::new(9.0, 7.0..=11.0, TreeFillStyle::DEFAULT_ROAD_CLEARANCE_METRES)),
-            park: Some(TreeFillStyle::new(22.0, 6.0..=10.0, TreeFillStyle::DEFAULT_ROAD_CLEARANCE_METRES)),
-            mapped: Some(TreePointStyle::new(7.0..=12.0, 4.0)),
-            palette: TreePalette::DAY,
-        }
-    }
 }
 
 impl TreeStyles {
@@ -984,7 +654,7 @@ impl TreeStyles {
 /// The colours of the ground, the boundaries and the roads, with the
 /// overview's biomes and road network and the trees.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
+#[serde(rename_all = "camelCase")]
 pub struct LayerStyles {
     pub land: Float4,
     pub water: Float4,
@@ -1008,55 +678,9 @@ pub struct LayerStyles {
     pub trees: TreeStyles,
 }
 
-impl Default for LayerStyles {
-    /// A light, warm, low-contrast palette in the manner of the system maps
-    /// people already know: a warm off-white ground, soft pastel greens, a
-    /// clear light blue for water, and asphalt-grey streets whose majors run
-    /// wider, not darker. Contrast is spent on what carries meaning (water,
-    /// parks, the road hierarchy) and taken out of everything that used to
-    /// compete with the labels and the buildings for attention.
-    fn default() -> Self {
-        LayerStyles {
-            land: [0.973, 0.965, 0.941, 1.0],
-            water: [0.647, 0.812, 0.945, 1.0],
-            // Landcover greens are opaque: they cover whole tiles (a tile can
-            // be entirely forest or grass), and a translucent green over the
-            // near-white `land` base reads as a washed, pale fill, and does
-            // so per whole tile, so adjacent tiles jump in tone. Opaque keeps
-            // the green saturated and consistent.
-            wood: [0.667, 0.835, 0.576, 1.0],
-            grass: [0.757, 0.886, 0.643, 1.0],
-            // Farmland is a pale wheat, not a green: cultivated land covers
-            // most of a continental plain (65% of a Central-Russia overview
-            // tile), and as a green it merged with woods and grass into one
-            // camouflage field. As a near-ground cream it recedes, and
-            // forests read as green shapes on a light land the way region
-            // maps draw them.
-            farmland: [0.914, 0.922, 0.792, 1.0],
-            ice: [0.937, 0.957, 0.973, 1.0],
-            sand: [0.949, 0.922, 0.808, 1.0],
-            // Wetland and bog cover huge areas in Russia's lowlands. A
-            // near-grey tint made whole regions read as desaturated. A muted
-            // green reads as the vegetation it is.
-            wetland: [0.741, 0.855, 0.698, 1.0],
-            // The built-up tints sit a hair under the ground: enough that a
-            // city reads as a city over a region view, not enough to grey
-            // the streets.
-            residential: [0.961, 0.945, 0.914, 1.0],
-            industrial: [0.949, 0.941, 0.925, 1.0],
-            boundary: [0.52, 0.15, 0.72, 0.9],
-            aeroway: [0.886, 0.882, 0.902, 1.0],
-            roads: RoadLayerStyles::default(),
-            biomes: BiomeStyles::default(),
-            overview_roads: OverviewRoadStyles::default(),
-            trees: TreeStyles::default(),
-        }
-    }
-}
-
 /// The buildings and what stands on them.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
+#[serde(rename_all = "camelCase")]
 pub struct FeatureStyles {
     pub building_fill_color: Float4,
     /// Whether buildings rise out of their footprints on the flat map. Off,
@@ -1081,20 +705,6 @@ pub struct FeatureStyles {
     pub building_edge_radius: f32,
 }
 
-impl Default for FeatureStyles {
-    /// A warm light grey a step under the ground: the roof of a building
-    /// separates from the street around it, and its walls, which the
-    /// renderer shades down from this, separate from the roof.
-    fn default() -> Self {
-        FeatureStyles {
-            building_fill_color: [0.906, 0.890, 0.863, 1.0],
-            building_extrusion: true,
-            labels_stand_on_roofs: true,
-            building_edge_radius: 1.5,
-        }
-    }
-}
-
 impl ProtomapsBasemapTheme {
     /// The colours of the trees (`TreeStyles::palette`).
     pub fn tree_palette(&self) -> TreePalette {
@@ -1111,7 +721,7 @@ impl ProtomapsBasemapTheme {
     }
 
     /// A copy with the changes the closure makes: the way to state a theme
-    /// as the default plus a few differences.
+    /// as a style file's with a few differences.
     pub fn apply(&self, change: impl FnOnce(&mut ProtomapsBasemapTheme)) -> ProtomapsBasemapTheme {
         let mut copy = self.clone();
         change(&mut copy);

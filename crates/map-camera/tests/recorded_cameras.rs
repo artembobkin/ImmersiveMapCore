@@ -7,8 +7,11 @@
 //! entry by entry. The sines and cosines of the two engines differ in the
 //! last bit, so the comparison allows a few units of it.
 
+mod support;
+
 use map_camera::{CameraFrame, CameraState, Presentation, PresentationSettings, SurfaceMode};
 use map_geo::projection::world_mercator;
+use support::day_presentation;
 
 const FIXTURES: &str = include_str!("../../map-visibility/tests/support/camera_fixtures.txt");
 
@@ -36,7 +39,7 @@ fn the_flat_camera_is_the_web_engines() {
     assert!(poses.len() > 100);
     for numbers in &poses {
         let state = CameraState::new(center, numbers[0], numbers[2].to_radians(), numbers[1].to_radians());
-        let presentation = Presentation::resolve(&state, &PresentationSettings::default(), Some(SurfaceMode::Flat));
+        let presentation = Presentation::resolve(&state, &day_presentation(), Some(SurfaceMode::Flat));
         assert_eq!(presentation.surface_mode, SurfaceMode::Flat);
         let frame = CameraFrame::resolve(&state, presentation.transition, 4.0, 3.0).expect("a frame");
         assert_matches(&frame, &presentation, numbers, &format!("zoom {} pitch {} bearing {}", numbers[0], numbers[1], numbers[2]));
@@ -47,7 +50,7 @@ fn the_flat_camera_is_the_web_engines() {
 fn the_camera_over_the_alps_is_the_web_engines() {
     let numbers = &recorded("relief")[0];
     let state = CameraState::new(world_mercator(46.0f64.to_radians(), 7.7f64.to_radians()), 12.5, 0.0, 1.1);
-    let presentation = Presentation::resolve(&state, &PresentationSettings::default(), Some(SurfaceMode::Flat));
+    let presentation = Presentation::resolve(&state, &day_presentation(), Some(SurfaceMode::Flat));
     let frame = CameraFrame::resolve(&state, presentation.transition, 4.0, 3.0).expect("a frame");
     assert_matches(&frame, &presentation, numbers, "the Alps");
 }
@@ -57,7 +60,7 @@ fn the_frame_camera_resolves_its_own_transition() {
     // The web engine's frame camera at zoom 9 straight down, 1024 by 768, the surface left to the zoom.
     let numbers = &recorded("frame")[0];
     let state = CameraState::new(world_mercator(40.7f64.to_radians(), (-74.0f64).to_radians()), 9.0, 0.0, 0.0);
-    let presentation = Presentation::resolve(&state, &PresentationSettings::default(), None);
+    let presentation = Presentation::resolve(&state, &day_presentation(), None);
     assert_eq!(presentation.transition, 1.0);
     let frame = CameraFrame::resolve(&state, presentation.transition, 1024.0, 768.0).expect("a frame");
     assert_matches(&frame, &presentation, numbers, "the frame camera");
@@ -66,7 +69,7 @@ fn the_frame_camera_resolves_its_own_transition() {
 
 #[test]
 fn the_globe_unrolls_into_the_plane_over_the_transition_window() {
-    let settings = PresentationSettings::default();
+    let settings = day_presentation();
     let at = |zoom: f64| Presentation::resolve(&CameraState::new([0.5, 0.4], zoom, 0.0, 0.0), &settings, None);
     assert_eq!((at(3.0).transition, at(3.0).surface_mode), (0.0, SurfaceMode::Spherical));
     assert_eq!((at(6.5).transition, at(6.5).surface_mode), (0.5, SurfaceMode::Spherical));

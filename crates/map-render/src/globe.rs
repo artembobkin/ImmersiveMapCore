@@ -85,40 +85,21 @@ pub fn is_pure_sphere(surface: SurfaceMode, transition: f64) -> bool {
     surface == SurfaceMode::Spherical && transition == 0.0
 }
 
-/// The sun on the globe (`GlobeLightSettings`, the web's defaults).
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// The sun on the globe (the web's `GlobeLightSettings`), the style
+/// file's `scene.globeLight`.
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct GlobeLightSettings {
     pub is_enabled: bool,
     /// Where the sun stands overhead, degrees, north and east positive.
     pub subsolar_latitude_degrees: f64,
     pub subsolar_longitude_degrees: f64,
     /// How far the night side goes toward `night_color`, 0 to 1, by the
-    /// camera zoom: (zoom, value) stops, linear between them, the ends held.
-    pub strength: [(f64, f64); 2],
+    /// camera zoom.
+    pub strength: map_style::support::ZoomCurve,
     /// The terminator's width, as the cosine of the sun's angle to the surface.
     pub terminator_softness: f64,
     pub night_color: [f64; 3],
-}
-
-impl Default for GlobeLightSettings {
-    /// Over the Atlantic off West Africa, lighting Europe and Africa from
-    /// the south-west; the shading shows on the whole planet at zoom 0 and
-    /// is gone by zoom 1.
-    fn default() -> GlobeLightSettings {
-        GlobeLightSettings { is_enabled: true, subsolar_latitude_degrees: 10.0, subsolar_longitude_degrees: -15.0, strength: [(0.0, 0.6), (1.0, 0.0)], terminator_softness: 0.25, night_color: [0.05, 0.08, 0.18] }
-    }
-}
-
-/// The strength curve read at `zoom` (`zoomCurveValue` of two stops).
-fn strength_at(stops: &[(f64, f64); 2], zoom: f64) -> f64 {
-    let [(z0, v0), (z1, v1)] = *stops;
-    if zoom <= z0 {
-        v0
-    } else if zoom >= z1 {
-        v1
-    } else {
-        v0 + (v1 - v0) * (zoom - z0) / (z1 - z0)
-    }
 }
 
 /// The unit earth-fixed direction of a geographic point: y the pole axis,
@@ -168,7 +149,7 @@ impl GlobeLight {
     /// The light a frame shades the globe with: the sun's direction, the
     /// strength at the camera zoom, faded out as the morph starts.
     pub fn resolve(settings: &GlobeLightSettings, direction: [f64; 3], surface: SurfaceMode, transition: f64, zoom: f64) -> GlobeLight {
-        let strength = strength_at(&settings.strength, zoom).clamp(0.0, 1.0) * Self::morph_fade(transition, surface);
+        let strength = f64::from(settings.strength.value(zoom)).clamp(0.0, 1.0) * Self::morph_fade(transition, surface);
         let length = (direction[0] * direction[0] + direction[1] * direction[1] + direction[2] * direction[2]).sqrt();
         if !settings.is_enabled || strength <= 0.0 || length * length <= 1e-12 {
             return Self::DISABLED;
@@ -341,7 +322,7 @@ mod tests {
 
     #[test]
     fn the_sun_stands_over_its_point_whichever_way_the_globe_is_turned() {
-        let settings = GlobeLightSettings { subsolar_latitude_degrees: 23.4, subsolar_longitude_degrees: 40.0, ..GlobeLightSettings::default() };
+        let settings = GlobeLightSettings { subsolar_latitude_degrees: 23.4, subsolar_longitude_degrees: 40.0, ..crate::settings::day().scene.globe_light };
         assert!(close(earth_direction(90.0, 0.0)[1], 1.0, 1e-6));
         assert!(close(earth_direction(0.0, 0.0)[2], 1.0, 1e-6));
         assert!(close(earth_direction(0.0, 90.0)[0], 1.0, 1e-6));
@@ -360,7 +341,7 @@ mod tests {
 
     #[test]
     fn the_light_is_the_curves_strength_on_the_resting_globe_and_none_elsewhere() {
-        let settings = GlobeLightSettings { strength: [(2.0, 0.8), (6.0, 0.2)], ..GlobeLightSettings::default() };
+        let settings = GlobeLightSettings { strength: map_style::support::ZoomCurve::new([(2.0, 0.8), (6.0, 0.2)]), ..crate::settings::day().scene.globe_light };
         let direction = [-0.4, -0.6, 1.0];
         let resting = GlobeLight::resolve(&settings, direction, SurfaceMode::Spherical, 0.0, 2.0);
         assert!(close(resting.light_and_strength[3], 0.8, 1e-6));
@@ -372,7 +353,7 @@ mod tests {
         assert_eq!(GlobeLight::morph_fade(0.0, SurfaceMode::Spherical), 1.0);
         assert!(close(GlobeLight::morph_fade(GlobeLight::MORPH_FADE_OUT_END / 2.0, SurfaceMode::Spherical), 0.5, 1e-6));
         assert_eq!(GlobeLight::morph_fade(GlobeLight::MORPH_FADE_OUT_END, SurfaceMode::Spherical), 0.0);
-        let off = GlobeLightSettings { is_enabled: false, ..settings };
+        let off = GlobeLightSettings { is_enabled: false, ..settings.clone() };
         assert_eq!(GlobeLight::resolve(&off, direction, SurfaceMode::Spherical, 0.0, 2.0).light_and_strength[3], 0.0);
     }
 

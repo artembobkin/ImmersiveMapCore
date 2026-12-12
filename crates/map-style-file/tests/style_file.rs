@@ -1,6 +1,7 @@
 //! The .imstyle file read, written and checked. `tests/data/example.imstyle`
-//! is the file of `example.json` as this crate writes it: the web engine's
-//! tests read and write the same bytes. `UPDATE_EXAMPLE=1` writes it again.
+//! is the file of `example.json` as this crate writes it, and `presets/` the
+//! day and the night the same way: every port's tests read and write the
+//! same bytes. `UPDATE_EXAMPLE=1` writes the three files again.
 
 use map_style_file::{
     FORMAT_VERSION, MAGIC, ReadError, StyleFile, from_engine_json, read, schema_json,
@@ -9,20 +10,50 @@ use map_style_file::{
 use serde_json::{Value, json};
 
 fn example() -> Value {
-    serde_json::from_str(include_str!("data/example.json")).expect("example.json")
+    serde_json::from_str(map_style_file::example::SETTINGS).expect("example.json")
 }
 
-fn file_of(patch: &Value) -> StyleFile {
+fn day() -> Value {
+    serde_json::from_str(map_style_file::presets::DAY_SETTINGS).expect("day.json")
+}
+
+/// The day with the value at `path` (`"scene.fog.skyColor"`) set to `value`.
+fn day_with(path: &str, value: Value) -> Value {
+    let mut settings = day();
+    let mut at = &mut settings;
+    for key in path.split('.') {
+        at = at.get_mut(key).unwrap_or_else(|| panic!("the day has no {path}"));
+    }
+    *at = value;
+    settings
+}
+
+fn file_of(settings: &Value) -> StyleFile {
     let mut file = StyleFile::new("0.5.0");
-    file.settings = from_engine_json(patch).expect("a patch of the schema");
+    file.settings = from_engine_json(settings).expect("settings of the schema");
     file
 }
 
-fn problems_of(patch: Value) -> Vec<String> {
-    match read(&write(&file_of(&patch))) {
+fn problems_of(settings: Value) -> Vec<String> {
+    match read(&write(&file_of(&settings))) {
         Err(ReadError::Invalid(problems)) => problems.iter().map(ToString::to_string).collect(),
         other => panic!("expected a refusal, got {other:?}"),
     }
+}
+
+/// A file of the standard: `path` holds `settings` as this crate writes
+/// them, and reads back as them. `UPDATE_EXAMPLE=1` writes it again.
+fn assert_is_the_file_of(built_in: &[u8], path: &str, settings: &Value) {
+    let bytes = write(&file_of(settings));
+    if std::env::var_os("UPDATE_EXAMPLE").is_some() {
+        std::fs::write(path, &bytes).expect("the file written");
+        // The file built in is the one before this run.
+        return;
+    }
+    // Built in, so the test runs where the source tree is not (on a device).
+    assert_eq!(built_in, bytes, "UPDATE_EXAMPLE=1 writes it again");
+    let back = read(&bytes).expect("the file reads");
+    assert_eq!(&to_engine_json(&back.settings), settings);
 }
 
 #[test]
@@ -36,43 +67,51 @@ fn the_example_survives_a_round_trip() {
 
 #[test]
 fn the_example_file_is_what_this_crate_writes() {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/example.imstyle");
-    let bytes = write(&file_of(&example()));
-    if std::env::var_os("UPDATE_EXAMPLE").is_some() {
-        std::fs::write(path, &bytes).expect("example.imstyle written");
-        // The file built in below is the one before this run.
-        return;
-    }
-    // Built in, so the test runs where the source tree is not (on a device).
-    assert_eq!(
-        include_bytes!("data/example.imstyle").as_slice(),
-        bytes,
-        "UPDATE_EXAMPLE=1 writes it again"
+    assert_is_the_file_of(
+        map_style_file::example::FILE,
+        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/example.imstyle"),
+        &example(),
     );
 }
 
+/// A file is the one source of how the map is drawn, so one that leaves a
+/// setting out is refused, with the setting's path: no engine has a value
+/// to draw by in its place.
 #[test]
-fn an_empty_file_is_every_default() {
-    let back = read(&write(&StyleFile::new("0.5.0"))).expect("the file reads");
-    assert_eq!(to_engine_json(&back.settings), json!({}));
+fn a_file_that_leaves_a_setting_out_is_refused() {
+    match read(&write(&StyleFile::new("0.5.0"))) {
+        Err(ReadError::Invalid(problems)) => {
+            assert_eq!(problems.len(), 15, "{problems:?}");
+            assert_eq!(problems[0].to_string(), "renderLoop: missing: a file holds every setting");
+        }
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+    let mut settings = day();
+    settings["scene"]["fog"].as_object_mut().unwrap().remove("skyColor");
+    settings["labels"].as_object_mut().unwrap().remove("language");
+    assert_eq!(
+        problems_of(settings),
+        [
+            "labels.language: missing: a file holds every setting",
+            "scene.fog.skyColor: missing: a file holds every setting"
+        ]
+    );
 }
 
 #[test]
 fn a_value_out_of_its_range_is_refused_with_its_path() {
-    let problems = problems_of(
-        json!({ "scene": { "groundFog": { "maximumOpacity": { "8": 0, "10": 1.5 } } } }),
-    );
+    let problems = problems_of(day_with("scene.groundFog.maximumOpacity", json!({ "8": 0, "10": 1.5 })));
     assert_eq!(
         problems,
         ["scene.groundFog.maximumOpacity[zoom 10]: 1.5 is out of its range 0…1"]
     );
-    let problems = problems_of(json!({ "scene": { "fog": { "skyColor": [0.2, -0.1, 3] } } }));
+    let problems = problems_of(day_with("scene.fog.skyColor", json!([0.2, -0.1, 3])));
     assert_eq!(problems.len(), 2, "{problems:?}");
     assert!(
         problems[0].starts_with("scene.fog.skyColor.g: -0.1"),
         "{problems:?}"
     );
-    let problems = problems_of(json!({ "tiles": { "groundRelief": { "exaggeration": -2 } } }));
+    let problems = problems_of(day_with("tiles.groundRelief.exaggeration", json!(-2)));
     assert_eq!(
         problems,
         ["tiles.groundRelief.exaggeration: -2 is out of its range: at least 0"]
@@ -81,7 +120,7 @@ fn a_value_out_of_its_range_is_refused_with_its_path() {
 
 #[test]
 fn a_number_that_is_not_finite_is_refused() {
-    let mut file = file_of(&json!({ "tiles": { "groundRelief": { "exaggeration": 1 } } }));
+    let mut file = file_of(&day());
     let relief = file
         .settings
         .get_field_by_name("tiles")
@@ -112,20 +151,18 @@ fn a_number_that_is_not_finite_is_refused() {
 }
 
 #[test]
-fn a_curve_needs_a_stop_and_a_list_item_is_whole() {
-    let problems = problems_of(json!({ "scene": { "shadows": { "strength": {} } } }));
+fn a_curve_needs_a_stop_and_a_list_item_every_field() {
+    let problems = problems_of(day_with("scene.shadows.strength", json!({})));
     assert_eq!(
         problems,
         ["scene.shadows.strength: a curve needs at least one stop"]
     );
-    let problems = problems_of(
-        json!({ "mapStyle": { "theme": { "routeShields": { "rules": [{ "network": "US:I" }] } } } }),
-    );
+    let problems = problems_of(day_with("mapStyle.theme.routeShields.rules", json!([{ "network": "US:I" }])));
     assert!(
         problems
             .iter()
             .all(|p| p.starts_with("mapStyle.theme.routeShields.rules[0].")
-                && p.ends_with("missing: it is written whole")),
+                && p.ends_with("missing: a file holds every setting")),
         "{problems:?}"
     );
 }
@@ -141,7 +178,7 @@ fn what_is_not_a_style_file_is_refused() {
 }
 
 #[test]
-fn a_patch_names_settings_the_schema_has() {
+fn the_settings_are_named_as_the_schema_names_them() {
     let error = from_engine_json(&json!({ "scene": { "fogg": {} } })).unwrap_err();
     assert_eq!(error.to_string(), "scene.fogg: no such setting");
     let error = from_engine_json(&json!({ "attribution": { "position": "middle" } })).unwrap_err();
@@ -205,15 +242,18 @@ fn the_schema_table_has_every_group_with_keys_and_ranges() {
     );
 }
 
-/// The standard's defaults name every setting of the schema, each with a
-/// value it may hold, and survive the file.
+/// The day is a style file: `presets/day.imstyle` is `day.json` as this
+/// crate writes it, every setting of the schema in it. The names are in
+/// the language of the person using the map, which the file says by a
+/// null.
 #[test]
-fn the_defaults_are_every_setting() {
-    let defaults: Value = serde_json::from_str(map_style_file::DEFAULTS).expect("defaults.json");
-    let settings = map_style_file::from_engine_json(&defaults).expect("the defaults are settings");
-    let problems = map_style_file::check_whole(&settings);
-    assert!(problems.is_empty(), "{problems:?}");
-    assert_eq!(to_engine_json(&settings), defaults);
+fn the_day_is_a_style_file() {
+    assert_is_the_file_of(
+        map_style_file::presets::DAY_FILE,
+        concat!(env!("CARGO_MANIFEST_DIR"), "/presets/day.imstyle"),
+        &day(),
+    );
+    assert_eq!(day()["labels"]["language"], Value::Null);
 }
 
 /// The schema says how soon a changed setting shows on an open map: a
@@ -238,25 +278,25 @@ fn the_table_carries_how_soon_a_setting_applies() {
 }
 
 /// The night is a style file: `presets/night.imstyle` is `night.json` as
-/// this crate writes it, every value of it in its range, and it changes
-/// only how the map looks. `UPDATE_EXAMPLE=1` writes it again.
+/// this crate writes it, every setting of the schema in it, and it parts
+/// from the day only in how the map looks.
 #[test]
 fn the_night_is_a_style_file() {
-    let patch: Value = serde_json::from_str(map_style_file::presets::NIGHT_PATCH).expect("night.json");
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/presets/night.imstyle");
-    let bytes = write(&file_of(&patch));
-    if std::env::var_os("UPDATE_EXAMPLE").is_some() {
-        std::fs::write(path, &bytes).expect("night.imstyle written");
-        // The file built in below is the one before this run.
-        return;
-    }
-    // Built in, so the test runs where the source tree is not (on a device).
-    assert_eq!(map_style_file::presets::NIGHT_FILE, bytes, "UPDATE_EXAMPLE=1 writes it again");
-    let back = read(&bytes).expect("the night reads");
-    assert_eq!(to_engine_json(&back.settings), patch);
-    assert_eq!(map_style_file::check(&back), vec![]);
-    let groups: Vec<&String> = patch.as_object().unwrap().keys().collect();
-    assert_eq!(groups, ["mapStyle", "scene"]);
+    let night: Value = serde_json::from_str(map_style_file::presets::NIGHT_SETTINGS).expect("night.json");
+    assert_is_the_file_of(
+        map_style_file::presets::NIGHT_FILE,
+        concat!(env!("CARGO_MANIFEST_DIR"), "/presets/night.imstyle"),
+        &night,
+    );
+    let day = day();
+    let parted: Vec<&String> = night
+        .as_object()
+        .unwrap()
+        .iter()
+        .filter(|(group, settings)| day[group.as_str()] != **settings)
+        .map(|(group, _)| group)
+        .collect();
+    assert_eq!(parted, ["mapStyle", "scene"]);
 }
 
 /// A look and the data it draws are one file: the overview's archive is
@@ -264,7 +304,7 @@ fn the_night_is_a_style_file() {
 /// it does not carry is refused.
 #[test]
 fn the_settings_name_the_assets_the_file_carries() {
-    let patch = json!({ "tiles": { "overview": { "source": { "kind": "asset", "name": "overview" } } } });
+    let patch = day_with("tiles.overview.source", json!({ "kind": "asset", "name": "overview" }));
     let mut file = file_of(&patch);
     let problems = map_style_file::check(&file);
     assert_eq!(problems.len(), 1);

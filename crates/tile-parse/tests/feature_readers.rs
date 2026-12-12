@@ -158,6 +158,26 @@ struct RoadLabelStyle {
 }
 
 impl VectorTileStyle for RoadLabelStyle {
+    fn base_colors(&self) -> map_style::style::BaseColors {
+        map_style::style::BaseColors { map: [0.0; 4], north_cap: [0.0; 4], south_cap: [0.0; 4] }
+    }
+
+    fn hillshade(&self) -> map_style::style::Hillshade {
+        map_style::style::Hillshade::none()
+    }
+
+    fn terrain_occlusion(&self) -> map_style::style::TerrainOcclusion {
+        map_style::style::TerrainOcclusion::none()
+    }
+
+    fn tree_palette(&self) -> map_style::style::TreePalette {
+        map_style::style::TreePalette { crown_color: [0.0; 3], crown_shade_color: [0.0; 3], trunk_color: [0.0; 3] }
+    }
+
+    fn label_opacity(&self) -> map_style::style::LabelOpacity {
+        map_style::style::LabelOpacity::solid()
+    }
+
     fn cache_fingerprint(&self) -> u32 {
         1
     }
@@ -201,6 +221,26 @@ impl FallbackWaterLabelStyle {
 }
 
 impl VectorTileStyle for FallbackWaterLabelStyle {
+    fn base_colors(&self) -> map_style::style::BaseColors {
+        map_style::style::BaseColors { map: [0.0; 4], north_cap: [0.0; 4], south_cap: [0.0; 4] }
+    }
+
+    fn hillshade(&self) -> map_style::style::Hillshade {
+        map_style::style::Hillshade::none()
+    }
+
+    fn terrain_occlusion(&self) -> map_style::style::TerrainOcclusion {
+        map_style::style::TerrainOcclusion::none()
+    }
+
+    fn tree_palette(&self) -> map_style::style::TreePalette {
+        map_style::style::TreePalette { crown_color: [0.0; 3], crown_shade_color: [0.0; 3], trunk_color: [0.0; 3] }
+    }
+
+    fn label_opacity(&self) -> map_style::style::LabelOpacity {
+        map_style::style::LabelOpacity::solid()
+    }
+
     fn cache_fingerprint(&self) -> u32 {
         1
     }

@@ -134,32 +134,15 @@ impl<C: Copy> RouteShieldSign<C> {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RouteShieldAppearanceRepr {
-    #[serde(default)]
     shape: RouteShieldShape,
     fill_color: Float3,
     text_color: Float3,
-    #[serde(default)]
     border_color: Option<Float3>,
-    #[serde(default)]
     border_em: f32,
-    #[serde(default = "default_corner_radius")]
     corner_radius_em: f32,
-    #[serde(default = "default_padding")]
     padding_em: f32,
-    #[serde(default)]
     header_color: Option<Float3>,
-    #[serde(default = "default_header_fraction")]
     header_fraction: f32,
-}
-
-fn default_corner_radius() -> f32 {
-    0.2
-}
-fn default_padding() -> f32 {
-    0.35
-}
-fn default_header_fraction() -> f32 {
-    0.25
 }
 
 impl From<RouteShieldAppearanceRepr> for RouteShieldLook {

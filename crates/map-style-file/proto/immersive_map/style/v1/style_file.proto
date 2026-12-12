@@ -1,9 +1,10 @@
 // An .imstyle file: the four bytes "IMST", then a StyleFile.
 //
-// The settings in it are the ones that differ from the engine's defaults:
-// a setting it does not hold is the default of the engine that reads it.
-// It is made and changed in the studio (immersivemap.dev/studio/), and an
-// engine takes it whole: ImmersiveMapSettings.fromStyleFile(bytes).
+// The file is the one source of how the map is drawn: it holds every
+// setting, and an engine draws by it and has no value of its own. A file
+// that leaves a setting out is refused. It is made and changed in the
+// studio (immersivemap.dev/studio/), and an engine takes it whole. The day
+// and the night an engine ships are two such files (`presets/`).
 syntax = "proto3";
 
 package immersive_map.style.v1;
@@ -16,7 +17,7 @@ message StyleFile {
   // The version of the engine that wrote the file ("0.5.0"), for the record:
   // it does not change how the file is read.
   string engine_version = 2;
-  // The settings that differ from the defaults.
+  // Every setting of the map.
   Settings settings = 3;
   // Files the settings name, carried in the file, so that a look and the
   // data it draws are one file: a setting names one by a string marked

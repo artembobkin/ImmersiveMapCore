@@ -25,7 +25,7 @@ use map_geo::GlobeUniform;
 use map_geo::matrix::{self, Mat4};
 
 use crate::frame::{FrameContext, FrameFormats, RenderSubsystem};
-use crate::globe::{GlobeLightSettings, sun_world_direction};
+use crate::globe::sun_world_direction;
 use crate::render_layer::RenderLayer;
 use crate::scene::SceneSettings;
 use crate::tiles::pipelines::stencil;
@@ -211,7 +211,7 @@ pub fn resolve(input: &HorizonInput) -> HorizonHaze {
     let sky_opacity = if fog.is_enabled { fog_fade } else { 0.0 };
 
     // The globe's sun, over its subsolar point and turned with it.
-    let light = sun_world_direction(&GlobeLightSettings::default(), globe);
+    let light = sun_world_direction(&input.scene.globe_light, globe);
 
     let reach = cutoff_end_radians.max(feather_radians * 4.0);
     let corner_angles = corner_directions(&inverse, input.eye).map(|direction| angle_above_edge(direction, &edge));
@@ -382,6 +382,11 @@ impl HorizonSubsystem {
         self.map_color = map_color;
     }
 
+    /// Where the globe hands its air over to the plane's.
+    pub fn set_presentation(&mut self, presentation: PresentationSettings) {
+        self.presentation = presentation;
+    }
+
     /// The last frame's haze, `None` when nothing was drawn.
     pub fn haze(&self) -> Option<HorizonHaze> {
         self.haze
@@ -529,8 +534,8 @@ mod tests {
 
     #[test]
     fn the_globe_wears_the_atmosphere_and_the_plane_the_sky() {
-        let scene = SceneSettings::default();
-        let presentation = PresentationSettings::default();
+        let scene = crate::settings::day().scene;
+        let presentation = crate::settings::day().presentation;
         // The globe from far off: the limb in view, the halo drawn, no sky.
         let eye = [0.0, 0.0, 4.0];
         let globe = resolve(&input(&scene, &presentation, SurfaceMode::Spherical, 0.0, eye, looking_at(eye, [0.0, 0.0, -1.0], [0.0, 1.0, 0.0])));

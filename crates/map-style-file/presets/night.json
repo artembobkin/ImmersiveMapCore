@@ -1,4 +1,73 @@
 {
+  "renderLoop": {
+    "forceContinuousRendering": false,
+    "interactionFramesPerSecond": 60,
+    "labelFadeFramesPerSecond": 30
+  },
+  "camera": {
+    "maximumPitch": 1.4835298641951802,
+    "minimumPitch": 0,
+    "minimumZoom": 0,
+    "maximumZoom": 20,
+    "maximumAbsoluteBearing": null,
+    "globeBearingLimit": null,
+    "globeUprightPull": {
+      "zoomRange": {
+        "lowerBound": 3,
+        "upperBound": 6
+      },
+      "halfLife": 0.2
+    },
+    "bounds": null,
+    "highZoomPitchExtension": 0,
+    "highZoomPitchExtensionStartZoom": 15,
+    "highZoomPitchExtensionEndZoom": 16,
+    "extraHighZoomPitchExtension": 0,
+    "extraHighZoomPitchExtensionStartZoom": 18.4,
+    "extraHighZoomPitchExtensionEndZoom": 20,
+    "gesturePanTranslationScale": 0.1,
+    "worldPanSensitivity": 0.05,
+    "worldPanSpeed": 0.5,
+    "pinchZoomFactor": 0.4,
+    "pinchZoomVelocityFactor": 0.2,
+    "pinchZoomVelocityLimit": 8,
+    "zoomAnchorFactor": 1,
+    "dragZoomFactor": 2,
+    "dragZoomVelocityFactor": 0.35,
+    "dragZoomVelocityLimit": 5,
+    "rotationGestureSensitivity": 0.6,
+    "isDoubleTapZoomEnabled": true,
+    "tapMovementTolerancePoints": 4,
+    "tiltGestureSensitivity": 2,
+    "globePanInertiaEnabled": true,
+    "globePanInertiaHalfLife": 0.28,
+    "globePanInertiaActivationVelocity": 450,
+    "globePanInertiaStopVelocity": 60,
+    "globePanInertiaMaxInitialVelocity": 7000,
+    "pitchFollowEnabled": true,
+    "pitchFollowHalfLife": 0.06,
+    "bearingFollowEnabled": true,
+    "bearingFollowHalfLife": 0.06,
+    "animatedZoomHalfLife": 0.15,
+    "controlZones": {
+      "isPitchZoneEnabled": true,
+      "isZoomZoneEnabled": true
+    },
+    "padding": {
+      "top": 0,
+      "left": 0,
+      "bottom": 0,
+      "right": 0
+    }
+  },
+  "presentation": {
+    "automaticTransitionStartZoom": 6,
+    "automaticTransitionSpan": 1,
+    "globeRadiusScale": 0.14,
+    "isGlobeEnabled": true,
+    "airHandoverStart": 0.7,
+    "airHandoverEnd": 0.9
+  },
   "mapStyle": {
     "theme": {
       "labels": {
@@ -12,7 +81,15 @@
             0.02,
             0.03,
             0.06
-          ]
+          ],
+          "haloEm": 0.153,
+          "sizePoints": 15,
+          "weight": "bold",
+          "uppercased": false,
+          "emboldenPoints": 0.375,
+          "letterSpacingEm": 0,
+          "opacity": 0.8,
+          "haloSoftness": 0.5
         },
         "town": {
           "fillColor": [
@@ -24,7 +101,15 @@
             0.02,
             0.03,
             0.06
-          ]
+          ],
+          "haloEm": 0.173,
+          "sizePoints": 11,
+          "weight": "thin",
+          "uppercased": false,
+          "emboldenPoints": 0.375,
+          "letterSpacingEm": 0,
+          "opacity": 0.8,
+          "haloSoftness": 0.5
         },
         "district": {
           "fillColor": [
@@ -36,7 +121,15 @@
             0.02,
             0.03,
             0.06
-          ]
+          ],
+          "haloEm": 0.1,
+          "sizePoints": 10,
+          "weight": "thin",
+          "uppercased": true,
+          "emboldenPoints": 0.2,
+          "letterSpacingEm": 0,
+          "opacity": 0.8,
+          "haloSoftness": 0.5
         },
         "country": {
           "fillColor": [
@@ -48,7 +141,15 @@
             0.02,
             0.03,
             0.06
-          ]
+          ],
+          "haloEm": 0.1,
+          "sizePoints": 17,
+          "weight": "thin",
+          "uppercased": true,
+          "emboldenPoints": 0.3,
+          "letterSpacingEm": 0.12,
+          "opacity": 0.65,
+          "haloSoftness": 0.5
         },
         "region": {
           "fillColor": [
@@ -60,7 +161,15 @@
             0.02,
             0.03,
             0.06
-          ]
+          ],
+          "haloEm": 0.1,
+          "sizePoints": 15,
+          "weight": "thin",
+          "uppercased": true,
+          "emboldenPoints": 0.3,
+          "letterSpacingEm": 0.1,
+          "opacity": 0.7,
+          "haloSoftness": 0.5
         },
         "poi": {
           "fillColor": [
@@ -72,7 +181,15 @@
             0.02,
             0.03,
             0.06
-          ]
+          ],
+          "haloEm": 0.225,
+          "sizePoints": 8,
+          "weight": "thin",
+          "uppercased": false,
+          "emboldenPoints": 0.375,
+          "letterSpacingEm": 0,
+          "opacity": 0.8,
+          "haloSoftness": 0.5
         },
         "water": {
           "fillColor": [
@@ -84,7 +201,15 @@
             0.02,
             0.03,
             0.06
-          ]
+          ],
+          "haloEm": 0,
+          "sizePoints": 9.5,
+          "weight": "thin",
+          "uppercased": false,
+          "emboldenPoints": 0.375,
+          "letterSpacingEm": 0,
+          "opacity": 0.8,
+          "haloSoftness": 0
         },
         "road": {
           "fillColor": [
@@ -96,7 +221,15 @@
             0.02,
             0.03,
             0.06
-          ]
+          ],
+          "haloEm": 0.1,
+          "sizePoints": 11,
+          "weight": "thin",
+          "uppercased": true,
+          "emboldenPoints": 0.2,
+          "letterSpacingEm": 0,
+          "opacity": 0.8,
+          "haloSoftness": 0.5
         },
         "poiCategories": {
           "food": [
@@ -159,7 +292,12 @@
             0.255,
             0.16
           ]
-        }
+        },
+        "addressFillColor": [
+          0.45,
+          0.45,
+          0.47
+        ]
       },
       "globeLabels": {
         "city": {
@@ -389,6 +527,24 @@
           0.45,
           0.47
         ]
+      },
+      "labelVisibility": {
+        "poiRequiresIcon": false,
+        "poiIconlessMinimumZoom": 17,
+        "poiMinimumZoom": 0,
+        "poiFollowsSourceMinimumZoom": true,
+        "poiCategoryMinimumZoom": {
+          "campus": 14,
+          "shop": 16,
+          "service": 17,
+          "transitDetail": 17
+        },
+        "poiLongNameMinimumZoom": 17,
+        "poiLongNameCharacterCount": 32,
+        "addressMinimumZoom": 17,
+        "countryMaximumZoom": 8,
+        "regionMaximumZoom": 10,
+        "localDetailInLookAtTileOnly": true
       },
       "layers": {
         "land": [
@@ -627,7 +783,10 @@
             0.2402,
             0.2416,
             1
-          ]
+          ],
+          "maximumTileZoom": 7,
+          "coverMinimumTileZoom": 2,
+          "coverFadeInZooms": 1
         },
         "overviewRoads": {
           "major": [
@@ -641,9 +800,30 @@
             0.39,
             0.3,
             1
-          ]
+          ],
+          "majorWidthPoints": 1.6,
+          "minorWidthPoints": 1,
+          "majorMaximumRank": 4,
+          "maximumTileZoom": 5
         },
         "trees": {
+          "wood": {
+            "spacingMetres": 9,
+            "minimumHeightMetres": 7,
+            "maximumHeightMetres": 11,
+            "roadClearanceMetres": 3
+          },
+          "park": {
+            "spacingMetres": 22,
+            "minimumHeightMetres": 6,
+            "maximumHeightMetres": 10,
+            "roadClearanceMetres": 3
+          },
+          "mapped": {
+            "minimumHeightMetres": 7,
+            "maximumHeightMetres": 12,
+            "crownClearanceMetres": 4
+          },
           "palette": {
             "crownColor": [
               0.17,
@@ -966,7 +1146,51 @@
           0.19,
           0.23,
           1
-        ]
+        ],
+        "buildingExtrusion": true,
+        "labelsStandOnRoofs": true,
+        "buildingEdgeRadius": 1.5
+      },
+      "roadMetrics": {
+        "symbolWidthPoints": {
+          "motorway": 13.65,
+          "trunk": 12.7,
+          "primary": 11.7,
+          "secondary": 5,
+          "tertiary": 4.5,
+          "minor": 4,
+          "service": 2.5,
+          "path": 2,
+          "other": 2
+        },
+        "overviewWidthPoints": {
+          "motorway": 1.3,
+          "trunk": 1.1,
+          "primary": 0.9,
+          "secondary": 0.8,
+          "tertiary": 0.7,
+          "minor": 0.6,
+          "service": 0.5,
+          "path": 0.4,
+          "other": 0.4
+        },
+        "overviewZoom": 6,
+        "symbolZoom": 14,
+        "overviewOpacity": 1,
+        "globeOpacity": 0.6,
+        "worldLockZoom": 15,
+        "drawsCasing": false,
+        "minimumTileZoom": {
+          "motorway": 0,
+          "trunk": 0,
+          "primary": 0,
+          "secondary": 0,
+          "tertiary": 0,
+          "minor": 0,
+          "service": 0,
+          "path": 0,
+          "other": 0
+        }
       },
       "routeShields": {
         "rules": [
@@ -1568,19 +1792,46 @@
           }
         ],
         "fallback": {
+          "shape": "rectangle",
           "fillColor": [
             0.52,
             0.53,
             0.55
           ],
+          "textColor": [
+            0.25,
+            0.25,
+            0.27
+          ],
           "borderColor": [
             0.2635,
             0.27625,
             0.30175
-          ]
+          ],
+          "borderEm": 0.08,
+          "cornerRadiusEm": 0.2,
+          "paddingEm": 0.35,
+          "headerColor": null,
+          "headerFraction": 0.25
+        },
+        "sizePoints": 11,
+        "weight": "bold",
+        "spacingPoints": 220,
+        "maximumCount": 2,
+        "minimumTileZoom": {
+          "motorway": 8,
+          "trunk": 8,
+          "primary": 9,
+          "secondary": 11,
+          "tertiary": 12,
+          "minor": 13,
+          "service": 99,
+          "path": 99,
+          "other": 99
         }
       },
       "hillshade": {
+        "intensity": 0.76,
         "shadowColor": [
           0,
           0.01,
@@ -1592,12 +1843,220 @@
           0.65,
           0.95,
           0.12
-        ]
+        ],
+        "fadeStartMeters": {
+          "10": 60000,
+          "14": 4000,
+          "18": 250
+        },
+        "fadeEndMeters": {
+          "10": 120000,
+          "14": 8000,
+          "18": 500
+        }
+      },
+      "terrainOcclusion": {
+        "isEnabled": true,
+        "strength": 0.6,
+        "radiusMeters": 3000,
+        "directions": 8,
+        "resolution": 128
+      },
+      "labelOpacity": {
+        "names": {
+          "0": 1
+        },
+        "pois": {
+          "0": 1
+        }
       }
     }
   },
+  "tiles": {
+    "coverage": {
+      "maximumZoomLevel": null,
+      "archiveMaximumZoomLevel": null,
+      "rasterBandMarginShare": 0.25
+    },
+    "network": {
+      "maxConcurrentFetches": 5,
+      "pendingRequestQueueCapacity": 50,
+      "tileURLTemplate": "https://tiles.immersivemap.dev/20260922/{z}/{x}/{y}.mvt",
+      "tileURLMaximumZoom": 15,
+      "tileArchiveURL": null,
+      "tileRequestHeaders": {}
+    },
+    "cache": {
+      "clearDiskCachesOnLaunch": false,
+      "preparedTileCacheEnabled": true,
+      "preparedDiskCompressionEnabled": true,
+      "preparedDiskTimeToLive": 604800,
+      "preparedDiskCacheSizeInBytes": 2147483648
+    },
+    "parsing": {
+      "addTestBorders": false,
+      "maximumConcurrentParses": 4
+    },
+    "groundFlattening": {
+      "isEnabled": true,
+      "fromTileZoom": null,
+      "grid": 16,
+      "gridByTileZoom": {
+        "0": 64,
+        "1": 64,
+        "2": 32,
+        "3": 32,
+        "9": 128,
+        "10": 128,
+        "11": 128,
+        "12": 128,
+        "13": 64,
+        "14": 32
+      }
+    },
+    "groundRelief": {
+      "isEnabled": false,
+      "source": {
+        "tileURLTemplate": "https://tiles.mapterhorn.com/{z}/{x}/{y}.webp",
+        "encoding": "terrarium",
+        "credit": "© Mapterhorn"
+      },
+      "exaggeration": 1,
+      "appearZoom": 10,
+      "collapseZoom": 13.7,
+      "collapsesWhereTerrainIsMissing": true,
+      "transitionSeconds": 0.3,
+      "minimumSourceZoom": 12,
+      "cameraTerrainZoom": 10,
+      "displacementMaximumZoom": 10,
+      "maximumConcurrentLoads": 4,
+      "releasedCacheBytes": 52428800,
+      "cameraClearanceMetres": 0,
+      "castsShadows": true,
+      "surroundings": {
+        "sampleRadiusMetres": 4000,
+        "plainBelowMetres": 150,
+        "mountainsAboveMetres": 600,
+        "smoothingHalfLife": 0.5
+      }
+    },
+    "rasterization": {
+      "maximumAnisotropy": 16,
+      "mipLevelBias": 0
+    },
+    "overview": {
+      "isEnabled": true,
+      "creditMaximumZoom": 8,
+      "source": {
+        "kind": "builtIn"
+      }
+    }
+  },
+  "labels": {
+    "isEnabled": true,
+    "language": null,
+    "glyphs": "system",
+    "fallbackPolicy": "international",
+    "base": {
+      "gridCellSizePoints": 16,
+      "fadeInSeconds": 0.15,
+      "fadeOutSeconds": 0.25,
+      "collisionSpacingPoints": 10,
+      "perspectiveMinimumScale": 0.75,
+      "localDetailMaximumDistanceMeters": 400
+    },
+    "road": {
+      "maxGlyphTurnRadians": 0.5235987755982988,
+      "hidesBehindBuildingsFromZoom": 16
+    },
+    "isPrepared": true
+  },
   "scene": {
+    "space": {
+      "clearColor": [
+        0.008,
+        0.012,
+        0.032,
+        1
+      ],
+      "isTransparent": false
+    },
+    "starfield": {
+      "starCount": 3400,
+      "sizeMin": 0.9,
+      "sizeMax": 5.2,
+      "brightnessMin": 0.16,
+      "brightnessMax": 1.05,
+      "near": 0.1,
+      "far": 6000,
+      "radiusScale": 10.5
+    },
+    "light": {
+      "direction": [
+        -0.4,
+        -0.6,
+        1
+      ]
+    },
+    "shadows": {
+      "isEnabled": true,
+      "strength": {
+        "14": 0,
+        "15": 0.22
+      },
+      "mapResolution": 4096,
+      "nearCoverageMeters": {
+        "12": 24000,
+        "14": 6000,
+        "16": 1500,
+        "18": 500
+      },
+      "farCoverageMeters": {
+        "12": 96000,
+        "14": 24000,
+        "16": 6000,
+        "18": 1500
+      },
+      "maxCasterHeightMeters": 500,
+      "normalOffsetTexels": 2.5,
+      "softness": 1.5,
+      "tint": [
+        0.88,
+        0.92,
+        1
+      ]
+    },
+    "atmosphere": {
+      "isEnabled": true,
+      "color": [
+        0.008,
+        0.18,
+        0.482
+      ],
+      "intensity": 1.2,
+      "thickness": {
+        "2": 3,
+        "6": 0.25
+      },
+      "sunInfluence": 0.69
+    },
+    "globeLight": {
+      "isEnabled": true,
+      "subsolarLatitudeDegrees": 10,
+      "subsolarLongitudeDegrees": -15,
+      "strength": {
+        "0": 0.6,
+        "1": 0
+      },
+      "terminatorSoftness": 0.25,
+      "nightColor": [
+        0.05,
+        0.08,
+        0.18
+      ]
+    },
     "fog": {
+      "isEnabled": true,
       "skyColor": [
         0.03,
         0.05,
@@ -1608,6 +2067,233 @@
         0.12,
         0.22
       ]
+    },
+    "groundFog": {
+      "isEnabled": true,
+      "densityPerKilometer": {
+        "7": 0.0019,
+        "12": 0.06,
+        "16": 1.4,
+        "22": 6
+      },
+      "heightMeters": {
+        "7": 256000,
+        "12": 8000,
+        "16": 150,
+        "22": 60
+      },
+      "startDistanceMeters": {
+        "7": 1280000,
+        "12": 40000,
+        "16": 400,
+        "22": 250
+      },
+      "startSoftnessMeters": {
+        "7": 4800000,
+        "12": 150000,
+        "16": 800,
+        "22": 950
+      },
+      "color": null,
+      "maximumOpacity": {
+        "8": 0,
+        "10": 1
+      },
+      "veilsBuildings": true,
+      "takesSkyColor": false,
+      "heightsFromSeaLevel": true,
+      "baseAltitudeMeters": 0
+    },
+    "mountainGroundFog": {
+      "isEnabled": true,
+      "densityPerKilometer": {
+        "7": 0.02,
+        "12": 0.02,
+        "16": 1.4,
+        "22": 6
+      },
+      "heightMeters": {
+        "7": 2500,
+        "12": 2500,
+        "16": 150,
+        "22": 60
+      },
+      "startDistanceMeters": {
+        "7": 10,
+        "12": 10,
+        "16": 400,
+        "22": 250
+      },
+      "startSoftnessMeters": {
+        "7": 3000,
+        "12": 3000,
+        "16": 800,
+        "22": 950
+      },
+      "color": null,
+      "maximumOpacity": {
+        "8": 0,
+        "10": 1
+      },
+      "veilsBuildings": true,
+      "takesSkyColor": false,
+      "heightsFromSeaLevel": true,
+      "baseAltitudeMeters": 1500
+    },
+    "extrusion": {
+      "buildingsMinimumZoom": 14,
+      "riseSeconds": 0.6
+    },
+    "trees": {
+      "isEnabled": true,
+      "minimumZoom": 14,
+      "fullDensityZoom": 14,
+      "nearDetailZoom": 16.5,
+      "maximumPerTile": 4000
     }
+  },
+  "pins": {
+    "size": 64,
+    "sizeScale": 1.7,
+    "compressedScale": 0.55,
+    "atlasSizePx": 4096,
+    "atlasPagesMax": 1,
+    "shape": {
+      "kind": "bubble",
+      "anchor": {
+        "x": 0.5,
+        "y": 1
+      },
+      "pictureArea": {
+        "x": 0,
+        "y": 0,
+        "width": 1,
+        "height": 0.953125
+      }
+    },
+    "borderWidthPx": 3,
+    "borderColor": [
+      0,
+      0,
+      0,
+      1
+    ],
+    "fillColor": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "contentInset": 0.06,
+    "beamColor": [
+      0.65,
+      0.75,
+      1,
+      1
+    ],
+    "collisionPaddingPx": 0,
+    "groupingThreshold": 5,
+    "maxOffsetPx": 220,
+    "collisionIterations": 10,
+    "springK": 0.25,
+    "smoothing": 0.35,
+    "spreadsApart": true
+  },
+  "attribution": {
+    "isVisible": true,
+    "size": "regular",
+    "position": "bottomTrailing",
+    "margin": 0,
+    "respectsBottomSafeArea": false,
+    "textColor": null,
+    "emphasizesLeadingCredit": false,
+    "isProvidedExternally": false,
+    "showsEngineCredit": true,
+    "attributionOverride": null,
+    "scrollsWhenOverflowing": true,
+    "scrollSpeed": 30,
+    "scrollPauseSeconds": 2
+  },
+  "postProcessing": {
+    "fxaaEnabled": false,
+    "multisampleCount": 1
+  },
+  "viewReuse": {
+    "isEnabled": true,
+    "parkedTimeToLive": 30
+  },
+  "debug": {
+    "enableDebugPanel": false,
+    "showsZoomBadge": true,
+    "coordinateScale": 80,
+    "diagnosticsScale": 60,
+    "leftPadding": 100,
+    "topPadding": 190,
+    "sectionSpacing": 28,
+    "textColor": [
+      0.82,
+      0.36,
+      0
+    ]
+  },
+  "controls": {
+    "isHidden": false
+  },
+  "modelArchive": {
+    "archiveURL": "https://tiles.immersivemap.dev/models.pmtiles",
+    "requestHeaders": {},
+    "memoryBudgetInBytes": 134217728,
+    "diskCacheSizeInBytes": 536870912,
+    "depthBias": {
+      "14": 0.05,
+      "15.5": 0.01
+    },
+    "minimumZoom": 14,
+    "mediumDetailZoom": 15,
+    "highDetailZoom": 16,
+    "detailSwitchMargin": 0.15
+  },
+  "tileGrid": {
+    "zoomRange": [
+      0,
+      24
+    ],
+    "minimumTileScreenPoints": 48,
+    "labelMinimumTileScreenPoints": 96,
+    "maximumDrawnTiles": 512,
+    "lineColor": [
+      0.05,
+      0.07,
+      0.1,
+      0.75
+    ],
+    "lineWidthPoints": 1,
+    "labelColor": [
+      0.05,
+      0.07,
+      0.1,
+      1
+    ],
+    "labelHaloColor": [
+      1,
+      1,
+      1,
+      0.9
+    ],
+    "labelHaloWidthPoints": 1.5,
+    "selectedFillColor": [
+      0.1,
+      0.45,
+      1,
+      0.35
+    ],
+    "labelFormat": "zxy",
+    "labelMaximumWidthShare": 0.7,
+    "labelMaximumHeightShare": 0.12,
+    "isTapSelectionEnabled": true,
+    "selectionGesture": "tap",
+    "selectionMode": "multiple",
+    "selectionLimit": null,
+    "selectableBounds": null
   }
 }

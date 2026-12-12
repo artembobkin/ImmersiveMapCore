@@ -1,5 +1,5 @@
-//! The settings of a file in the engine's shape, and back: the patch an
-//! engine merges into its defaults, as JSON (`ImmersiveMapSettingsData`'s
+//! The settings of a file in the engine's shape, and back, as JSON
+//! (`ImmersiveMapSettingsData`'s
 //! keys, a colour `[r, g, b]`, a curve `{ "15": 0.2 }`, a union
 //! `{ "kind": "elastic", … }`, a null where a setting is null).
 
@@ -14,12 +14,12 @@ use crate::schema::{
     variant,
 };
 
-/// The settings of a file as the patch the engine merges into its defaults.
+/// The settings of a file in the engine's shape.
 pub fn to_engine_json(settings: &DynamicMessage) -> Json {
     message_to_json(settings)
 }
 
-/// The `Settings` message of a patch in the engine's shape. A key the
+/// The `Settings` message of settings in the engine's shape. A key the
 /// schema does not have, or a value of the wrong type, is a problem.
 pub fn from_engine_json(patch: &Json) -> Result<DynamicMessage, Problem> {
     message_from_json(&settings_descriptor(), patch, "")

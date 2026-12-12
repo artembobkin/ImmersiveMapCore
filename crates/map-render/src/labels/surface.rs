@@ -214,7 +214,7 @@ impl SurfaceLabelSubsystem {
         Ok(SurfaceLabelSubsystem {
             device: device.clone(),
             sources,
-            label_opacity: LabelOpacity::default(),
+            label_opacity: LabelOpacity::solid(),
             em_texels,
             pipelines,
             frame_group,

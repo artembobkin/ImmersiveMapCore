@@ -1,7 +1,6 @@
-//! The check of a file against its schema: every number finite and in its
-//! `range`, every enum one of its values, every union of one variant, every
-//! curve of stops at distinct zooms, and whatever is written whole (a list's
-//! item) complete.
+//! The check of a file against its schema: every setting there, every
+//! number finite and in its `range`, every enum one of its values, every
+//! union of one variant, every curve of stops at distinct zooms.
 
 use prost_reflect::{DynamicMessage, FieldDescriptor, Kind, ReflectMessage, Value};
 
@@ -23,10 +22,11 @@ impl std::fmt::Display for Problem {
     }
 }
 
-/// Everything in the file the schema does not allow; none for a good file.
+/// Everything in the file the schema does not allow, and every setting it
+/// leaves out. None for a good file.
 pub fn check(file: &StyleFile) -> Vec<Problem> {
     let mut problems = Vec::new();
-    check_message(&file.settings, "", None, false, &mut problems);
+    check_message(&file.settings, "", None, &mut problems);
     let mut names = std::collections::HashSet::new();
     for (i, asset) in file.assets.iter().enumerate() {
         let path = format!("assets[{i}]");
@@ -74,15 +74,6 @@ fn named_assets(m: &DynamicMessage, path: &str, out: &mut Vec<(String, String)>)
     }
 }
 
-/// Everything that keeps `settings` from being the settings written whole:
-/// a value the schema does not allow, and a setting that is not there. None
-/// for the defaults.
-pub fn check_whole(settings: &DynamicMessage) -> Vec<Problem> {
-    let mut problems = Vec::new();
-    check_message(settings, "", None, true, &mut problems);
-    problems
-}
-
 type Bounds = (Option<f64>, Option<f64>);
 
 fn join(path: &str, key: &str) -> String {
@@ -121,12 +112,10 @@ fn check_number(value: f64, bounds: Option<Bounds>, path: &str, problems: &mut V
 }
 
 /// `values_range`: the range of a curve's values, from the field holding it.
-/// `complete`: the message is written whole, so every field must be there.
 fn check_message(
     m: &DynamicMessage,
     path: &str,
     values_range: Option<Bounds>,
-    complete: bool,
     problems: &mut Vec<Problem>,
 ) {
     let d = m.descriptor();
@@ -192,11 +181,11 @@ fn check_message(
                 .iter()
                 .enumerate()
             {
-                check_value(&items_field, item, &format!("{path}[{i}]"), true, problems);
+                check_value(&items_field, item, &format!("{path}[{i}]"), problems);
             }
         }
         Shape::Union => match d.fields().find(|f| m.has_field(f)) {
-            Some(f) => check_value(&f, &m.get_field(&f), path, complete, problems),
+            Some(f) => check_value(&f, &m.get_field(&f), path, problems),
             None => problems.push(Problem {
                 path: path.to_owned(),
                 message: "no kind is chosen".into(),
@@ -208,11 +197,11 @@ fn check_message(
                     let here = join(path, &oneof_key(&oneof));
                     if f.name().ends_with("_value") {
                         if m.has_field(&f) {
-                            check_value(&f, &m.get_field(&f), &here, complete, problems);
-                        } else if complete && !oneof.fields().any(|o| m.has_field(&o)) {
+                            check_value(&f, &m.get_field(&f), &here, problems);
+                        } else if !oneof.fields().any(|o| m.has_field(&o)) {
                             problems.push(Problem {
                                 path: here,
-                                message: "missing: it is written whole".into(),
+                                message: "missing: a file holds every setting".into(),
                             });
                         }
                     }
@@ -220,11 +209,11 @@ fn check_message(
                 }
                 let here = join(path, f.json_name());
                 if m.has_field(&f) {
-                    check_value(&f, &m.get_field(&f), &here, complete, problems);
-                } else if complete {
+                    check_value(&f, &m.get_field(&f), &here, problems);
+                } else {
                     problems.push(Problem {
                         path: here,
-                        message: "missing: it is written whole".into(),
+                        message: "missing: a file holds every setting".into(),
                     });
                 }
             }
@@ -232,13 +221,7 @@ fn check_message(
     }
 }
 
-fn check_value(
-    f: &FieldDescriptor,
-    value: &Value,
-    path: &str,
-    complete: bool,
-    problems: &mut Vec<Problem>,
-) {
+fn check_value(f: &FieldDescriptor, value: &Value, path: &str, problems: &mut Vec<Problem>) {
     match value {
         Value::F64(v) => check_number(*v, range(f), path, problems),
         Value::EnumNumber(n) => {
@@ -251,10 +234,10 @@ fn check_value(
                 });
             }
         }
-        Value::Message(m) => check_message(m, path, range(f), complete, problems),
+        Value::Message(m) => check_message(m, path, range(f), problems),
         Value::List(items) => {
             for (i, item) in items.iter().enumerate() {
-                check_value(f, item, &format!("{path}[{i}]"), complete, problems);
+                check_value(f, item, &format!("{path}[{i}]"), problems);
             }
         }
         _ => {}

@@ -30,7 +30,7 @@
 //! (`TileSettings::with_overview`), is laid into the tiles of zooms 0 to 7,
 //! and its credit joins the tile source's (`visible_credits`).
 //!
-//! On the plane, from zoom 14 by default, the buildings stand out of the
+//! On the plane, from the zoom the style file names, the buildings stand out of the
 //! ground (`tiles::buildings`), rising when they first show; their zoom and
 //! their rise are the scene's (`SceneSettings::extrusion`), and the host
 //! keeps drawing while they rise (`is_fading`).
@@ -39,7 +39,7 @@ use map_camera::controller::{CameraPositionError, CameraStateController};
 use map_camera::flight::{CameraFlightAnimator, FlightAltitude, FlightRoute};
 use map_camera::follow::{ZoomAnchorInput, zoom_anchor_center};
 use map_camera::pan_inertia::{PanInertia, PanInertiaConfiguration};
-use map_camera::{CameraSettings, CameraState, PresentationSettings, RenderCamera};
+use map_camera::{CameraSettings, CameraState, RenderCamera};
 use map_frame::view::{FrameView, ViewInput, ViewSettings};
 use map_geo::matrix;
 use map_visibility::rule_sets::RingRuleSets;
@@ -54,6 +54,7 @@ use crate::labels::system_glyphs::{GlyphChoice, SystemFonts, SystemGlyphAtlas};
 use crate::labels::screen::{ScreenLabelSubsystem, SharedLabelSources};
 use crate::labels::surface::SurfaceLabelSubsystem;
 use crate::scene::{SceneSettings, frame_clear_color};
+use crate::settings::{GestureSettings, MapSettings};
 use crate::starfield::StarfieldSubsystem;
 use crate::tile_grid::TileGridSubsystem;
 use map_style::style::{Attribution, AttributionCredit};
@@ -65,14 +66,6 @@ use map_style::style::default::ProtomapsBasemapMapStyle;
 use crate::tiles::source::{TileAddresses, TileSource};
 use crate::tiles::subsystem::{FlatTilesSubsystem, TileStats};
 
-/// The hosted tiles by address, which the map reads by default
-/// (`ImmersiveMapTilesService.tileURLTemplate`). The planet's date is in it:
-/// a tile never changes under its address, and the CDN keeps it for good.
-pub const HOSTED_TILE_TEMPLATE: &str = "https://tiles.immersivemap.dev/20260922/{z}/{x}/{y}.mvt";
-/// The deepest zoom of the hosted tiles.
-pub const HOSTED_MAX_ZOOM: u8 = 15;
-/// The same planet as one archive (`ImmersiveMapTilesService.tileArchiveURL`).
-pub const HOSTED_TILE_ARCHIVE: &str = "https://tiles.immersivemap.dev/20260922.pmtiles";
 /// The credit the hosted archive's tiles require: OpenStreetMap data, under
 /// the ODbL (`ImmersiveMapTilesService.attribution`).
 pub fn hosted_attribution() -> Attribution {
@@ -100,29 +93,24 @@ pub enum TileArchiveLocation {
 
 /// The overview of the globe the host ships (`map_assets::OVERVIEW`): the
 /// biomes, lakes and roads laid into the tiles of zooms 0 to 7. The web's
-/// and iOS's `TileSettings.OverviewSettings`.
+/// and iOS's `TileSettings.OverviewSettings`, the style file's
+/// `tiles.overview`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct OverviewSettings {
-    /// Whether the overview's layers are laid into the tiles. On by default.
-    /// Off, the overview zooms draw the tile source's own land cover alone.
+    /// Whether the overview's layers are laid into the tiles. Off, the
+    /// overview zooms draw the tile source's own land cover alone.
     pub is_enabled: bool,
     /// The camera zoom the overview's credit (the biomes' licence asks for
     /// one) is shown up to, not including: about where the overview's
-    /// biomes give way to the tiles' own land cover. 8 by default.
+    /// biomes give way to the tiles' own land cover.
     pub credit_maximum_zoom: f64,
 }
 
-impl Default for OverviewSettings {
-    fn default() -> Self {
-        OverviewSettings { is_enabled: true, credit_maximum_zoom: 8.0 }
-    }
-}
-
-/// The map's tiles: where they come from, a folder for the cache of fetched tiles,
-/// and the overview laid into them.
+/// What the host brings to the map's tiles, beside the settings of the
+/// style file (`MapSettings`): a folder for the cache of fetched tiles and
+/// the assets it ships. Where the tiles come from is the file's.
 #[derive(Clone, PartialEq)]
 pub struct TileSettings {
-    pub archive: TileArchiveLocation,
     pub cache_dir: Option<std::path::PathBuf>,
     /// The loader's threads, `None` for the device's default.
     pub loader_threads: Option<usize>,
@@ -130,7 +118,6 @@ pub struct TileSettings {
     /// ships it, or `None` for a host that ships none: the overview zooms
     /// then draw the tiles' own land cover, with no credit for it.
     pub overview_archive: Option<std::sync::Arc<[u8]>>,
-    pub overview: OverviewSettings,
     /// The tree model the host ships (`map_assets::TREE_MODEL`), or `None`
     /// for a map without trees.
     pub tree_model: Option<std::sync::Arc<[u8]>>,
@@ -152,11 +139,9 @@ pub struct TileSettings {
 impl std::fmt::Debug for TileSettings {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("TileSettings")
-            .field("archive", &self.archive)
             .field("cache_dir", &self.cache_dir)
             .field("loader_threads", &self.loader_threads)
             .field("overview_archive", &self.overview_archive.as_ref().map(|bytes| format!("{} bytes", bytes.len())))
-            .field("overview", &self.overview)
             .field("tree_model", &self.tree_model.as_ref().map(|bytes| format!("{} bytes", bytes.len())))
             .field("label_images", &self.label_images)
             .field("glyphs", &self.glyphs)
@@ -166,9 +151,11 @@ impl std::fmt::Debug for TileSettings {
 }
 
 impl TileSettings {
-    /// The hosted tiles, kept under `cache_dir`, with no overview.
-    pub fn hosted(cache_dir: Option<std::path::PathBuf>) -> TileSettings {
-        TileSettings { archive: TileArchiveLocation::Addresses { template: HOSTED_TILE_TEMPLATE.to_owned(), max_zoom: HOSTED_MAX_ZOOM }, cache_dir, loader_threads: None, overview_archive: None, overview: OverviewSettings::default(), tree_model: None, label_images: None, glyphs: GlyphChoice::Baked, attribution: hosted_attribution() }
+    /// The tiles kept under `cache_dir`, with none of the host's assets
+    /// yet: no overview, no trees, no labels. The credit is the hosted
+    /// tiles'.
+    pub fn new(cache_dir: Option<std::path::PathBuf>) -> TileSettings {
+        TileSettings { cache_dir, loader_threads: None, overview_archive: None, tree_model: None, label_images: None, glyphs: GlyphChoice::Baked, attribution: hosted_attribution() }
     }
 
     /// The same tiles with the overview the host ships laid in.
@@ -199,32 +186,33 @@ impl TileSettings {
     }
 
     /// Whether the overview is laid into the tiles: shipped and enabled.
-    pub fn lays_overview(&self) -> bool {
-        self.overview.is_enabled && self.overview_archive.is_some()
+    pub fn lays_overview(&self, overview: &OverviewSettings) -> bool {
+        overview.is_enabled && self.overview_archive.is_some()
     }
 
     /// The credits the badge shows: the tile source's, and the overview's
     /// up to its zoom while it is laid in. The web's
     /// `ImmersiveMapSettings.resolvedAttribution`, without the relief, which
     /// this port does not draw yet.
-    pub fn resolved_attribution(&self) -> Attribution {
-        if self.attribution.is_empty() || !self.lays_overview() {
+    pub fn resolved_attribution(&self, overview: &OverviewSettings) -> Attribution {
+        if self.attribution.is_empty() || !self.lays_overview(overview) {
             return self.attribution.clone();
         }
-        self.attribution.appending(AttributionCredit::in_zooms(OVERVIEW_CREDIT, 0.0..self.overview.credit_maximum_zoom))
+        self.attribution.appending(AttributionCredit::in_zooms(OVERVIEW_CREDIT, 0.0..overview.credit_maximum_zoom))
     }
 
-    /// The tiles' loader, the labels set with `labels` when there is a layout.
-    fn loader(&self, labels: Option<std::sync::Arc<text_layout::TextLayout>>) -> TileLoader {
-        let source = match &self.archive {
+    /// The tiles' loader, reading and parsing as `settings` say, the labels
+    /// set with `labels` when there is a layout.
+    fn loader(&self, settings: &MapSettings, labels: Option<std::sync::Arc<text_layout::TextLayout>>) -> TileLoader {
+        let source = match &settings.tile_source {
             TileArchiveLocation::Addresses { template, max_zoom } => TileSource::Addresses(TileAddresses::new(template.clone(), *max_zoom)),
             TileArchiveLocation::Url(url) => TileSource::Archive(Box::new(Archive::new(Box::new(HttpRanges::new(url.clone()))))),
             TileArchiveLocation::File(path) => TileSource::Archive(Box::new(Archive::new(Box::new(FileRanges::new(path.clone()))))),
         };
         // Named by the source's identity alone: made without the network, read offline.
         let cache = self.cache_dir.as_ref().and_then(|dir| DiskCache::open(dir, &source.identity(), DISK_CACHE_BYTES).map_err(|why| log::warn!("no tile cache in {}: {why}", dir.display())).ok());
-        let overview = self.overview_archive.as_ref().filter(|_| self.overview.is_enabled).map(|bytes| Archive::new(Box::new(MemoryRanges::new("overview", bytes.clone()))));
-        TileLoader::new(source, overview, cache, self.loader_threads.unwrap_or_else(TileLoader::default_threads), ParseSettings { style: ProtomapsBasemapMapStyle::default(), labels: LabelSettings::new(), trees_maximum_per_tile: 0 }, labels)
+        let overview = self.overview_archive.as_ref().filter(|_| settings.overview.is_enabled).map(|bytes| Archive::new(Box::new(MemoryRanges::new("overview", bytes.clone()))));
+        TileLoader::new(source, overview, cache, self.loader_threads.unwrap_or_else(TileLoader::default_threads), ParseSettings { style: settings.style.clone(), labels: settings.labels.clone(), trees_maximum_per_tile: 0 }, labels)
     }
 }
 /// The style's map colour (`BaseColors::map`, the land's): what shows
@@ -317,6 +305,9 @@ pub struct MapEngine {
     camera: CameraStateController,
     view: FrameView,
     settings: ViewSettings,
+    /// The camera's settings, as the style file states them.
+    camera_settings: CameraSettings,
+    gestures: GestureSettings,
     /// The drawable's size in device pixels.
     width: u32,
     height: u32,
@@ -330,11 +321,6 @@ pub struct MapEngine {
     attribution: Attribution,
 }
 
-/// How many times a drag across the view's full height sweeps the reachable
-/// pitch, as `tiltGestureSensitivity` defaults to on the web. Negative
-/// would invert the drag.
-pub const TILT_GESTURE_SENSITIVITY: f64 = 2.0;
-
 /// The pitch change of a vertical tilt drag of `translation_y` points in a
 /// view `view_height` points high: down tilts further, up levels off.
 pub fn tilt_drag_pitch_delta(translation_y: f64, view_height: f64, maximum_pitch: f64, sensitivity: f64) -> f64 {
@@ -343,11 +329,6 @@ pub fn tilt_drag_pitch_delta(translation_y: f64, view_height: f64, maximum_pitch
     }
     translation_y / view_height * maximum_pitch.max(0.0) * sensitivity
 }
-
-/// The share of the fingers' turn the map turns by, as
-/// `rotationGestureSensitivity` defaults to on the web: positive turns the
-/// map with the fingers.
-pub const ROTATION_GESTURE_SENSITIVITY: f64 = 0.6;
 
 /// The double tap's anchored zoom: one level in, over this many seconds, as on the web.
 pub const DOUBLE_TAP_ZOOM_DELTA: f64 = 1.0;
@@ -363,13 +344,16 @@ fn availability(surface: map_camera::SurfaceMode) -> RenderPassAvailability {
     RenderPassAvailability { render_surface_mode, labels_enabled: false, pins_enabled: false, debug_overlay_enabled: false, starfield_enabled: false, scene_models_enabled: false, app_layers_enabled: false, tile_grid_enabled: false }
 }
 
-fn view_settings() -> ViewSettings {
-    ViewSettings { presentation: PresentationSettings::default(), maximum_zoom_level: 15, raster_band_margin_share: 0.0, rule_sets: RingRuleSets::default() }
+/// What a frame's view is resolved by: the file's presentation and the
+/// tileset's depth. This port places no texture bands past the visible
+/// ground, so their margin is none.
+fn view_settings(settings: &MapSettings) -> ViewSettings {
+    ViewSettings { presentation: settings.presentation, maximum_zoom_level: settings.maximum_zoom_level, raster_band_margin_share: 0.0, rule_sets: RingRuleSets::default() }
 }
 
 impl MapEngine {
     /// An engine that draws to a surface of `width` by `height` device pixels.
-    pub async fn with_surface(instance: &wgpu::Instance, surface: wgpu::Surface<'static>, width: u32, height: u32, pixels_per_point: f64, tiles: &TileSettings) -> Result<MapEngine, EngineError> {
+    pub async fn with_surface(instance: &wgpu::Instance, surface: wgpu::Surface<'static>, width: u32, height: u32, pixels_per_point: f64, tiles: &TileSettings, settings: &MapSettings) -> Result<MapEngine, EngineError> {
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, compatible_surface: Some(&surface), force_fallback_adapter: false, apply_limit_buckets: false })
             .await
@@ -387,11 +371,11 @@ impl MapEngine {
         config.present_mode = wgpu::PresentMode::Fifo;
         surface.configure(&gpu.device, &config);
         let format = config.format;
-        Ok(MapEngine::new(gpu, Target::Surface { surface, config }, format, width, height, pixels_per_point, tiles))
+        Ok(MapEngine::new(gpu, Target::Surface { surface, config }, format, (width, height), pixels_per_point, tiles, settings))
     }
 
     /// An engine that draws to a texture: for a host with no window, the tests among them.
-    pub async fn offscreen(width: u32, height: u32, tiles: &TileSettings) -> Result<MapEngine, EngineError> {
+    pub async fn offscreen(width: u32, height: u32, tiles: &TileSettings, settings: &MapSettings) -> Result<MapEngine, EngineError> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, compatible_surface: None, force_fallback_adapter: false, apply_limit_buckets: false })
@@ -410,10 +394,10 @@ impl MapEngine {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
-        Ok(MapEngine::new(gpu, Target::Texture(texture), format, width, height, 1.0, tiles))
+        Ok(MapEngine::new(gpu, Target::Texture(texture), format, (width, height), 1.0, tiles, settings))
     }
 
-    fn new(gpu: GpuContext, target: Target, format: wgpu::TextureFormat, width: u32, height: u32, pixels_per_point: f64, tiles: &TileSettings) -> MapEngine {
+    fn new(gpu: GpuContext, target: Target, format: wgpu::TextureFormat, (width, height): (u32, u32), pixels_per_point: f64, tiles: &TileSettings, settings: &MapSettings) -> MapEngine {
         let formats = FrameFormats { color: format, world_depth_stencil: gpu.capabilities.depth_stencil_format(), overlay_depth: wgpu::TextureFormat::Depth32Float };
         let tile_grid = TileGridSubsystem::new(&gpu.device, formats);
         // The atlas of the system's glyphs, when the host brings its fonts and there are labels.
@@ -424,7 +408,7 @@ impl MapEngine {
         // Images that do not decode leave the map without labels, rather than without a map.
         let label_atlases = tiles.label_images.as_ref().and_then(|images| LabelAtlases::new(&gpu.device, &gpu.queue, images, system_glyphs.as_ref()).map_err(|why| log::warn!("no labels: {why}")).ok());
         let text = label_atlases.as_ref().map(|_| system_glyphs.as_ref().map_or_else(text_layout::bundled, SystemGlyphAtlas::layout));
-        let mut flat_tiles = FlatTilesSubsystem::new(&gpu.device, &gpu.queue, formats, tiles.loader(text), gpu.capabilities.clip_distances, tiles.tree_model.as_deref());
+        let mut flat_tiles = FlatTilesSubsystem::new(&gpu.device, &gpu.queue, formats, tiles.loader(settings, text), gpu.capabilities.clip_distances, tiles.tree_model.as_deref(), settings);
         let sources = SharedLabelSources::default();
         if label_atlases.is_some() {
             flat_tiles.share_label_sources(sources.clone());
@@ -437,23 +421,23 @@ impl MapEngine {
                 .map_err(|why| log::warn!("no names painted on the map: {why}"))
                 .ok()
                 .map(|mut labels| {
-                    labels.set_label_opacity(crate::tiles::loader::label_opacity(&ProtomapsBasemapMapStyle::default()));
+                    labels.set_label_opacity(crate::tiles::loader::label_opacity(&settings.style));
                     labels
                 })
         });
         let screen_labels = label_atlases.map(|atlases| {
-            let mut labels = ScreenLabelSubsystem::new(&gpu.device, formats, atlases, sources);
-            labels.set_label_opacity(crate::tiles::loader::label_opacity(&ProtomapsBasemapMapStyle::default()));
+            let mut labels = ScreenLabelSubsystem::new(&gpu.device, formats, atlases, sources, settings.label_base);
+            labels.set_label_opacity(crate::tiles::loader::label_opacity(&settings.style));
             labels
         });
-        let scene = SceneSettings::default();
+        let scene = settings.scene.clone();
         let starfield = StarfieldSubsystem::new(&gpu.device, formats, &scene);
-        let map_color = map_color(&ProtomapsBasemapMapStyle::default());
-        let horizon = HorizonSubsystem::new(&gpu.device, formats, &scene, view_settings().presentation, rgb(map_color));
-        let mut camera = CameraStateController::new(CameraSettings::default());
+        let map_color = map_color(&settings.style);
+        let horizon = HorizonSubsystem::new(&gpu.device, formats, &scene, settings.presentation, rgb(map_color));
+        let mut camera = CameraStateController::new(settings.camera);
         // Moscow's centre, as the engine's other ports start.
         camera.set_camera_position(55.751244, 37.618423, 12.0, 0.0, 0.0).expect("a position within the map");
-        MapEngine { gpu, target, frame_engine: FrameEngine::new(formats), flat_tiles, screen_labels, surface_labels, style: ProtomapsBasemapMapStyle::default(), palette: crate::tiles::subsystem::style_palette(&ProtomapsBasemapMapStyle::default()), tile_grid, show_tile_grid: false, uncovered_color: None, starfield, horizon, scene, map_color, started: std::time::Instant::now(), fixed_time: None, frame_number: 0, camera, view: FrameView::new(), settings: view_settings(), width: width.max(1), height: height.max(1), pixels_per_point: pixels_per_point.max(0.1), flight: CameraFlightAnimator::default(), pan_inertia: PanInertia::new(PanInertiaConfiguration::from_settings(&CameraSettings::default())), attribution: tiles.resolved_attribution() }
+        MapEngine { gpu, target, frame_engine: FrameEngine::new(formats), flat_tiles, screen_labels, surface_labels, style: settings.style.clone(), palette: crate::tiles::subsystem::style_palette(&settings.style), tile_grid, show_tile_grid: false, uncovered_color: None, starfield, horizon, scene, map_color, started: std::time::Instant::now(), fixed_time: None, frame_number: 0, camera, view: FrameView::new(), settings: view_settings(settings), camera_settings: settings.camera, gestures: settings.gestures, width: width.max(1), height: height.max(1), pixels_per_point: pixels_per_point.max(0.1), flight: CameraFlightAnimator::default(), pan_inertia: PanInertia::new(PanInertiaConfiguration::from_settings(&settings.camera)), attribution: tiles.resolved_attribution(&settings.overview) }
     }
 
     /// Whether the map has its labels: the host shipped their images and
@@ -486,6 +470,7 @@ impl MapEngine {
         self.horizon.set_settings(&scene, rgb(self.map_color));
         self.flat_tiles.set_extrusion(scene.extrusion);
         self.flat_tiles.set_light(scene.light);
+        self.flat_tiles.set_globe_light(scene.globe_light.clone());
         if scene.trees != self.scene.trees {
             self.flat_tiles.set_trees(scene.trees);
         }
@@ -504,12 +489,32 @@ impl MapEngine {
         self.starfield.draws_encoded()
     }
 
+    /// Draws the map by another style file from now on: the night in place
+    /// of the day, or a file of the host's own. Everything the file states
+    /// is taken, but where the tiles come from and whether the overview is
+    /// laid in, which the engine reads when it is made. The tiles on screen
+    /// stay until the ones in the new style land, so the map never stands
+    /// blank, and the host draws frames while `is_loading` says so.
+    pub fn set_settings(&mut self, settings: &MapSettings) {
+        self.set_map_style(settings.style.clone());
+        self.set_scene_settings(settings.scene.clone());
+        self.set_label_settings(settings.labels.clone());
+        if let Some(labels) = &mut self.screen_labels {
+            labels.set_base_settings(settings.label_base);
+        }
+        self.camera.apply(settings.camera);
+        self.pan_inertia.update_configuration(PanInertiaConfiguration::from_settings(&settings.camera));
+        self.camera_settings = settings.camera;
+        self.gestures = settings.gestures;
+        self.settings = view_settings(settings);
+        self.horizon.set_presentation(settings.presentation);
+    }
+
     /// Draws the map in `style` from now on: the built-in style with a
-    /// theme, the day's or a look of a style file (the night is
-    /// `map_style_file::presets::NIGHT_FILE`). The tiles on screen stay
-    /// until the ones in the new style land, so the map never stands blank,
-    /// and the host draws frames while `is_loading` says so. The air is the
-    /// scene's (`set_scene_settings`): a look sets it there.
+    /// theme, over the one of the style file (a modifier of the host's
+    /// code). The tiles on screen stay until the ones in the new style
+    /// land, so the map never stands blank, and the host draws frames while
+    /// `is_loading` says so. The air is the scene's (`set_scene_settings`).
     pub fn set_map_style(&mut self, style: ProtomapsBasemapMapStyle) {
         if style == self.style {
             return;
@@ -545,7 +550,7 @@ impl MapEngine {
         self.flat_tiles.set_label_settings(settings);
     }
 
-    /// The labels' settings: on, in English, with the international fallback, by default.
+    /// The labels' settings.
     pub fn label_settings(&self) -> LabelSettings {
         self.flat_tiles.label_settings()
     }
@@ -633,7 +638,7 @@ impl MapEngine {
     }
 
     fn pan_camera(&mut self, delta_x: f64, delta_y: f64) {
-        let scale = CameraSettings::default().gesture_pan_translation_scale;
+        let scale = self.camera_settings.gesture_pan_translation_scale;
         self.camera.pan(delta_x * scale, delta_y * scale, self.transition(), None);
     }
 
@@ -696,9 +701,10 @@ impl MapEngine {
     }
 
     /// A two-finger turn by the fingers' angle, radians, clockwise on screen
-    /// positive: the map turns with them by [`ROTATION_GESTURE_SENSITIVITY`].
+    /// positive: the map turns with them by the settings'
+    /// `rotation_gesture_sensitivity`.
     pub fn rotate_by_gesture(&mut self, angle: f64) {
-        self.rotate(angle * ROTATION_GESTURE_SENSITIVITY);
+        self.rotate(angle * self.gestures.rotation_gesture_sensitivity);
     }
 
     /// A double tap at a point of the view, in points from its top left:
@@ -753,12 +759,12 @@ impl MapEngine {
 
     /// A two-finger tilt drag by a vertical distance in points, down
     /// tilting further: the view's full height sweeps the reachable pitch
-    /// [`TILT_GESTURE_SENSITIVITY`] times over, as on the other ports.
+    /// the settings' `tilt_gesture_sensitivity` times over, as on the other ports.
     pub fn tilt_by_drag(&mut self, translation_y: f64) {
         let state = self.camera.camera_state();
-        let maximum_pitch = CameraSettings::default().maximum_reachable_pitch(state.zoom);
+        let maximum_pitch = self.camera_settings.maximum_reachable_pitch(state.zoom);
         let view_height = self.height as f64 / self.pixels_per_point;
-        self.tilt(tilt_drag_pitch_delta(translation_y, view_height, maximum_pitch, TILT_GESTURE_SENSITIVITY));
+        self.tilt(tilt_drag_pitch_delta(translation_y, view_height, maximum_pitch, self.gestures.tilt_gesture_sensitivity));
     }
 
     fn transition(&self) -> f64 {

@@ -21,7 +21,7 @@ use std::sync::Arc;
 use map_style::schema::default::ProtomapsBasemapSchema;
 use map_style::schema::{Feature, FeatureFacts, FeatureGeometry, LabelFacts, TileSchema};
 use map_style::style::default::palette::softened_boundary_color;
-use map_style::style::default::{ProtomapsBasemapDefaultMapStyle, ProtomapsBasemapMapStyle, ProtomapsBasemapTheme};
+use map_style::style::default::{ProtomapsBasemapDefaultMapStyle, ProtomapsBasemapMapStyle};
 use map_style::style::{
     AnyMapStyle, Attribution, AttributionCredit, BaseColors, BasicVectorTileStyle, ColorId, ExtrusionStyle, FeatureStyle,
     FeatureStyleContext, LabelFontWeight, LabelOpacity, LabelOpacityFrame, LabelTextStyle, LabelTypeScale,
@@ -221,8 +221,8 @@ fn a_curve_reads_and_writes_json() {
 
 #[test]
 fn the_default_leaves_every_label_at_its_own_opacity() {
-    assert_eq!(LabelOpacity::default().frame(12.0), LabelOpacityFrame::SOLID);
-    assert_eq!(ProtomapsBasemapTheme::default().label_opacity, LabelOpacity::default());
+    assert_eq!(LabelOpacity::solid().frame(12.0), LabelOpacityFrame::SOLID);
+    assert_eq!(day_theme().label_opacity, LabelOpacity::solid());
 }
 
 #[test]
@@ -248,6 +248,22 @@ fn a_poi_takes_the_pois_factor_and_every_other_label_the_names() {
 struct RuntimeContextTestStyle;
 
 impl VectorTileStyle for RuntimeContextTestStyle {
+    fn hillshade(&self) -> map_style::style::Hillshade {
+        map_style::style::Hillshade::none()
+    }
+
+    fn terrain_occlusion(&self) -> map_style::style::TerrainOcclusion {
+        map_style::style::TerrainOcclusion::none()
+    }
+
+    fn tree_palette(&self) -> map_style::style::TreePalette {
+        map_style::style::TreePalette { crown_color: [0.0; 3], crown_shade_color: [0.0; 3], trunk_color: [0.0; 3] }
+    }
+
+    fn label_opacity(&self) -> map_style::style::LabelOpacity {
+        map_style::style::LabelOpacity::solid()
+    }
+
     fn cache_fingerprint(&self) -> u32 {
         42
     }
@@ -286,7 +302,7 @@ fn the_runtime_context_materializes_the_style_outside_the_renderer() {
     assert_eq!(runtime.style_id, "runtime-context-style");
     assert_eq!(runtime.base_colors.map, [0.1, 0.2, 0.3, 1.0]);
     // The default looks of a style that states none are the built-in theme's.
-    assert_eq!(runtime.hillshade, ProtomapsBasemapTheme::default().hillshade);
+    assert_eq!(runtime.hillshade, day_theme().hillshade);
     assert_eq!(runtime.debug_border_style().color, ColorId::DEBUG_BORDER);
     assert_eq!(runtime.palette.get(ColorId::DEBUG_BORDER).color, [1.0, 0.0, 0.0, 1.0]);
 }
@@ -322,7 +338,7 @@ fn the_style_configures_parsing() {
 
 #[test]
 fn the_runtime_asks_the_built_in_style() {
-    let runtime = MapStyleRuntime::new(&AnyMapStyle::new(&ProtomapsBasemapMapStyle::default()));
+    let runtime = MapStyleRuntime::new(&AnyMapStyle::new(&ProtomapsBasemapMapStyle::new(day_theme())));
     assert_eq!(runtime.style_id, "protomaps");
     let props = [("kind", s("lake")), ("name", s("Lake"))];
     let feature = Feature::new("water", Tile::new(0, 0, 10), FeatureGeometry::Point, &props);
@@ -332,9 +348,9 @@ fn the_runtime_asks_the_built_in_style() {
     assert_eq!(
         runtime.prepared_tile_style_revision(),
         4u32.wrapping_mul(31)
-            .wrapping_add(ProtomapsBasemapDefaultMapStyle::default().cache_fingerprint())
+            .wrapping_add(ProtomapsBasemapDefaultMapStyle::new(day_theme()).cache_fingerprint())
             .wrapping_mul(31)
-            .wrapping_add(ProtomapsBasemapDefaultMapStyle::default().palette().layout_fingerprint())
+            .wrapping_add(ProtomapsBasemapDefaultMapStyle::new(day_theme()).palette().layout_fingerprint())
     );
 }
 
@@ -345,7 +361,7 @@ fn the_runtime_asks_the_built_in_style() {
 /// globe palette states none.
 #[test]
 fn the_nights_ground_wears_the_days_colours_on_the_globe() {
-    let day = ProtomapsBasemapTheme::default();
+    let day = day_theme();
     let night_theme = support::night_theme();
     let night = ProtomapsBasemapDefaultMapStyle::new(night_theme.clone());
     let look = |rules: &ProtomapsBasemapDefaultMapStyle, style: FeatureStyle| palette_color(rules, &style);
@@ -379,7 +395,7 @@ fn the_nights_ground_wears_the_days_colours_on_the_globe() {
 /// their own.
 #[test]
 fn the_nights_names_wear_the_days_lettering_on_the_globe() {
-    let day = ProtomapsBasemapTheme::default();
+    let day = day_theme();
     let night_theme = support::night_theme();
     let night = ProtomapsBasemapDefaultMapStyle::new(night_theme.clone());
     let palette = night.palette();
@@ -415,7 +431,7 @@ fn the_nights_names_wear_the_days_lettering_on_the_globe() {
 /// the theme states for it.
 #[test]
 fn a_house_number_wears_the_themes_grey() {
-    let theme = ProtomapsBasemapTheme::default().with_labels(|labels| labels.address_fill_color = [0.1, 0.2, 0.3]);
+    let theme = day_theme().with_labels(|labels| labels.address_fill_color = [0.1, 0.2, 0.3]);
     let style = ProtomapsBasemapDefaultMapStyle::new(theme);
     assert_eq!(style.palette().get(map_style::style::default::BasemapColor::Address.id()).color, [0.1, 0.2, 0.3, 1.0]);
 }
@@ -467,8 +483,8 @@ fn the_built_in_style_plants_a_tree_at_a_tree_point() {
     let style = style_on_tile(&default_style(), "pois", &props, Tile::new(19809, 10244, 15), FeatureGeometry::Point);
     assert_eq!(style.tree_point_style(), Some(&TreePointStyle::new(7.0..=12.0, 4.0)));
     assert_eq!(style.key(), 0, "a tree bakes no style of its own");
-    assert_eq!(ProtomapsBasemapTheme::default().layers.trees.mapped, Some(TreePointStyle::new(7.0..=12.0, 4.0)));
-    let treeless = ProtomapsBasemapDefaultMapStyle::new(ProtomapsBasemapTheme::default().with_layers(|layers| layers.trees.mapped = None));
+    assert_eq!(day_theme().layers.trees.mapped, Some(TreePointStyle::new(7.0..=12.0, 4.0)));
+    let treeless = ProtomapsBasemapDefaultMapStyle::new(day_theme().with_layers(|layers| layers.trees.mapped = None));
     assert_eq!(style_on_tile(&treeless, "pois", &props, Tile::new(19809, 10244, 15), FeatureGeometry::Point), FeatureStyle::Hidden);
 }
 

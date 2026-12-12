@@ -47,7 +47,7 @@ pub struct PaletteColor {
     /// end of the unroll. The alpha stays `color`'s.
     pub globe_color: Option<Float3>,
     /// The share of the alpha the colour keeps on the globe, in `0...1`:
-    /// one, the default, is the same colour on both surfaces, and less is a
+    /// one is the same colour on both surfaces, and less is a
     /// veil the globe's view lays over what is drawn in it, so the ground
     /// stays the picture of a continent and the roads a net over it. Handed
     /// over to the plane's whole alpha with `globe_color`.

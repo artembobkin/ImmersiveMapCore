@@ -52,7 +52,7 @@ extend google.protobuf.OneofOptions {
 
 extend google.protobuf.MessageOptions {
   // A message whose only content is the oneof `kind`, one variant per
-  // engine `kind`: a variant other than the default's is written whole.
+  // engine `kind`: one variant is written, whole.
   bool union = 51201;
 }
 

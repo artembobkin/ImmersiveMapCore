@@ -62,9 +62,9 @@ pub fn style_on_tile(style: &dyn VectorTileStyle, layer: &str, props: &[(&str, V
     style.make_style(&FeatureStyleContext::new(style.style_id(), &feature, &facts))
 }
 
-/// The built-in style with the default theme.
+/// The built-in style in the day's theme.
 pub fn default_style() -> ProtomapsBasemapDefaultMapStyle {
-    ProtomapsBasemapDefaultMapStyle::default()
+    ProtomapsBasemapDefaultMapStyle::new(day_theme())
 }
 
 /// Every stroke of a road, or of a line read as a road, with its role.
@@ -159,28 +159,18 @@ pub fn rgb(color: [f32; 4]) -> [f32; 3] {
     [color[0], color[1], color[2]]
 }
 
-/// A group laid over a group field by field, anything else replaced.
-fn lay_patch(base: &mut serde_json::Value, patch: &serde_json::Value) {
-    match (base, patch) {
-        (serde_json::Value::Object(base), serde_json::Value::Object(patch)) => {
-            for (key, value) in patch {
-                match base.get_mut(key) {
-                    Some(slot) if slot.is_object() && value.is_object() => lay_patch(slot, value),
-                    _ => {
-                        base.insert(key.clone(), value.clone());
-                    }
-                }
-            }
-        }
-        (base, patch) => *base = patch.clone(),
-    }
+/// The theme of a style file's settings in the engine's shape.
+fn theme_of(settings: &str) -> map_style::style::default::ProtomapsBasemapTheme {
+    let settings: serde_json::Value = serde_json::from_str(settings).expect("a style file's settings");
+    serde_json::from_value(settings["mapStyle"]["theme"].clone()).expect("the theme of a style file")
 }
 
-/// The night the engines ship, a style file (`map_style_file::presets`):
-/// its theme, `presets/night.json` laid over the day's.
+/// The day the engines ship, a style file (`map_style_file::presets`): its theme.
+pub fn day_theme() -> map_style::style::default::ProtomapsBasemapTheme {
+    theme_of(include_str!("../../../map-style-file/presets/day.json"))
+}
+
+/// The night the engines ship, a style file (`map_style_file::presets`): its theme.
 pub fn night_theme() -> map_style::style::default::ProtomapsBasemapTheme {
-    let patch: serde_json::Value = serde_json::from_str(include_str!("../../../map-style-file/presets/night.json")).expect("the night's patch");
-    let mut theme = serde_json::to_value(map_style::style::default::ProtomapsBasemapTheme::default()).expect("a theme");
-    lay_patch(&mut theme, &patch["mapStyle"]["theme"]);
-    serde_json::from_value(theme).expect("the night's theme")
+    theme_of(include_str!("../../../map-style-file/presets/night.json"))
 }

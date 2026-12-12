@@ -11,6 +11,10 @@ map-frame = { path = "../map-frame" }
 map-geo = { path = "../map-geo" }
 map-visibility = { path = "../map-visibility" }
 map-style = { path = "../map-style" }
+# The .imstyle file the settings are read from, the day and the night among them.
+map-style-file = { path = "../map-style-file" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 map-shaders = { path = "../map-shaders" }
 pmtiles = { path = "../pmtiles" }
 tile-parse = { path = "../tile-parse" }
@@ -35,5 +39,3 @@ pollster = "0.4"
 # The overview archive the tests lay into the fixtures' tiles, and the tiles' layers read back.
 map-assets = { path = "../map-assets" }
 mvt = { workspace = true }
-# The night, a style file's look, laid over the day's theme.
-serde_json = "1"

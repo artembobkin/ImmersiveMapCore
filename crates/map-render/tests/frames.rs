@@ -9,9 +9,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use map_render::scene::FogSettings;
-use map_render::{EngineError, MapEngine, SceneSettings, StarfieldSettings, TileArchiveLocation, TileSettings};
-use map_style::style::default::ProtomapsBasemapMapStyle;
+use map_render::{EngineError, MapEngine, MapSettings, SceneSettings, StarfieldSettings, TileArchiveLocation, TileSettings};
 
 /// The fixture archive, `fixtures.pmtiles` of the fixtures `FIXTURES`
 /// names, else of the workspace's, as the core's other fixture tests read.
@@ -21,11 +19,23 @@ fn fixture_archive() -> Option<PathBuf> {
     path.is_file().then_some(path)
 }
 
-/// The fixture archive when there is one, else an archive that is not
-/// there: the frames draw no tiles, and everything else is tested the same.
+/// What the host brings: no cache, two threads, none of the assets.
 fn tile_settings() -> TileSettings {
+    TileSettings { loader_threads: Some(2), ..TileSettings::new(None) }
+}
+
+/// A style file the engines ship, the names in English, its tiles read
+/// from the fixture archive when there is one, else from an archive that
+/// is not there: the frames draw no tiles, and everything else is tested
+/// the same.
+fn settings_of(file: fn(&str) -> MapSettings) -> MapSettings {
     let archive = fixture_archive().unwrap_or_else(|| PathBuf::from("no-archive.pmtiles"));
-    TileSettings { archive: TileArchiveLocation::File(archive), cache_dir: None, loader_threads: Some(2), ..TileSettings::hosted(None) }
+    MapSettings { tile_source: TileArchiveLocation::File(archive), ..file("en") }
+}
+
+/// The day's file, which the tests draw by.
+fn day() -> MapSettings {
+    settings_of(MapSettings::day)
 }
 
 fn engine() -> Option<MapEngine> {
@@ -33,7 +43,11 @@ fn engine() -> Option<MapEngine> {
 }
 
 fn engine_with(tiles: &TileSettings) -> Option<MapEngine> {
-    match pollster::block_on(MapEngine::offscreen(1080, 1920, tiles)) {
+    engine_drawing(tiles, &day())
+}
+
+fn engine_drawing(tiles: &TileSettings, settings: &MapSettings) -> Option<MapEngine> {
+    match pollster::block_on(MapEngine::offscreen(1080, 1920, tiles, settings)) {
         Ok(engine) => Some(engine),
         Err(EngineError::NoAdapter(why)) => {
             eprintln!("no GPU adapter, the frame tests are skipped: {why}");
@@ -89,11 +103,14 @@ fn gestures_move_the_camera_and_the_coverage_follows() {
 
 #[test]
 fn a_two_finger_drag_down_tilts_and_up_levels() {
-    use map_render::engine::{TILT_GESTURE_SENSITIVITY, tilt_drag_pitch_delta};
+    use map_render::engine::tilt_drag_pitch_delta;
+    // Twice the reachable pitch a view's height, as the day's file has it.
+    let sensitivity = day().gestures.tilt_gesture_sensitivity;
+    assert_eq!(sensitivity, 2.0);
     // The full height sweeps the reachable pitch twice, as on the web.
-    assert!((tilt_drag_pitch_delta(960.0, 1920.0, 1.2, TILT_GESTURE_SENSITIVITY) - 1.2).abs() < 1e-12);
-    assert!((tilt_drag_pitch_delta(-480.0, 1920.0, 1.2, TILT_GESTURE_SENSITIVITY) + 0.6).abs() < 1e-12);
-    assert_eq!(tilt_drag_pitch_delta(100.0, 0.0, 1.2, TILT_GESTURE_SENSITIVITY), 0.0, "no view, no tilt");
+    assert!((tilt_drag_pitch_delta(960.0, 1920.0, 1.2, sensitivity) - 1.2).abs() < 1e-12);
+    assert!((tilt_drag_pitch_delta(-480.0, 1920.0, 1.2, sensitivity) + 0.6).abs() < 1e-12);
+    assert_eq!(tilt_drag_pitch_delta(100.0, 0.0, 1.2, sensitivity), 0.0, "no view, no tilt");
 
     let Some(mut engine) = engine() else { return };
     let level = engine.camera_state().pitch;
@@ -177,13 +194,12 @@ fn a_fling_keeps_the_globe_turning_and_never_the_plane() {
 
 #[test]
 fn a_two_finger_turn_turns_the_map_by_the_sensitivity() {
-    use map_render::engine::ROTATION_GESTURE_SENSITIVITY;
     let Some(mut engine) = engine() else { return };
     let before = engine.camera_state().bearing;
     engine.rotate_by_gesture(0.5);
     let turned = engine.camera_state().bearing - before;
     assert!(turned > 0.0, "clockwise fingers turn the map clockwise");
-    assert!((turned - 0.5 * ROTATION_GESTURE_SENSITIVITY).abs() < 1e-12);
+    assert!((turned - 0.5 * day().gestures.rotation_gesture_sensitivity).abs() < 1e-12);
 }
 
 /// Whether a pixel is space round the globe, the atmosphere's glow over it
@@ -195,7 +211,7 @@ fn is_background(pixel: &[u8]) -> bool {
 
 /// Space with no stars in it, for the tests of the planet's own pixels.
 fn starless(engine: &mut MapEngine) {
-    engine.set_scene_settings(SceneSettings { starfield: StarfieldSettings { star_count: 0, ..StarfieldSettings::default() }, ..engine.scene_settings() });
+    engine.set_scene_settings(SceneSettings { starfield: StarfieldSettings { star_count: 0, ..engine.scene_settings().starfield }, ..engine.scene_settings() });
 }
 
 /// No atmosphere round the globe: its haze over the limbs left out of the planet's own light.
@@ -284,41 +300,10 @@ fn middle_light(pixels: &[u8]) -> f64 {
     middle.iter().map(|&at| (pixels[at] as f64 + pixels[at + 1] as f64 + pixels[at + 2] as f64) / 3.0).sum::<f64>() / middle.len() as f64
 }
 
-/// Lays the night over the day's map, or takes it off: the night the
-/// engines ship, a style file (`map_style_file::presets`), whose theme and
-/// air are laid over the day's.
+/// Draws the map by the night's file, or by the day's again: the two
+/// files the engines ship (`map_style_file::presets`), each whole.
 fn set_night(engine: &mut MapEngine, night: bool) {
-    fn lay(base: &mut serde_json::Value, patch: &serde_json::Value) {
-        match (base, patch) {
-            (serde_json::Value::Object(base), serde_json::Value::Object(patch)) => {
-                for (key, value) in patch {
-                    match base.get_mut(key) {
-                        Some(slot) if slot.is_object() && value.is_object() => lay(slot, value),
-                        _ => {
-                            base.insert(key.clone(), value.clone());
-                        }
-                    }
-                }
-            }
-            (base, patch) => *base = patch.clone(),
-        }
-    }
-    let patch: serde_json::Value = serde_json::from_str(include_str!("../../map-style-file/presets/night.json")).expect("the night's patch");
-    let mut style = ProtomapsBasemapMapStyle::default();
-    let mut scene = engine.scene_settings();
-    scene.fog = FogSettings::day();
-    scene.ground_fog.color = None;
-    if night {
-        let mut theme = serde_json::to_value(&style.theme).expect("a theme");
-        lay(&mut theme, &patch["mapStyle"]["theme"]);
-        style = ProtomapsBasemapMapStyle::new(serde_json::from_value(theme).expect("the night's theme"));
-        let fog = &patch["scene"]["fog"];
-        let rgb = |key: &str| -> [f64; 3] { serde_json::from_value(fog[key].clone()).expect("a colour") };
-        scene.fog.sky_color = rgb("skyColor");
-        scene.fog.horizon_color = rgb("horizonColor");
-    }
-    engine.set_map_style(style);
-    engine.set_scene_settings(scene);
+    engine.set_settings(&settings_of(if night { MapSettings::night } else { MapSettings::day }));
 }
 
 #[test]
@@ -816,10 +801,10 @@ fn the_labels_go_off_and_change_their_language() {
     let english = frame_with_tiles(&mut engine);
     let english_pixels = engine.read_pixels().expect("offscreen");
     assert!(english.labels_shown > 0, "{english:?}");
-    assert_eq!(engine.label_settings(), map_render::LabelSettings::default());
+    assert_eq!(engine.label_settings(), day().labels);
 
     // Off: the tiles are parsed again without text, and nothing is placed meanwhile.
-    engine.set_label_settings(map_render::LabelSettings { is_enabled: false, ..Default::default() });
+    engine.set_label_settings(map_render::LabelSettings { is_enabled: false, ..day().labels });
     let first = validated_frame(&mut engine);
     assert_eq!(first.labels_shown + first.surface_names_shown, 0, "{first:?}");
     assert!(engine.is_loading(), "the tiles are parsed again");
@@ -828,13 +813,13 @@ fn the_labels_go_off_and_change_their_language() {
     let off_pixels = engine.read_pixels().expect("offscreen");
 
     // On again, in Russian: the names are other words.
-    engine.set_label_settings(map_render::LabelSettings { language: map_render::LabelLanguage::new("ru"), ..Default::default() });
+    engine.set_label_settings(map_render::LabelSettings { language: map_render::LabelLanguage::new("ru"), ..day().labels });
     let russian = frame_with_tiles(&mut engine);
     let russian_pixels = engine.read_pixels().expect("offscreen");
     keep_frame(&russian_pixels, 1080, 1920, "labels-moscow-russian");
     assert!(russian.labels_shown > 0, "{russian:?}");
 
-    engine.set_label_settings(map_render::LabelSettings::default());
+    engine.set_label_settings(day().labels);
     frame_with_tiles(&mut engine);
     let again = engine.read_pixels().expect("offscreen");
     let differing = |a: &[u8], b: &[u8]| a.chunks(4).zip(b.chunks(4)).filter(|(x, y)| x != y).count();
@@ -901,12 +886,12 @@ fn the_names_in_every_script_are_drawn_with_the_hosts_fonts() {
     assert!(engine.has_labels());
     starless(&mut engine);
     engine.set_camera_position(55.7539, 37.6208, 14.2, 0.0, 0.0).expect("Moscow");
-    engine.set_label_settings(map_render::LabelSettings { is_enabled: false, ..Default::default() });
+    engine.set_label_settings(map_render::LabelSettings { is_enabled: false, ..day().labels });
     frame_with_tiles(&mut engine);
     let off = engine.read_pixels().expect("offscreen");
 
     // In Arabic: the names the baked atlases cannot write are chosen, set and drawn.
-    engine.set_label_settings(map_render::LabelSettings { language: map_render::LabelLanguage::new("ar"), ..Default::default() });
+    engine.set_label_settings(map_render::LabelSettings { language: map_render::LabelLanguage::new("ar"), ..day().labels });
     let arabic = frame_with_tiles(&mut engine);
     let arabic_pixels = engine.read_pixels().expect("offscreen");
     keep_frame(&arabic_pixels, 1080, 1920, "system-glyphs-moscow-arabic");
@@ -925,12 +910,12 @@ fn the_names_in_every_script_are_drawn_with_the_hosts_fonts() {
     assert!(changed > 1000, "the names are drawn: {changed}");
 
     // In Chinese, then back: the atlas takes the new pictures and keeps the ones it has.
-    engine.set_label_settings(map_render::LabelSettings { language: map_render::LabelLanguage::new("zh"), ..Default::default() });
+    engine.set_label_settings(map_render::LabelSettings { language: map_render::LabelLanguage::new("zh"), ..day().labels });
     let chinese = frame_with_tiles(&mut engine);
     assert!(chinese.labels_shown > 0, "{chinese:?}");
     assert!(fonts.drawn.lock().unwrap().iter().any(|(text, _)| text.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c))), "Chinese characters drawn");
     let before = fonts.drawn.lock().unwrap().len();
-    engine.set_label_settings(map_render::LabelSettings { language: map_render::LabelLanguage::new("ar"), ..Default::default() });
+    engine.set_label_settings(map_render::LabelSettings { language: map_render::LabelLanguage::new("ar"), ..day().labels });
     frame_with_tiles(&mut engine);
     assert_eq!(fonts.drawn.lock().unwrap().len(), before, "the Arabic pictures were still in");
     let again = engine.read_pixels().expect("offscreen");
@@ -967,7 +952,7 @@ fn the_buildings_stand_on_the_plane_from_their_zoom() {
 
     // On again, they rise over the rise's time and stand as before.
     let mut scene = engine.scene_settings();
-    scene.extrusion = map_render::ExtrusionSettings::default();
+    scene.extrusion = day().scene.extrusion;
     engine.set_scene_settings(scene);
     validated_frame(&mut engine);
     assert!(engine.is_fading(), "rising");
@@ -1012,7 +997,7 @@ fn the_trees_stand_in_the_parks_from_their_zoom() {
 
     // On again, they rise and stand as before.
     let mut scene = engine.scene_settings();
-    scene.trees = map_render::TreeSettings::default();
+    scene.trees = day().scene.trees;
     engine.set_scene_settings(scene);
     let again = frame_with_tiles(&mut engine);
     assert_eq!(again.tile_stats.trees, standing.tile_stats.trees, "{again:?}");
@@ -1045,8 +1030,8 @@ fn frames_until_idle(engine: &mut MapEngine) {
 #[test]
 fn a_tile_that_failed_is_asked_for_again_when_its_pause_ends_or_the_network_returns() {
     // An archive that cannot be reached: every tile fails as it does offline.
-    let tiles = TileSettings { archive: TileArchiveLocation::File(PathBuf::from("no-archive.pmtiles")), cache_dir: None, loader_threads: Some(2), ..TileSettings::hosted(None) };
-    let Some(mut engine) = engine_with(&tiles) else {
+    let settings = MapSettings { tile_source: TileArchiveLocation::File(PathBuf::from("no-archive.pmtiles")), ..MapSettings::day("en") };
+    let Some(mut engine) = engine_drawing(&tile_settings(), &settings) else {
         return;
     };
     engine.set_camera_position(55.7539, 37.6208, 12.0, 0.0, 0.0).expect("a camera");

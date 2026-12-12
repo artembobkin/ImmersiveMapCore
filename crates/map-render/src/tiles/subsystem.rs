@@ -337,6 +337,8 @@ pub struct FlatTilesSubsystem {
     tree_slots: Vec<u8>,
     tree_settings: TreeSettings,
     light: SceneLightSettings,
+    /// The sun on the globe.
+    globe_light: GlobeLightSettings,
     tree_rise: ExtrusionRise<buildings::Square>,
     tree_draws: Vec<TreeDraw>,
     /// The model's level of detail this frame, 0 the near one.
@@ -480,7 +482,7 @@ impl FlatTilesSubsystem {
     /// clip-distance variant `clip_distances` says the device runs, the
     /// trees standing in them with `tree_model` (`map_assets::TREE_MODEL`
     /// as the host ships it; none without, or with a model that does not read).
-    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, formats: FrameFormats, loader: TileLoader, clip_distances: bool, tree_model: Option<&[u8]>) -> FlatTilesSubsystem {
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, formats: FrameFormats, loader: TileLoader, clip_distances: bool, tree_model: Option<&[u8]>, settings: &crate::settings::MapSettings) -> FlatTilesSubsystem {
         let pipelines = FlatTilePipelines::new(device, formats, clip_distances);
         let camera_buffer = zeroed_uniform(device, "tile camera", pipelines::CAMERA_BYTES);
         let overview_fade_buffer = zeroed_uniform(device, "tile overview fade", pipelines::OVERVIEW_FADE_BYTES);
@@ -603,8 +605,8 @@ impl FlatTilesSubsystem {
             globe_buffer,
             grids: HashMap::new(),
             caps,
-            cap_colors: cap_colors(&ProtomapsBasemapMapStyle::default()),
-            tree_palette: super::loader::tree_palette(&ProtomapsBasemapMapStyle::default()),
+            cap_colors: cap_colors(&settings.style),
+            tree_palette: super::loader::tree_palette(&settings.style),
             palette_buffer,
             lays_backdrop: true,
             draws_far_rings: true,
@@ -624,7 +626,7 @@ impl FlatTilesSubsystem {
             standing_group,
             building_fog_buffer,
             empty_lifts,
-            extrusion: ExtrusionSettings::default(),
+            extrusion: settings.scene.extrusion,
             rise: ExtrusionRise::new(),
             building_draws: Vec::new(),
             tree_pipelines,
@@ -633,8 +635,9 @@ impl FlatTilesSubsystem {
             tree_tiles,
             tree_tiles_group,
             tree_slots: Vec::new(),
-            tree_settings: TreeSettings::default(),
-            light: SceneLightSettings::default(),
+            tree_settings: settings.scene.trees,
+            light: settings.scene.light,
+            globe_light: settings.scene.globe_light.clone(),
             tree_rise: ExtrusionRise::new(),
             tree_draws: Vec::new(),
             tree_level: 0,
@@ -642,7 +645,7 @@ impl FlatTilesSubsystem {
             stats: TileStats::default(),
         };
         // The tiles stand trees once there is a model to draw them with.
-        subsystem.set_trees(TreeSettings::default());
+        subsystem.set_trees(settings.scene.trees);
         subsystem
     }
 
@@ -682,6 +685,11 @@ impl FlatTilesSubsystem {
     /// The sun the trees are lit by.
     pub fn set_light(&mut self, light: SceneLightSettings) {
         self.light = light;
+    }
+
+    /// The sun on the globe.
+    pub fn set_globe_light(&mut self, light: GlobeLightSettings) {
+        self.globe_light = light;
     }
 
     /// Whether buildings or trees are rising out of the ground: an animation, frames keep coming until it ends.
@@ -1510,8 +1518,7 @@ impl RenderSubsystem for FlatTilesSubsystem {
         // the hand-over of its look to the plane's at the geometry's.
         let gpu_camera = matrix::multiply(&map_camera::RenderCamera::gpu_clip_depth_adjustment(), &view.camera.projection_view);
         let globe_uniform = presentation.globe;
-        let light_settings = GlobeLightSettings::default();
-        let light = GlobeLight::resolve(&light_settings, globe::sun_world_direction(&light_settings, &globe_uniform), presentation.surface_mode, presentation.transition, presentation.camera_state.zoom);
+        let light = GlobeLight::resolve(&self.globe_light, globe::sun_world_direction(&self.globe_light, &globe_uniform), presentation.surface_mode, presentation.transition, presentation.camera_state.zoom);
         let constants = GlobeFrameConstants::new(&globe_uniform, &gpu_camera);
         queue.write_buffer(&self.globe_buffer, 0, &globe::globe_frame_bytes(&globe_uniform, &constants, &light, context.globe_handover));
         // The frame's palette, as the labels read it too.
