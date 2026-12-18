@@ -21,4 +21,5 @@ pub mod pins;
 pub mod planner;
 pub mod road_labels;
 pub mod tile_grid;
+pub mod trees;
 pub mod view;
