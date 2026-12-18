@@ -401,6 +401,7 @@ dependencies = [
  "map-geo",
  "map-visibility",
  "serde_json",
+ "tile-parse",
 ]
 
 [[package]]
