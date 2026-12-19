@@ -32,9 +32,10 @@ pub mod tile_parser;
 /// The coarsest zoom of the building tiles, the one the map's own buildings
 /// end at.
 pub const COARSEST_ZOOM: i32 = 13;
-/// The deepest zoom, where each building is a shape of its own. A closer
-/// camera draws the tiles of this one. The tiles above it merge the
-/// buildings of a block, except the ones with a model.
-pub const DEEPEST_ZOOM: i32 = 15;
+/// The last zoom whose tiles merge the buildings of a block, except the ones
+/// with a model. In the finer ones each building is a shape of its own.
+pub const DEEPEST_MERGED_ZOOM: i32 = 14;
+/// The deepest zoom. A closer camera draws the tiles of this one.
+pub const DEEPEST_ZOOM: i32 = 16;
 /// The one layer of a building tile.
 pub const LAYER_NAME: &str = "buildings";

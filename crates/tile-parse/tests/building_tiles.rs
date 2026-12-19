@@ -13,6 +13,7 @@ use map_style::adaptation::{GlyphCoverage, TileLabelDecisions};
 use map_style::style::default::{ProtomapsBasemapMapStyle, ProtomapsBasemapTheme};
 use map_style::style::{AnyMapStyle, MapStyleRuntime};
 use map_style::support::{LabelFallbackPolicy, LabelLanguage};
+use tile_parse::buildings::DEEPEST_ZOOM;
 use tile_parse::buildings::packing::BUILDING_TILE_FORMAT_VERSION;
 use tile_parse::buildings::roofs::BuildingRoofs;
 use tile_parse::buildings::tile_parser::{BuildingTileParser, PreparedBuildingTile, read_building};
@@ -180,6 +181,7 @@ fn encode_tile(layers: &[(&str, &[Spec])]) -> Vec<u8> {
 const COARSEST: Tile = Tile { z: 13, x: 4954, y: 2570 };
 const MERGED: Tile = Tile { z: 14, x: 9908, y: 5140 };
 const APART: Tile = Tile { z: 15, x: 19816, y: 10280 };
+const DEEPEST: Tile = Tile { z: 16, x: 39632, y: 20560 };
 
 fn runtime(theme: ProtomapsBasemapTheme) -> MapStyleRuntime {
     MapStyleRuntime::new(&AnyMapStyle::new(&ProtomapsBasemapMapStyle::new(theme)))
@@ -253,12 +255,12 @@ fn a_model_takes_its_outline_and_its_parts_at_every_zoom() {
         Spec::building(2, 600, 600, 200, 300).tag("kind", Tag::Text("building_part")).tag("min_height", Tag::UInt(10)).tag("model", Tag::Text("tower")),
         Spec::building(3, 1400, 400, 200, 30),
     ];
-    for tile in [COARSEST, MERGED, APART] {
+    for tile in [COARSEST, MERGED, APART, DEEPEST] {
         let parsed = parse(&features, tile).unwrap();
         assert_eq!(parsed.meta.model_ranges.keys().collect::<Vec<_>>(), ["tower"], "zoom {}", tile.z);
         let hidden = &parsed.meta.model_ranges["tower"];
         assert_eq!(hidden.len(), 2, "the outline's volume and the part's, zoom {}", tile.z);
-        assert_eq!(parsed.meta.quarter_index_starts.len(), if tile.z < 15 { 5 } else { 0 });
+        assert_eq!(parsed.meta.quarter_index_starts.len(), if tile.z < DEEPEST_ZOOM { 5 } else { 0 });
         let (indices, vertices) = (indices(&parsed), vertices(&parsed));
         // The anchors of the triangles in and out of the model's runs, less
         // the degenerate one a quarter may start behind.

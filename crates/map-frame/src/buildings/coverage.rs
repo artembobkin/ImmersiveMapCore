@@ -6,10 +6,9 @@
 //! it draws.
 //!
 //! The buildings follow the view, not the ground that happens to be loaded:
-//! a building tile is wanted under every target of the frame of zoom 13 and
-//! finer, in the target's own zoom up to the deepest the building tiles have
-//! (`wanted`). So the map's tiles and the buildings arrive each in its own
-//! time.
+//! the tiles wanted are the ones of the pyramid's rings (`crate::pyramid`),
+//! each of its own ground's zoom. So the map's tiles and the buildings arrive
+//! each in its own time.
 //!
 //! Where a wanted tile is not in yet, what stood on its ground stays: the
 //! finer tiles under it where the last frame showed them (the camera pulls
@@ -22,10 +21,9 @@
 //! and a coarse one at its quarters' edges, as its children are, so each
 //! building draws once and tiles of two zooms meet without a seam.
 //!
-//! `wanted` and `placements` take native values. `wanted_flat` and
-//! `placements_flat` take the same as flat `i32` arrays, for a host that
-//! calls across a binding:
-//! - squares (targets, wanted, shown): z, x, y, wrap.
+//! `placements` takes native values. `placements_flat` takes the same as flat
+//! `i32` arrays, for a host that calls across a binding:
+//! - squares (wanted, shown): z, x, y, wrap.
 //! - tiles (held): z, x, y.
 //! - states: one a wanted square, 0 ready, 1 empty, 2 absent.
 //! - placements: z, x, y, wrap, quarters.
@@ -69,21 +67,6 @@ pub fn coarsest_raised_zoom(minimum_zoom: f64) -> i32 {
         return DEEPEST_ZOOM;
     }
     (minimum_zoom.floor() as i32).clamp(COARSEST_ZOOM, DEEPEST_ZOOM)
-}
-
-/// The building tiles under the frame's targets, in the targets' order,
-/// each once. None off the flat map.
-pub fn wanted(targets: &[Slot], on_flat_map: bool) -> Vec<Slot> {
-    if !on_flat_map {
-        return Vec::new();
-    }
-    let mut seen = HashSet::new();
-    targets
-        .iter()
-        .filter(|target| target.tile.z >= COARSEST_ZOOM)
-        .filter_map(|target| Some(Slot { tile: target.tile.parent_at(target.tile.z.min(DEEPEST_ZOOM))?, wrap: target.wrap }))
-        .filter(|square| seen.insert(*square))
-        .collect()
 }
 
 /// The frame's draws, in order and each square once.
@@ -130,28 +113,28 @@ fn finer(square: Slot, held: &dyn Fn(T) -> bool, found: &mut Vec<Slot>) {
     }
 }
 
-/// The frame's draws. `state` is the store's answer for a wanted tile,
+/// The frame's draws. `wanted` are squares of which no two share ground
+/// (`crate::pyramid::squares`), of any zooms. `state` is the store's answer for a wanted tile,
 /// `held` whether a tile the frame did not ask for is on the GPU, and
 /// `shown` the squares the last frame drew.
 pub fn placements(wanted: &[Slot], shown: &HashSet<Slot>, state: &dyn Fn(T) -> TileState, held: &dyn Fn(T) -> bool) -> Vec<BuildingPlacement> {
     let mut draws = Draws::default();
     let states: Vec<TileState> = wanted.iter().map(|square| state(square.tile)).collect();
 
-    // The wanted squares by the square over them, for a stand-in two zooms
-    // coarser: it draws for all of them or for none.
+    // The wanted squares by each square over them, for a stand-in two zooms
+    // coarser than some of them: it draws for all of them or for none.
     let mut siblings: Vec<(Slot, Vec<usize>)> = Vec::new();
     let mut siblings_by_parent: HashMap<Slot, usize> = HashMap::new();
     for (index, square) in wanted.iter().enumerate() {
-        if square.tile.z < COARSEST_ZOOM + 2 {
-            continue;
+        for zoom in (COARSEST_ZOOM + 1..square.tile.z).rev() {
+            let Some(tile) = square.tile.parent_at(zoom) else { continue };
+            let parent = Slot { tile, wrap: square.wrap };
+            let group = *siblings_by_parent.entry(parent).or_insert_with(|| {
+                siblings.push((parent, Vec::new()));
+                siblings.len() - 1
+            });
+            siblings[group].1.push(index);
         }
-        let Some(tile) = square.tile.parent_at(square.tile.z - 1) else { continue };
-        let parent = Slot { tile, wrap: square.wrap };
-        let group = *siblings_by_parent.entry(parent).or_insert_with(|| {
-            siblings.push((parent, Vec::new()));
-            siblings.len() - 1
-        });
-        siblings[group].1.push(index);
     }
     let mut is_held_back = vec![false; wanted.len()];
     for (parent, members) in siblings {
@@ -190,11 +173,6 @@ pub fn placements(wanted: &[Slot], shown: &HashSet<Slot>, state: &dyn Fn(T) -> T
 
 fn read_squares(flat: &[i32]) -> Vec<Slot> {
     flat.as_chunks::<SQUARE_STRIDE>().0.iter().map(|&[z, x, y, wrap]| Slot { tile: T { z, x, y }, wrap }).collect()
-}
-
-/// `wanted` over flat arrays (the module's comment states the records).
-pub fn wanted_flat(targets: &[i32], on_flat_map: bool) -> Vec<i32> {
-    wanted(&read_squares(targets), on_flat_map).iter().flat_map(|s| [s.tile.z, s.tile.x, s.tile.y, s.wrap]).collect()
 }
 
 /// `placements` over flat arrays (the module's comment states the records).
@@ -260,19 +238,6 @@ mod tests {
         1 << ((CELL.y & 1) * 2 + (CELL.x & 1))
     }
 
-    #[test]
-    fn the_targets_ask_for_their_own_zoom_up_to_the_deepest() {
-        let child = CELL.children()[0];
-        let deep = T { z: 16, x: child.x * 2, y: child.y * 2 };
-        let beside = T { x: deep.x + 1, ..deep };
-        let far = T { z: 13, x: 4000, y: 2000 };
-        let farther = T { z: 12, x: 1000, y: 1000 };
-        assert_eq!(wanted(&squares(&[deep, beside, CELL, far, farther]), true), squares(&[child, CELL, far]), "each once, and nothing under zoom 13");
-        assert_eq!(wanted(&[Slot { tile: CELL, wrap: 0 }, Slot { tile: CELL, wrap: 1 }], true).len(), 2);
-        assert!(wanted(&squares(&[CELL]), false).is_empty(), "the globe");
-        assert_eq!(wanted_flat(&[16, deep.x, deep.y, -1], true), [15, child.x, child.y, -1]);
-    }
-
     /// Zooming in: the coarser tile keeps the quarters whose own tile is not
     /// in, and gives up the ones that are, or that hold nothing.
     #[test]
@@ -326,6 +291,6 @@ mod tests {
 
     #[test]
     fn the_coarsest_zoom_that_rises() {
-        assert_eq!([12.0, 14.9, 15.0, 17.0, f64::INFINITY].map(coarsest_raised_zoom), [13, 14, 15, 15, 15]);
+        assert_eq!([12.0, 14.9, 15.0, 17.0, f64::INFINITY].map(coarsest_raised_zoom), [13, 14, 15, 16, 16]);
     }
 }

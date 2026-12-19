@@ -16,7 +16,7 @@ use mvt::geometry::Polygon;
 
 use super::candidate::{BuildingExtrusionCandidate, FootprintSignature};
 use super::mesh_builder::ParsedExtrudedMesh;
-use super::{DEEPEST_ZOOM, mesh_builder, resolver};
+use super::{DEEPEST_MERGED_ZOOM, mesh_builder, resolver};
 use crate::coordinate_space::{TILE_EXTENT, render_points};
 use crate::layer_geometry::LayerGeometry;
 use crate::parse_polygon::ParsedGeometry;
@@ -65,10 +65,10 @@ pub struct Extrusion {
     pub model_id: Option<Arc<str>>,
 }
 
-/// Whether a tile of `zoom` ships its buildings merged into groups, as every
-/// one coarser than the deepest does.
+/// Whether a tile of `zoom` ships its buildings merged into groups, as the
+/// coarser ones do (`DEEPEST_MERGED_ZOOM`).
 fn ships_merged_buildings(zoom: i32) -> bool {
-    zoom < DEEPEST_ZOOM
+    zoom <= DEEPEST_MERGED_ZOOM
 }
 
 /// Whether and how the feature is extruded, `None` when nothing of it is

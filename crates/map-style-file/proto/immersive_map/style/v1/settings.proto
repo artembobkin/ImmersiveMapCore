@@ -2380,15 +2380,14 @@ message ControlsSettings {
 // and the models of the tiles left behind are released when the memory
 // budget is passed.
 //
-// The archive holds its models at up to three levels of detail, each in the
-// tiles of one zoom: the lightest in the zoom 14 tiles, the middle ones in
-// zoom 15, the models in full in zoom 16, deeper than the map's own tiles
-// go. The map shows one level at a time, by the camera zoom: the lightest from `minimumZoom`, the middle one
-// from `mediumDetailZoom`, the full one from `highDetailZoom`. Crossing a
-// zoom, the level on screen stays until the tiles of the next one are
-// loaded over the same ground, and is swapped for them in one frame. An
-// archive baked without a level shows the nearest one it has in its place,
-// so an archive of zoom 16 tiles alone shows them at every zoom.
+// The archive holds its models in the tiles of zooms 13 to 16, lighter in
+// the coarser ones. The models follow the map's rings, as the buildings do:
+// ground the map shows in tiles of a zoom shows the models of the archive's
+// tiles of that zoom, so they get lighter toward the horizon and end where
+// the rings pass zoom 13. A camera closer than zoom 16 sees the zoom 16
+// tiles. No zoom shows another's tiles: an archive without a zoom has no
+// models there. While a tile is on its way, the models that stood on its
+// ground stay.
 message ModelArchiveSettings {
   // The archive, over HTTP(S) range requests. A query string is sent as
   // written, so a key can live there. Null in the day's file: the web map draws no
@@ -2425,31 +2424,17 @@ message ModelArchiveSettings {
   // front of a wall among them. Every stop is kept within
   // 0...`maximumModelDepthBias`. Applies live.
   optional ZoomCurve depth_bias = 6;
-  // The camera zoom the models draw from, at the lightest level of detail.
-  // Below it they are not drawn and stand in for no building, and reaching
-  // it they rise out of the ground (`ExtrusionSettings.riseSeconds`). There
-  // are no model tiles under zoom 14: at a lower zoom the lightest level
-  // shows, out of the zoom 14 tiles under the map's, four for a map tile of
-  // zoom 13 and four times as many with each zoom under it. 13 in the day's
-  // file, the buildings' zoom. Applies live.
+  // The camera zoom the models draw from. Below it they are not drawn and
+  // stand in for no building, and reaching it they rise out of the ground
+  // (`ExtrusionSettings.riseSeconds`). There are no model tiles under zoom
+  // 13. 13 in the day's file, the buildings' zoom. Applies live.
   optional double minimum_zoom = 7 [(range) = { min: 0, max: 24 }];
-  // The camera zoom the middle level of detail shows from. Raise it to keep
-  // the lightest models longer on a device short of memory, lower it to
-  // bring the detail in earlier. A value at or under `minimumZoom` never
-  // shows the lightest level. Applies live.
-  optional double medium_detail_zoom = 8 [(range) = { min: 0, max: 24 }];
-  // The camera zoom the models show in full from. A value at or under
-  // `mediumDetailZoom` never shows the middle level.
-  // Applies live.
-  optional double high_detail_zoom = 9 [(range) = { min: 0, max: 24 }];
-  // How far back under a level's zoom the camera goes before the level
-  // before it returns, in zoom levels. A camera resting on a level's zoom
-  // would otherwise swap the two levels with every small move. Zero swaps
-  // at the zoom itself, both ways. 0.15 in the day's file. Applies live.
-  optional double detail_switch_margin = 10;
+  // medium_detail_zoom, high_detail_zoom, detail_switch_margin: the rings
+  // choose a tile's zoom.
+  reserved 8, 9, 10;
 }
 
-// Where the map's buildings come from: tiles of their own, zooms 13 to 15,
+// Where the map's buildings come from: tiles of their own, zooms 13 to 16,
 // asked for apart from the map's tiles and from the models'. At those zooms
 // and deeper the buildings of the map's own tiles are never drawn, so with
 // neither address named the map stands no building there. Under zoom 13 the
