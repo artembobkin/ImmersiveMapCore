@@ -13,14 +13,13 @@ use super::Feature;
 
 /// The reading of the Protomaps basemap schema (tiles version 4): the
 /// `roads` layer's structure flags, names and routes, the `buildings`
-/// layer's heights and house numbers, the names of `places`, `pois` and the
-/// water label points of `water`. A source that spells its tags the same
-/// way can use it as it is.
+/// layer's heights and house numbers, the names of `places`, `pois`, the
+/// water label points and the river lines of `water`. A source that spells
+/// its tags the same way can use it as it is.
 ///
 /// Every other layer of the basemap (`earth`, `landcover`, `landuse`,
-/// `boundaries`, `transit`, the water fills and the river lines) is none of
-/// the things the facts describe: the style draws them from their
-/// properties alone. A layer the basemap does not ship reads as nothing
+/// `boundaries`, `transit` and the water fills) is none of the things the
+/// facts describe: the style draws them from their properties alone. A layer the basemap does not ship reads as nothing
 /// too, so a future layer is opted in here rather than labelled by
 /// accident.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -29,11 +28,19 @@ pub struct ProtomapsBasemapSchema;
 impl ProtomapsBasemapSchema {
     /// Bumped when the reading changes: every prepared tile is prepared
     /// again under the new reading. 4: a `building_part` whose
-    /// `kind_detail` is `no` is not raised.
-    pub const CACHE_FINGERPRINT: u32 = 4;
+    /// `kind_detail` is `no` is not raised. 5: a river is named along its
+    /// line, and never by the point of its fill.
+    pub const CACHE_FINGERPRINT: u32 = 5;
 
     pub fn new() -> Self {
         ProtomapsBasemapSchema
+    }
+
+    /// Whether a water of this kind flows along a line, which names it. The
+    /// basemap spells it on `kind` for a line and on `kind_detail` for the
+    /// point of a broad river's fill.
+    fn is_watercourse(kind: Option<&str>) -> bool {
+        kind.is_some_and(|kind| matches!(kind.to_lowercase().as_str(), "river" | "canal" | "stream"))
     }
 }
 
@@ -81,14 +88,20 @@ impl TileSchema for ProtomapsBasemapSchema {
             "water" => {
                 // A named body of water arrives twice: as its fill and, from
                 // the zoom its area earns, as one point carrying the name.
-                // The point is the label. The fill and the river lines are
-                // called nothing, so the name is never laid twice.
-                if matches!(feature.geometry, FeatureGeometry::Polygon | FeatureGeometry::Line) {
+                // The point is the label and the fill is called nothing, so
+                // the name is never laid twice. A river is named along its
+                // line, and the point of its fill is called nothing too: the
+                // basemap ships a river's from zoom 10, a water park's as
+                // the Thames'. Any other line of water (an aqueduct, a
+                // ride) is called nothing.
+                let is_line = feature.geometry == FeatureGeometry::Line;
+                let is_watercourse = Self::is_watercourse(properties.string("kind_detail").or_else(|| properties.string("kind")));
+                if feature.geometry == FeatureGeometry::Polygon || is_watercourse != is_line {
                     return FeatureFacts::None;
                 }
                 match self.names(properties) {
                     Some(mut label) => {
-                        label.names_water_body = true;
+                        label.names_water_body = !is_line;
                         FeatureFacts::Labelled(label)
                     }
                     None => FeatureFacts::None,

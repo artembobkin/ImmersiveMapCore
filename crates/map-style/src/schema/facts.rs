@@ -14,7 +14,7 @@ use std::borrow::Cow;
 #[derive(Debug, Clone, PartialEq, Default)]
 pub enum FeatureFacts<'a> {
     /// None of the things the facts describe: a ground fill, a border, a
-    /// river.
+    /// river with no name.
     #[default]
     None,
     /// A road: a centreline, a carriageway surface, a parking lot, or a
@@ -23,8 +23,9 @@ pub enum FeatureFacts<'a> {
     Road(RoadFacts<'a>),
     /// A building.
     Building(BuildingExtrusion),
-    /// A point that can be labelled: a place, a POI, a water name, a house
-    /// number.
+    /// A point that can be labelled (a place, a POI, a water name, a house
+    /// number), or a line that is no road and is named along itself (a
+    /// river).
     Labelled(LabelFacts<'a>),
 }
 

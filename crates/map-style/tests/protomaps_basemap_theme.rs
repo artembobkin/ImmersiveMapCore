@@ -27,7 +27,7 @@ fn the_fingerprints_are_the_engines() {
         .with_layers(|layers| layers.water = [1.0, 0.0, 1.0, 1.0].into())
         .with_labels(|labels| labels.country.fill_color = [1.0, 0.0, 1.0].into());
     assert_eq!(day.cache_fingerprint(), 2723194313);
-    assert_eq!(ProtomapsBasemapDefaultMapStyle::new(day.clone()).cache_fingerprint(), 2723194342);
+    assert_eq!(ProtomapsBasemapDefaultMapStyle::new(day.clone()).cache_fingerprint(), 2723194343);
     assert_eq!(support::night_theme().cache_fingerprint(), 2723194313);
     assert_eq!(day.with_road_metrics(|metrics| metrics.draws_casing = true).cache_fingerprint(), 1993040053);
     assert_eq!(day.with_layers(|layers| layers.biomes.maximum_tile_zoom = -1).cache_fingerprint(), 3133320012);
@@ -200,7 +200,7 @@ fn the_map_style_hands_back_its_theme() {
     let night = AnyMapStyle::new(&ProtomapsBasemapMapStyle::new(support::night_theme()));
     assert_eq!(night.basemap_theme(), Some(&support::night_theme()));
     assert_ne!(night, AnyMapStyle::new(&ProtomapsBasemapMapStyle::new(support::day_theme())));
-    assert_eq!(ProtomapsBasemapMapStyle::new(support::night_theme()).schema().cache_fingerprint(), 4);
+    assert_eq!(ProtomapsBasemapMapStyle::new(support::night_theme()).schema().cache_fingerprint(), 5);
 }
 
 /// The theme round-trips through JSON under the engine's property names,

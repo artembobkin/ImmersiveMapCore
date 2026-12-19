@@ -39,7 +39,10 @@ use crate::prepared_labels::{PreparedLabels, TileLabelsMeta};
 /// their own tiles begin at. A label names its building
 /// (`TextLabelPlacementInput::building_feature_id`) where it carried the
 /// roof's height, and the trees no longer keep off the buildings.
-pub const PREPARED_FORMAT_VERSION: u32 = 7;
+/// 8: the names along the lines come in runs of one look
+/// (`RoadLabels::style_runs`), the rivers' beside the streets', in place of
+/// one style for all of them.
+pub const PREPARED_FORMAT_VERSION: u32 = 8;
 
 pub const ARENA_SPAN_ALIGNMENT: usize = 256;
 

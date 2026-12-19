@@ -143,13 +143,28 @@ fn heights_come_from_the_basemap_in_metres() {
 }
 
 #[test]
-fn a_water_point_names_a_water_body_and_the_fills_are_nothing() {
+fn a_water_point_names_a_water_body_a_river_its_line_and_the_fills_are_nothing() {
     let ocean = [("kind", s("ocean")), ("name", s("Atlantic Ocean"))];
     assert!(read("water", &ocean, FeatureGeometry::Point).label().unwrap().names_water_body);
     let lake = [("kind", s("lake")), ("name", s("Baikal"))];
     assert!(read("water", &lake, FeatureGeometry::Polygon).label().is_none(), "the fill of a named lake is called nothing");
     let river = [("kind", s("river")), ("name", s("Volga"))];
-    assert!(read("water", &river, FeatureGeometry::Line).label().is_none());
+    let facts = read("water", &river, FeatureGeometry::Line);
+    let line = facts.label().expect("a river carries its name for the label along it");
+    assert_eq!(line.name.as_deref(), Some("Volga"));
+    assert!(!line.names_water_body);
+    for kind in ["river", "canal", "stream", "River"] {
+        let point = [("kind", s(kind)), ("name", s("Volga"))];
+        assert!(read("water", &point, FeatureGeometry::Point).label().is_none(), "the point of a {kind}'s fill is called nothing: its line carries the name");
+    }
+    let broad = [("kind", s("water")), ("kind_detail", s("river")), ("name", s("La Seine"))];
+    assert!(read("water", &broad, FeatureGeometry::Point).label().is_none(), "a broad river's point says so on its detail");
+    let lake = [("kind", s("water")), ("kind_detail", s("lake")), ("name", s("Baikal"))];
+    assert!(read("water", &lake, FeatureGeometry::Point).label().unwrap().names_water_body);
+    for kind in ["strait", "water", "ditch"] {
+        let line = [("kind", s(kind)), ("name", s("Named"))];
+        assert!(read("water", &line, FeatureGeometry::Line).label().is_none(), "a line of {kind} is no river");
+    }
     for layer in ["landuse", "earth", "boundaries", "landcover", "transit"] {
         let named = [("kind", s("residential")), ("name", s("Named"))];
         let fill = read(layer, &named, FeatureGeometry::Polygon);

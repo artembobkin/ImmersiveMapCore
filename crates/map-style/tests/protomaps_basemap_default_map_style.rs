@@ -592,12 +592,19 @@ fn overview_roads_are_one_asphalt_grey_with_seamless_joins() {
     let river = make(&style, "water", Some("river"), None, None, 9, FeatureGeometry::Line, &[]);
     assert_ne!(river.key(), 0);
     assert_eq!(minimum_width_points(&river), 0.7);
+    let name = river.road_style().unwrap().label.expect("a river's name runs along it");
+    assert_eq!(name.key, river.key() as i32);
+    assert_eq!(name.weight, style.theme.labels.water.weight);
+    let lake = make(&style, "water", Some("lake"), None, None, 9, FeatureGeometry::Point, &[]);
+    let lake = lake.point_label_style().unwrap().text;
+    assert_eq!((name.fill_color, name.stroke_color, name.size_points), (lake.fill_color, lake.stroke_color, lake.size_points), "in the ink of the water names");
     // A culverted stream stays on the map at the tunnel opacity, on its own
     // key, so it never shares a colour slot with the open water.
     for culvert in [("tunnel", s("culvert")), ("layer", i(-1))] {
         let stream = make(&style, "water", Some("stream"), None, None, 14, FeatureGeometry::Line, &[culvert]);
         assert_ne!(stream.key(), 0);
         assert_ne!(stream.key(), river.key());
+        assert!(stream.road_style().unwrap().label.is_none(), "a culvert is called nothing");
         assert!(color(&style, &stream)[3] < color(&style, &river)[3]);
     }
 }

@@ -7,7 +7,7 @@ use crate::schema::default::trim_whitespaces;
 use crate::schema::{FeatureGeometry, FeatureProperties, RoadFacts, RoadStructure};
 use crate::style::default::{BasemapColor, ProtomapsBasemapTheme};
 use crate::style::{
-    BaseColors, FeatureStyle, FeatureStyleContext, FillStyle, Hillshade, LabelOpacity, LineGeometryStyle, LinePass,
+    BaseColors, FeatureStyle, FeatureStyleContext, FillStyle, Hillshade, LabelOpacity, LabelTextStyle, LineGeometryStyle, LinePass,
     LineStyle, Palette, RoadLevel, RoadTier, TerrainOcclusion, TreeKind, TreePalette, VectorTileStyle, WaterNameKind, ZoomFade,
 };
 
@@ -28,7 +28,7 @@ pub struct ProtomapsBasemapDefaultMapStyle {
 }
 
 impl ProtomapsBasemapDefaultMapStyle {
-    pub const IMPLEMENTATION_REVISION: u32 = 29;
+    pub const IMPLEMENTATION_REVISION: u32 = 30;
 
     /// The style draws what the tile carries and adds no zoom gate of its
     /// own: the basemap already thins every layer per tile level, so a
@@ -150,12 +150,13 @@ impl ProtomapsBasemapDefaultMapStyle {
     }
 
     /// A world-locked line of round caps and joins, its width in tile
-    /// units.
-    pub fn round_line(&self, key: u8, color: BasemapColor, width: f64, minimum_width_points: f32) -> FeatureStyle {
-        FeatureStyle::Line(LineStyle::new(LinePass {
+    /// units, with the name laid along it if it carries one.
+    pub fn round_line(&self, key: u8, color: BasemapColor, width: f64, minimum_width_points: f32, label: Option<LabelTextStyle>) -> FeatureStyle {
+        let pass = LinePass {
             minimum_width_points,
             ..LinePass::new(key, self.color(color), LineGeometryStyle::rounded(width, true, true))
-        }))
+        };
+        FeatureStyle::Line(LineStyle { label, ..LineStyle::new(pass) })
     }
 }
 

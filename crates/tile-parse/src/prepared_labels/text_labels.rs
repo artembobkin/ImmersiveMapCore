@@ -120,14 +120,11 @@ pub fn build(layout: &TextLayout, labels: &[&ParsedTextLabel]) -> TextLabelSet {
 
 /// The identity of a homogeneous glyph or icon run: everything the drawing
 /// applies per run (the atlas by the weight, the colours, the halo width in
-/// points, the growth, the opacity). The size is baked into the vertices,
+/// points and its softness, the growth, the opacity). The size is baked into the vertices,
 /// so labels differing only in size share a run. Two weights sharing a
 /// style key never share a run: a run binds one atlas.
-/// A run identity bit for bit, what runs are grouped by (the Swift `Hashable`).
-type RunIdentityBits = (i32, u8, u16, u16, [u32; 3]);
-
 #[derive(Debug, Clone, Copy)]
-struct RunIdentity {
+pub(super) struct RunIdentity {
     key: i32,
     weight: LabelFontWeight,
     fill: ColorId,
@@ -135,10 +132,14 @@ struct RunIdentity {
     halo_width_points: f32,
     embolden_points: f32,
     opacity: f32,
+    halo_softness: f32,
 }
 
+/// A run identity bit for bit, what runs are grouped by (the Swift `Hashable`).
+pub(super) type RunIdentityBits = (i32, u8, u16, u16, [u32; 4]);
+
 impl RunIdentity {
-    fn new(style: &LabelTextStyle) -> RunIdentity {
+    pub(super) fn new(style: &LabelTextStyle) -> RunIdentity {
         RunIdentity {
             key: style.key,
             weight: style.weight,
@@ -147,16 +148,17 @@ impl RunIdentity {
             halo_width_points: style.halo_em * style.size_points,
             embolden_points: style.embolden_points,
             opacity: style.opacity,
+            halo_softness: style.halo_softness,
         }
     }
 
-    fn bits(&self) -> RunIdentityBits {
+    pub(super) fn bits(&self) -> RunIdentityBits {
         (
             self.key,
             self.weight.raw_value(),
             self.fill.index(),
             self.stroke.index(),
-            [self.halo_width_points.to_bits(), self.embolden_points.to_bits(), self.opacity.to_bits()],
+            [self.halo_width_points.to_bits(), self.embolden_points.to_bits(), self.opacity.to_bits(), self.halo_softness.to_bits()],
         )
     }
 
@@ -164,7 +166,7 @@ impl RunIdentity {
     fn order(a: &RunIdentity, b: &RunIdentity) -> Ordering {
         let float = |x: f32, y: f32| x.partial_cmp(&y).unwrap_or(Ordering::Equal);
         let mut ordering = a.key.cmp(&b.key).then(a.weight.raw_value().cmp(&b.weight.raw_value()));
-        ordering = ordering.then(float(a.halo_width_points, b.halo_width_points)).then(float(a.embolden_points, b.embolden_points)).then(float(a.opacity, b.opacity));
+        ordering = ordering.then(float(a.halo_width_points, b.halo_width_points)).then(float(a.embolden_points, b.embolden_points)).then(float(a.opacity, b.opacity)).then(float(a.halo_softness, b.halo_softness));
         ordering.then(a.fill.cmp(&b.fill)).then(a.stroke.cmp(&b.stroke))
     }
 }

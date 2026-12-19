@@ -8,8 +8,9 @@
 //! - the screen labels ([`text_labels`]): glyph runs by text style, POI
 //!   icon runs, route sign plates, and one placement record per label the
 //!   frame places and collides;
-//! - the road names ([`road_labels`]): merged along their roads, with
-//!   their glyphs once per anchor and the anchors along each path;
+//! - the names along the lines, the streets' and the rivers'
+//!   ([`road_labels`]): merged along their lines, with their glyphs once
+//!   per anchor, in runs of one look, and the anchors along each path;
 //! - the names painted on the map ([`surface_labels`]): glyph quads
 //!   anchored in the tile and one record per name.
 //!
@@ -133,6 +134,16 @@ pub struct RoadPathLabel {
     pub key: u64,
 }
 
+/// The glyph vertices of the names along the lines that share a look: the
+/// streets' names, the rivers'. A tile's runs follow each other in
+/// `RoadLabels::local_glyph_vertices`, in its order, one draw each.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoadLabelStyleRun {
+    pub style: LabelTextStyle,
+    pub vertex_count: usize,
+}
+
 /// A span of an array: of the glyph bounds, or of the anchors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -152,9 +163,10 @@ pub struct RoadLabelAnchor {
     pub anchor_ordinal: u32,
 }
 
-/// The tile's road names (the Swift `PreparedTileCPU.RoadLabels`). The
-/// glyph vertices carry, in `label_index`, the glyph's index among all the
-/// tile's placed glyphs: each anchor draws its label's glyphs again.
+/// The tile's names along its lines, the streets' and the rivers' (the
+/// Swift `PreparedTileCPU.RoadLabels`). The glyph vertices carry, in
+/// `label_index`, the glyph's index among all the tile's placed glyphs:
+/// each anchor draws its label's glyphs again.
 #[derive(Debug, Clone, PartialEq, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RoadLabels {
@@ -162,8 +174,9 @@ pub struct RoadLabels {
     pub path_inputs: Vec<[f32; 2]>,
     pub path_ranges: Vec<RoadPathRange>,
     pub path_labels: Vec<RoadPathLabel>,
-    /// The style every road glyph of the tile draws with (the first label's).
-    pub label_style: Option<LabelTextStyle>,
+    /// The runs of `local_glyph_vertices` that share a look, in its order.
+    /// Their counts sum to its length.
+    pub style_runs: Vec<RoadLabelStyleRun>,
     #[serde(skip)]
     pub local_glyph_vertices: Vec<LabelVertex>,
     /// Each glyph's box in layout points about the baseline: (min x, max x, min y, max y).
@@ -336,7 +349,10 @@ mod tests {
         assert_eq!((plate["shape"].as_str(), &plate["headerColor"]), (Some("rectangle"), &Value::Null));
         assert!(plate["fillColor"].is_u64() && plate["borderColor"].is_u64());
         let road = &json["road"];
-        assert_eq!(keys(road), vec!["anchorRanges", "anchors", "glyphBoundRanges", "glyphBounds", "labelStyle", "pathInputs", "pathLabels", "pathRanges", "sizes"]);
+        assert_eq!(keys(road), vec!["anchorRanges", "anchors", "glyphBoundRanges", "glyphBounds", "pathInputs", "pathLabels", "pathRanges", "sizes", "styleRuns"]);
+        assert_eq!(keys(&road["styleRuns"][0]), vec!["style", "vertexCount"]);
+        assert_eq!(keys(&road["styleRuns"][0]["style"]), keys(&text["glyphRunStyles"][0]));
+        assert_eq!(road["styleRuns"][0]["vertexCount"], vertices.road_glyphs.len());
         assert_eq!(keys(&road["anchors"][0]), vec!["anchorOrdinal", "pathIndex", "segmentIndex", "t"]);
         assert_eq!(keys(&road["pathRanges"][0]), vec!["count", "labelIndex", "start"]);
         assert_eq!(keys(&road["pathLabels"][0]), vec!["key", "text"]);

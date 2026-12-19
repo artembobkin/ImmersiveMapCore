@@ -446,7 +446,8 @@ impl From<TreePointStyleRepr> for TreePointStyle {
     }
 }
 
-/// A line that is not a road: one stroke, with no place in the road order.
+/// A line that is not a road: one stroke, with no place in the road order,
+/// and the name laid along it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LineStyle {
     pub pass: LinePass,
@@ -456,17 +457,20 @@ pub struct LineStyle {
     /// must not fill the reservations that arrive as polygons in the same
     /// layer.
     pub fills_areas: bool,
+    /// The name laid along the line, as a road's is, `None` for a line that
+    /// carries none.
+    pub label: Option<LabelTextStyle>,
 }
 
 impl LineStyle {
     /// A ground line that fills the areas a source ships under it.
     pub const fn new(pass: LinePass) -> Self {
-        LineStyle { pass, placement: LinePlacement::Ground, fills_areas: true }
+        LineStyle { pass, placement: LinePlacement::Ground, fills_areas: true, label: None }
     }
 
     /// A ground line that draws only the outlines of areal geometry.
     pub const fn outlines(pass: LinePass) -> Self {
-        LineStyle { pass, placement: LinePlacement::Ground, fills_areas: false }
+        LineStyle { pass, placement: LinePlacement::Ground, fills_areas: false, label: None }
     }
 }
 
@@ -742,6 +746,7 @@ impl FeatureStyle {
             FeatureStyle::Road(road) => Some(std::borrow::Cow::Borrowed(road)),
             FeatureStyle::Line(line) => Some(std::borrow::Cow::Owned(RoadStyle {
                 fill: Some(line.pass),
+                label: line.label,
                 placement: line.placement,
                 ..RoadStyle::default()
             })),

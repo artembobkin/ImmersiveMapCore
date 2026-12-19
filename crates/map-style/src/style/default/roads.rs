@@ -139,9 +139,9 @@ impl ProtomapsBasemapDefaultMapStyle {
             // One key per width: the width is part of the baked style.
             Some("aeroway") => {
                 return if kind_detail == Some("runway") {
-                    self.round_line(38, BasemapColor::Aeroway, 8.0, 0.0)
+                    self.round_line(38, BasemapColor::Aeroway, 8.0, 0.0, None)
                 } else {
-                    self.round_line(37, BasemapColor::Aeroway, 3.0, 0.0)
+                    self.round_line(37, BasemapColor::Aeroway, 3.0, 0.0, None)
                 };
             }
             Some("rail") => return self.rail_style(is_tunnel),

@@ -78,6 +78,7 @@ fn central_moscow_parses_into_every_kind_of_geometry() {
     let anchored: usize = labels.road.anchor_ranges.iter().zip(&labels.road.glyph_bound_ranges).map(|(a, g)| a.count * g.count).sum();
     assert_eq!(road_glyphs.element_count, anchored * 6, "every anchor draws its name's glyphs");
     assert!(anchored > 0);
+    assert_eq!(labels.road.style_runs.iter().map(|run| run.vertex_count).sum::<usize>(), road_glyphs.element_count, "the runs cover the glyphs");
     let json = serde_json::to_string(meta).expect("the metadata serializes");
     assert!(json.contains("\"placementInputs\"") && json.contains("\"glyphRunStyles\""));
 }

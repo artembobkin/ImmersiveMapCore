@@ -30,7 +30,8 @@
 
 use crate::schema::FeatureProperties;
 use crate::style::default::rules::{lowercased, parse_bool_value, parse_int_value};
-use crate::style::default::{BasemapColor, Biome, Boundary, ProtomapsBasemapDefaultMapStyle, Vegetation};
+use crate::style::default::roads::LabelColors;
+use crate::style::default::{BasemapColor, Biome, Boundary, LabelSlot, ProtomapsBasemapDefaultMapStyle, Vegetation};
 use crate::style::{FeatureStyle, FillStyle, LineGeometryStyle, LinePass, LineStyle, ZoomFade};
 
 impl ProtomapsBasemapDefaultMapStyle {
@@ -371,11 +372,17 @@ impl ProtomapsBasemapDefaultMapStyle {
             Some("stream") => (1.4, 0.5),
             _ => (1.0, 0.5),
         };
+        let key = if is_culvert { 31 } else { 32 };
+        // The name runs along the water in the water names' own ink. A
+        // river led under the ground is called nothing: the streets over it
+        // are what the eye sees there.
+        let label = (!is_culvert).then(|| self.label_text_style(key as i32, &self.theme.labels.water, LabelColors::slot(LabelSlot::Water), false));
         self.round_line(
-            if is_culvert { 31 } else { 32 },
+            key,
             if is_culvert { BasemapColor::WaterTunnel } else { BasemapColor::Water },
             width,
             minimum_width_points,
+            label,
         )
     }
 

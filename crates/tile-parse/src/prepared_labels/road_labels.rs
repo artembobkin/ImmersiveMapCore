@@ -1,11 +1,11 @@
 // Copyright (c) 2025-2026 Artem Bobkin.
 // SPDX-License-Identifier: MIT
 
-//! The tile's road names laid out along their roads (the Swift
-//! `TileRoadLabelsBuilder`): the pieces of one name in one style are
-//! chained end to end into the longest paths they make, each path's name
-//! laid out once on its baseline, and its glyphs repeated for every anchor
-//! the path has room for.
+//! The tile's names along its lines, the streets' and the rivers', laid out
+//! along them (the Swift `TileRoadLabelsBuilder`): the pieces of one name in
+//! one style are chained end to end into the longest paths they make, each
+//! path's name laid out once on its baseline, and its glyphs repeated for
+//! every anchor the path has room for.
 
 use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap};
@@ -13,7 +13,8 @@ use std::collections::{BTreeSet, HashMap};
 use map_style::style::LabelTextStyle;
 use text_layout::{LabelLayoutRequest, LabelVertex, TextLayout};
 
-use super::{IndexRange, RoadLabelAnchor, RoadLabels, RoadPathLabel, RoadPathRange};
+use super::text_labels::{RunIdentity, RunIdentityBits};
+use super::{IndexRange, RoadLabelAnchor, RoadLabelStyleRun, RoadLabels, RoadPathLabel, RoadPathRange};
 use crate::coordinate_space::{TILE_EXTENT, TILE_EXTENT_F64};
 use crate::labels::ParsedRoadTextLabel;
 
@@ -25,63 +26,83 @@ const TILE_SCREEN_POINT_SIZE: f32 = 256.0;
 const MAX_ANCHORS_PER_PATH: usize = 7;
 
 pub fn build(layout: &TextLayout, labels: &[ParsedRoadTextLabel]) -> RoadLabels {
-    let merged = merge(labels);
+    let runs = runs_by_look(merge(labels));
     let mut out = RoadLabels::default();
-    out.path_inputs.reserve(merged.len() * 4);
+    out.path_inputs.reserve(labels.len() * 4);
     let mut tile_glyph_index = 0usize;
     let tile_units_per_point = TILE_EXTENT / TILE_SCREEN_POINT_SIZE;
-    for label in &merged {
-        let start = out.path_inputs.len();
-        out.path_inputs.extend(label.path.iter().map(|p| [(p[0] as f64 / TILE_EXTENT_F64) as f32, (p[1] as f64 / TILE_EXTENT_F64) as f32]));
-        let count = out.path_inputs.len() - start;
-        if count == 0 {
-            continue;
-        }
-        let label_index = out.path_labels.len();
-        out.path_labels.push(RoadPathLabel { text: label.text.clone(), key: label.key });
-        out.path_ranges.push(RoadPathRange { start, count, label_index });
-        // Every road glyph of a tile draws in one call with one atlas, the
-        // first label's weight: a glyph laid out against the other atlas
-        // would sample the wrong region. The size stays each label's own.
-        let style = *out.label_style.get_or_insert(label.style);
-        debug_assert!(label.style.weight == style.weight, "Road labels in one tile must share a font weight: the tile binds a single atlas texture per draw.");
-        let metrics = layout.label_vertices(&label.text, &LabelLayoutRequest::new(0, label.style.size_points, style.weight).normalize_y(false));
-        out.sizes.push([metrics.width, metrics.height]);
-
-        // What the road is lined with is the units of the name, not its
-        // glyph quads: a letter with its marks, or a whole word of a script
-        // that joins its letters, is placed and turned as one piece
-        // (`ShapedGlyph::unit`). A unit's bounds are those of its quads together.
-        let glyph_start = out.glyph_bounds.len();
-        let units = metrics.unit_vertex_ranges();
-        let glyph_count = units.len();
-        for unit in &units {
-            let (mut min_x, mut max_x, mut min_y, mut max_y) = (f32::MAX, -f32::MAX, f32::MAX, -f32::MAX);
-            for v in &metrics.vertices[unit.clone()] {
-                min_x = min_x.min(v.position[0]);
-                max_x = max_x.max(v.position[0]);
-                min_y = min_y.min(v.position[1]);
-                max_y = max_y.max(v.position[1]);
+    for run in &runs {
+        let run_vertex_start = out.local_glyph_vertices.len();
+        for label in run {
+            let start = out.path_inputs.len();
+            out.path_inputs.extend(label.path.iter().map(|p| [(p[0] as f64 / TILE_EXTENT_F64) as f32, (p[1] as f64 / TILE_EXTENT_F64) as f32]));
+            let count = out.path_inputs.len() - start;
+            if count == 0 {
+                continue;
             }
-            out.glyph_bounds.push([min_x, max_x, min_y, max_y]);
-        }
-        out.glyph_bound_ranges.push(IndexRange { start: glyph_start, count: glyph_count });
+            let label_index = out.path_labels.len();
+            out.path_labels.push(RoadPathLabel { text: label.text.clone(), key: label.key });
+            out.path_ranges.push(RoadPathRange { start, count, label_index });
+            let metrics = layout.label_vertices(&label.text, &LabelLayoutRequest::new(0, label.style.size_points, label.style.weight).normalize_y(false));
+            out.sizes.push([metrics.width, metrics.height]);
 
-        let anchor_start = out.anchors.len();
-        if glyph_count > 0 && count > 1 {
-            let anchors = build_anchors(&label.path, metrics.width * tile_units_per_point, REPEAT_DISTANCE_POINTS * tile_units_per_point, label_index);
-            for anchor in anchors {
-                out.anchors.push(anchor);
-                for (glyph, unit) in units.iter().enumerate() {
-                    let index = (tile_glyph_index + glyph) as i32;
-                    out.local_glyph_vertices.extend(metrics.vertices[unit.clone()].iter().map(|v| LabelVertex { label_index: index, ..*v }));
+            // What the road is lined with is the units of the name, not its
+            // glyph quads: a letter with its marks, or a whole word of a script
+            // that joins its letters, is placed and turned as one piece
+            // (`ShapedGlyph::unit`). A unit's bounds are those of its quads together.
+            let glyph_start = out.glyph_bounds.len();
+            let units = metrics.unit_vertex_ranges();
+            let glyph_count = units.len();
+            for unit in &units {
+                let (mut min_x, mut max_x, mut min_y, mut max_y) = (f32::MAX, -f32::MAX, f32::MAX, -f32::MAX);
+                for v in &metrics.vertices[unit.clone()] {
+                    min_x = min_x.min(v.position[0]);
+                    max_x = max_x.max(v.position[0]);
+                    min_y = min_y.min(v.position[1]);
+                    max_y = max_y.max(v.position[1]);
                 }
-                tile_glyph_index += glyph_count;
+                out.glyph_bounds.push([min_x, max_x, min_y, max_y]);
             }
+            out.glyph_bound_ranges.push(IndexRange { start: glyph_start, count: glyph_count });
+
+            let anchor_start = out.anchors.len();
+            if glyph_count > 0 && count > 1 {
+                let anchors = build_anchors(&label.path, metrics.width * tile_units_per_point, REPEAT_DISTANCE_POINTS * tile_units_per_point, label_index);
+                for anchor in anchors {
+                    out.anchors.push(anchor);
+                    for (glyph, unit) in units.iter().enumerate() {
+                        let index = (tile_glyph_index + glyph) as i32;
+                        out.local_glyph_vertices.extend(metrics.vertices[unit.clone()].iter().map(|v| LabelVertex { label_index: index, ..*v }));
+                    }
+                    tile_glyph_index += glyph_count;
+                }
+            }
+            out.anchor_ranges.push(IndexRange { start: anchor_start, count: out.anchors.len() - anchor_start });
         }
-        out.anchor_ranges.push(IndexRange { start: anchor_start, count: out.anchors.len() - anchor_start });
+        let vertex_count = out.local_glyph_vertices.len() - run_vertex_start;
+        if let (Some(first), true) = (run.first(), vertex_count > 0) {
+            out.style_runs.push(RoadLabelStyleRun { style: first.style, vertex_count });
+        }
     }
     out
+}
+
+/// The labels gathered by their look, each gathering drawn at once: in the
+/// order the looks first come, and inside one in the labels' own. The
+/// style's key is the line's and no part of the look here, so the streets
+/// of every class are one draw.
+fn runs_by_look(labels: Vec<Merged>) -> Vec<Vec<Merged>> {
+    let mut run_of: HashMap<RunIdentityBits, usize> = HashMap::new();
+    let mut runs: Vec<Vec<Merged>> = Vec::new();
+    for label in labels {
+        let look = RunIdentity::new(&LabelTextStyle { key: 0, ..label.style }).bits();
+        let index = *run_of.entry(look).or_insert_with(|| {
+            runs.push(Vec::new());
+            runs.len() - 1
+        });
+        runs[index].push(label);
+    }
+    runs
 }
 
 /// Where a name stands along its path: one anchor in the middle of a path
@@ -399,9 +420,42 @@ mod tests {
         assert_eq!(built.local_glyph_vertices.len(), placed * 6);
         let indices: Vec<i32> = built.local_glyph_vertices.chunks(6).map(|q| q[0].label_index).collect();
         assert_eq!(indices, (0..placed as i32).collect::<Vec<_>>());
-        assert_eq!(built.label_style.unwrap().size_points, 12.0);
+        assert_eq!(built.style_runs, vec![RoadLabelStyleRun { style: style(), vertex_count: placed * 6 }]);
         // Laid out on the baseline: a glyph's box is about it, not moved to zero.
         let width = built.sizes[0][0];
         assert!(width > 20.0 && width < 60.0, "{width}");
+    }
+
+    #[test]
+    fn names_of_one_look_are_one_run_whatever_their_key_and_size() {
+        let mut avenue = road("Noviy", &[[0, 100], [4000, 100]]);
+        avenue.text_style.key = 41;
+        // The halo is as wide in points, which is how it is drawn.
+        avenue.text_style.size_points = 24.0;
+        avenue.text_style.halo_em = 0.075;
+        let built = build(&text_layout::bundled(), &[road("Arbat", &[[0, 2000], [4000, 2000]]), avenue]);
+        assert_eq!(built.path_labels.len(), 2);
+        assert_eq!(built.style_runs.len(), 1);
+        assert_eq!(built.style_runs[0].vertex_count, built.local_glyph_vertices.len());
+    }
+
+    #[test]
+    fn two_looks_are_two_runs_that_sum_to_the_vertices() {
+        let layout = text_layout::bundled();
+        let mut river = road("Moskva", &[[0, 3000], [4000, 3000]]);
+        river.text_style.weight = LabelFontWeight::Thin;
+        let mut soft = road("Neglinka", &[[0, 1000], [4000, 1000]]);
+        soft.text_style.halo_softness = 0.5;
+        // By text the river comes between the streets, and its run after both.
+        let built = build(&layout, &[road("Arbat", &[[0, 2000], [4000, 2000]]), river.clone(), road("Tverskaya", &[[0, 100], [4000, 100]])]);
+        assert_eq!(built.path_labels.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(), vec!["Arbat", "Tverskaya", "Moskva"]);
+        assert_eq!(built.style_runs.iter().map(|r| r.style).collect::<Vec<_>>(), vec![style(), river.text_style]);
+        let vertices_of = |label: usize| built.anchor_ranges[label].count * built.glyph_bound_ranges[label].count * 6;
+        assert_eq!(built.style_runs.iter().map(|r| r.vertex_count).collect::<Vec<_>>(), vec![vertices_of(0) + vertices_of(1), vertices_of(2)]);
+        assert_eq!(built.style_runs.iter().map(|r| r.vertex_count).sum::<usize>(), built.local_glyph_vertices.len());
+        let indices: Vec<i32> = built.local_glyph_vertices.chunks(6).map(|q| q[0].label_index).collect();
+        assert_eq!(indices, (0..indices.len() as i32).collect::<Vec<_>>(), "the glyph indices run on over the runs");
+        assert_eq!(build(&layout, &[road("Arbat", &[[0, 2000], [4000, 2000]]), soft]).style_runs.len(), 2, "the halo's softness is part of the look");
+        assert!(build(&layout, &[]).style_runs.is_empty());
     }
 }
