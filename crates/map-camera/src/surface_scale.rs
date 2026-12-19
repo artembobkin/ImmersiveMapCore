@@ -6,6 +6,12 @@
 
 use crate::presentation::geometry_transition;
 
+/// The world doubles at integer levels. Scale the eye by the remaining
+/// fraction so the relative magnification per zoom step stays constant.
+pub fn eye_distance_in_render_units(zoom: f64) -> f64 {
+    (zoom.floor() - zoom).exp2()
+}
+
 /// Local scale of the render surface at the view centre relative to
 /// normalized Mercator: the sphere compresses the world by `cos(latitude)`,
 /// the plane does not, and through the transition the unroll gives

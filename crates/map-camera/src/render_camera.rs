@@ -6,7 +6,7 @@
 //!
 //! The render world is centred on the point the camera looks at (the
 //! origin), the map lies in the z = 0 plane (the globe's sphere touches it at
-//! the origin), and the eye sits on the arm `1 - 0.5 frac(zoom)` units long,
+//! the origin), and the eye sits on the arm `2^-frac(zoom)` units long,
 //! times the globe proximity, tilted by the pitch about x and turned by the
 //! bearing about z.
 
@@ -68,8 +68,7 @@ impl RenderCamera {
     /// view centre's surface scale, and the phase carries that factor
     /// through the morph.
     pub fn pose(state: &CameraState, transition: f64) -> ([f64; 3], [f64; 3]) {
-        let z_remains = state.zoom % 1.0;
-        let distance = (1.0 - z_remains * 0.5) * proximity_distance_factor(state.latitude(), transition, state.zoom);
+        let distance = crate::surface_scale::eye_distance_in_render_units(state.zoom) * proximity_distance_factor(state.latitude(), transition, state.zoom);
         // The pitch about x first, then the yaw about z, applied to the
         // camera position (0, 0, distance) and the up (0, 1, 0).
         let (sin_pitch, cos_pitch) = (state.pitch.sin(), state.pitch.cos());

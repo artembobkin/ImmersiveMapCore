@@ -144,7 +144,7 @@ pub struct ZoomAnchorInput {
 }
 
 fn normalized_world_units_per_point(zoom: f64, transition: f64, latitude: f64, viewport_height: f64, globe_radius_scale: f64) -> f64 {
-    let camera_distance = 1.0 - 0.5 * (zoom % 1.0);
+    let camera_distance = crate::surface_scale::eye_distance_in_render_units(zoom);
     let render_map_size = 2.0 * PI * globe_radius_scale * 2f64.powf(zoom.floor());
     (2.0 * camera_distance * proximity_distance_factor(latitude, transition, zoom) * (PI / 8.0).tan()) / (viewport_height * render_map_size * surface_scale(latitude, transition))
 }

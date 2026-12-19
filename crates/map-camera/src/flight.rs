@@ -10,6 +10,7 @@ use std::f64::consts::PI;
 use map_geo::projection::{latitude_from_normalized_world_y, longitude_from_normalized_world_x, world_mercator, wrap_normalized_world_x};
 
 use crate::state::CameraState;
+use crate::flight_spline::FlightSpline;
 
 const DELTA_EPSILON: f64 = 1e-9;
 const GREAT_CIRCLE_ANGLE_EPSILON: f64 = 1e-6;
@@ -203,8 +204,9 @@ pub struct FlightStep {
 }
 
 /// Holds one active flight and produces the camera state of a frame time, in seconds.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct CameraFlightAnimator {
+    spline: Option<FlightSpline>,
     flight: Option<Flight>,
 }
 
@@ -215,6 +217,7 @@ impl CameraFlightAnimator {
 
     /// Starts a flight. False, with no flight left, when the two states do not differ.
     pub fn start(&mut self, start: CameraState, target: CameraState, duration: f64, route: FlightRoute, altitude: FlightAltitude, current_time: f64) -> bool {
+        self.spline = None;
         if !has_meaningful_delta(&start, &target) {
             self.flight = None;
             return false;
@@ -229,11 +232,29 @@ impl CameraFlightAnimator {
         true
     }
 
+    /// One Mercator flight through intermediate states at elapsed seconds.
+    /// A closed route still flies. Empty input gives a direct flight.
+    pub fn start_passing_through(&mut self, start: CameraState, target: CameraState, duration: f64, waypoints: &[(f64, CameraState)], current_time: f64) -> bool {
+        let Some(spline) = FlightSpline::new(start, target, duration, waypoints) else {
+            return self.start(start, target, duration, FlightRoute::MercatorShortestPath, FlightAltitude::Direct, current_time);
+        };
+        self.spline = Some(spline);
+        self.flight = Some(Flight { start, target, duration: duration.max(MINIMUM_DURATION), route: FlightRoute::MercatorShortestPath, overview: None, start_time: current_time });
+        true
+    }
+
     /// The flight's state at a time, `None` with no flight. The step that reaches the target ends the flight.
     pub fn advance(&mut self, current_time: f64) -> Option<FlightStep> {
         let flight = self.flight?;
         let raw = if flight.duration > 0.0 { (current_time - flight.start_time) / flight.duration } else { 1.0 };
         let clamped = raw.max(0.0).min(1.0);
+        if let Some(spline) = &self.spline {
+            if clamped >= 1.0 {
+                self.cancel();
+                return Some(FlightStep { camera_state: flight.target, did_finish: true });
+            }
+            return Some(FlightStep { camera_state: spline.state_at(current_time - flight.start_time), did_finish: false });
+        }
         let eased = ease_in_out_cubic(clamped);
         // The profile couples pan and zoom: near the ground the centre barely
         // moves, the camera covers most of the distance at the apex.
@@ -255,6 +276,7 @@ impl CameraFlightAnimator {
     }
 
     pub fn cancel(&mut self) {
+        self.spline = None;
         self.flight = None;
     }
 }

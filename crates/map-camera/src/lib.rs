@@ -27,6 +27,7 @@ mod test_support;
 pub mod bounds;
 pub mod controller;
 pub mod flight;
+mod flight_spline;
 pub mod follow;
 pub mod pan_inertia;
 pub mod presentation;

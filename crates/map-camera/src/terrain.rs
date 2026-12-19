@@ -39,7 +39,7 @@ pub fn forward(bearing: f64) -> [f64; 2] {
 
 /// The eye's distance from the point it looks at, in metres.
 pub fn eye_distance_metres(zoom: f64, latitude: f64, globe_radius_scale: f64) -> f64 {
-    let distance_units = 1.0 - (zoom % 1.0) * 0.5;
+    let distance_units = crate::surface_scale::eye_distance_in_render_units(zoom);
     let render_map_size = 2.0 * std::f64::consts::PI * globe_radius_scale * 2f64.powf(zoom.floor());
     distance_units / world_units_per_meter(latitude, render_map_size)
 }
