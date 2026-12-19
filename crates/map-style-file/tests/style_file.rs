@@ -336,6 +336,21 @@ fn the_night_is_a_style_file() {
     assert_eq!(parted, ["mapStyle", "scene"]);
 }
 
+/// The models are lit by day in the day's file and dark in the night's, by
+/// one table of lights: the two part in the darkness alone.
+#[test]
+fn the_day_and_the_night_light_the_models_by_one_table() {
+    let night: Value = serde_json::from_str(map_style_file::presets::NIGHT_SETTINGS).expect("night.json");
+    let mut expected = day()["scene"]["modelLighting"].clone();
+    assert_eq!(expected["darkness"], json!(0));
+    assert_eq!(expected["lights"].as_array().unwrap().len(), 18);
+    expected["darkness"] = json!(1);
+    assert_eq!(night["scene"]["modelLighting"], expected);
+
+    let problems = problems_of(day_with("scene.modelLighting.darkness", json!(1.5)));
+    assert_eq!(problems, ["scene.modelLighting.darkness: 1.5 is out of its range 0…1"]);
+}
+
 /// A look and the data it draws are one file: the overview's archive is
 /// carried as an asset the settings name, and a file that names an asset
 /// it does not carry is refused.

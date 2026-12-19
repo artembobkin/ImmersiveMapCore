@@ -1673,6 +1673,9 @@ message SceneSettings {
   optional ExtrusionSettings extrusion = 11;
   // The trees of the woods and the parks (`TreeSettings`).
   optional TreeSettings trees = 12;
+  // How the models of a model archive look in the evening and at night
+  // (`ModelLightingSettings`).
+  optional ModelLightingSettings model_lighting = 13;
 }
 
 message SpaceSettings {
@@ -2034,6 +2037,58 @@ message ExtrusionSettings {
   // the ground to their height, the models of a model archive come up out of
   // it whole, from `ModelArchiveSettings.minimumZoom`.
   optional double rise_seconds = 2 [(range) = { min: 0 }];
+}
+
+// The evening and the night of the models of a model archive
+// (`ModelArchiveSettings`): their walls darken evenly with `darkness`, and
+// the lights in their windows and signs switch on and off at thresholds of
+// it. Only those models: the extruded buildings, the ground, the roads and
+// an app's own scene models take the colours of the style and do not follow
+// it. Everything here is read by the frame, so nothing is loaded or prepared
+// again when it changes.
+message ModelLightingSettings {
+  // How dark it is, 0 for the day and 1 for the night. The evening is about
+  // 0.4. 0 in the day's file and 1 in the night's. An app may set its own
+  // value over the file's while the map runs, as often as every frame: the
+  // app's value then holds, through a change of the style too, until the app
+  // gives the darkness back to the style.
+  optional double darkness = 1 [(range) = { min: 0, max: 1 }];
+  // What a model's colour is multiplied by at `darkness` 1, RGB in 0...1. At
+  // 0 the colour is the texture's own, and between the two the factor runs
+  // evenly. A window that is lit does not take it.
+  optional RgbCurve night_tint = 2;
+  // The lights a model's texture names, the first for the code 0. A texel
+  // carries its code in the alpha of the texture: `10 * code + 5` of 255, and
+  // 240 to 255 for a texel that never lights. A code with no row here never
+  // lights either. At most 24 rows have a code, a row past them is not read.
+  optional ModelLightList lights = 3;
+}
+
+message ModelLightList {
+  repeated ModelLight items = 1;
+}
+
+// A light of the models' windows or signs. It burns at its full brightness
+// from `on` to `off`, with no fade at either end, and neither a shadow nor
+// `ModelLightingSettings.night_tint` darkens it. The ground fog veils it.
+message ModelLight {
+  // The darkness the light switches on at, itself included.
+  optional double on = 1 [(range) = { min: 0, max: 1 }];
+  // The darkness the light switches off at, itself included. Null for a
+  // light that burns to the end of the night.
+  oneof off {
+    option (nullable) = true;
+    google.protobuf.NullValue off_null = 2;
+    double off_value = 3 [(range) = { min: 0, max: 1 }];
+  }
+  // The light's colour. Null for the texture's own colour, as a sign has.
+  oneof color {
+    option (nullable) = true;
+    google.protobuf.NullValue color_null = 4;
+    Rgb color_value = 5;
+  }
+  // What the light's colour is multiplied by.
+  optional double brightness = 6 [(range) = { min: 0 }];
 }
 
 // The trees that stand on the woods and the parks of the flat map. Which

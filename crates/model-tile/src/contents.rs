@@ -114,6 +114,14 @@
 //! (no sRGB decode). Mip level 0 first: all layers of a level, layer 0
 //! first, then the next level. A level of `w` by `h` pixels takes
 //! `ceil(w / edge) * ceil(h / edge) * 16` bytes per layer.
+//!
+//! The alpha of a texel is the code of its light, read from mip level 0
+//! with no filter: `10 * code + 5` of 255 for a window or a sign that burns
+//! by the row `code` of the map's lights (0 to 23), and 240 to 255 for a
+//! texel that never does, a wall or a roof, which is every texel of a tile
+//! baked before the lights. The ten units a code has are for what the ASTC
+//! compression loses. The code of a texel is
+//! `floor(alpha * 255 / 10)`.
 
 use std::ops::Range;
 

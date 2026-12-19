@@ -49,6 +49,24 @@ struct ModelTileDraw {
 @group(2) @binding(0) var baseColorTextures: texture_2d_array<f32>;
 @group(2) @binding(1) var baseColorSampler: sampler;
 
+// How dark it is and which lights burn. The host works the lights out once a
+// frame, so the shader only looks its texel's code up. A texel names its
+// light by the alpha of the texture, `10 * code + 5` of 255, and 240 and up
+// never lights, which every tile baked before the lights is.
+const kModelTileLightCount: u32 = 24u;
+
+struct ModelTileLighting {
+    // xyz: what a wall's colour is multiplied by, 1 by day. w: above zero
+    // when any light burns, so by day no texel's code is read.
+    wall: vec4f,
+    // Per code, w: 0 for a light that does not burn, 1 for one in the colour
+    // of xyz, 2 for one in the texture's own colour multiplied by xyz.
+    lights: array<vec4f, 24>,
+}
+
+// The fragment's alone: the casters have no group 3.
+@group(3) @binding(0) var<uniform> modelTileLighting: ModelTileLighting;
+
 // The 16-byte vertex of a model tile, read through the formats WebGPU has:
 // the position as three of four unsigned normalized shorts (the fourth the
 // texture's u), the texture coordinate as the middle two of the four from
@@ -67,6 +85,10 @@ struct ModelTileVertexOut {
     @location(1) worldNormal: vec3f,
     @location(2) uv: vec2f,
     @location(3) @interpolate(flat) layer: u32,
+    // The same coordinate inside the triangle, for the light's code: at an
+    // edge of a triangle `uv` is taken at the pixel's centre, past the edge,
+    // where another code may lie, and a code has no blend to soften it.
+    @location(4) @interpolate(perspective, centroid) lightUV: vec2f,
     @builtin(clip_distances) groundClip: array<f32, 1>, // clip-distances
 }
 
@@ -75,6 +97,7 @@ struct ModelTileFragmentIn {
     @location(1) worldNormal: vec3f,
     @location(2) uv: vec2f,
     @location(3) @interpolate(flat) layer: u32,
+    @location(4) @interpolate(perspective, centroid) lightUV: vec2f,
 }
 
 @vertex
@@ -90,6 +113,7 @@ fn modelTileVertex(in: ModelTileVertexIn, @builtin(instance_index) drawIndex: u3
     out.worldNormal = vec3f(in.normalXY, in.normalZ);
     // V down: the origin is the top left of the image, as WebGPU samples.
     out.uv = in.shortsFromFour.yz;
+    out.lightUV = out.uv;
     out.layer = in.layer;
     out.groundClip[0] = select(1.0, worldPosition.z, kModelTileClipsBelowGround); // clip-distances
     return out;
@@ -104,16 +128,38 @@ fn modelTileShadowVertex(@location(0) position: vec4f, @builtin(instance_index) 
     return vec4f(clip.xy, clamp(clip.z, 0.0, clip.w), clip.w);
 }
 
+// The light a texel names, unlit for none. The code is read from the finest
+// mip level with no filter: a blend of two codes is a third one, so a
+// filtered read would light the windows of a far model in strange colours.
+fn modelTileLight(uv: vec2f, layer: u32) -> vec4f {
+    let size = vec2f(textureDimensions(baseColorTextures));
+    let texel = vec2u(clamp(uv * size, vec2f(0.0), size - 1.0));
+    let alpha = textureLoad(baseColorTextures, texel, layer, 0).a;
+    let code = u32(floor(alpha * 255.0 / 10.0));
+    if (code >= kModelTileLightCount) { return vec4f(0.0); }
+    return modelTileLighting.lights[code];
+}
+
 // No analytic lighting, matching the building extrusion and the scene
 // models: the texture's colour darkens only where the shadow map says the
 // sun is occluded. The channel values are sampled raw, with no sRGB decode,
 // as every model texture is.
+//
+// Toward the night the walls darken by the frame's factor, and a texel whose
+// light burns shows the light in its place, darkened by neither the shadow
+// nor the night. The fog veils both.
 @fragment
 fn modelTileFragment(in: ModelTileFragmentIn) -> @location(0) vec4f {
     // Sampled before the discard, in uniform control flow.
     let base = textureSample(baseColorTextures, baseColorSampler, in.uv, in.layer);
     if (kModelTileClipsBelowGround && in.worldPosition.z < 0.0) { discard; } // no-clip-distances
     let shadowFactor = sampleShadowFactor(shadow, shadowMap, shadowSampler, in.worldPosition, normalize(in.worldNormal));
-    let lit = base.rgb * shadowColorMultiplier(shadow, shadowFactor);
-    return vec4f(applyGroundFog(lit, in.worldPosition, buildingFog), 1.0);
+    var color = base.rgb * shadowColorMultiplier(shadow, shadowFactor) * modelTileLighting.wall.xyz;
+    if (modelTileLighting.wall.w > 0.0) {
+        let light = modelTileLight(in.lightUV, in.layer);
+        if (light.w > 0.0) {
+            color = select(light.xyz, base.rgb * light.xyz, light.w > 1.5);
+        }
+    }
+    return vec4f(applyGroundFog(color, in.worldPosition, buildingFog), 1.0);
 }
