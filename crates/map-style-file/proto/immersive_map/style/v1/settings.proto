@@ -2037,6 +2037,15 @@ message ExtrusionSettings {
   // the ground to their height, the models of a model archive come up out of
   // it whole, from `ModelArchiveSettings.minimumZoom`.
   optional double rise_seconds = 2 [(range) = { min: 0 }];
+  // How many zooms coarser the buildings' tiles are for each doubling of
+  // their distance from the camera's eye, counted from the camera's zoom at
+  // the point it looks at. 1, as in the day's file, keeps the detail the
+  // same size on the screen. More drops it sooner, where far buildings
+  // shimmer or cost too much, less keeps it farther, and 0 leaves the zooms
+  // of the map's rings. The rings bound it: no tile is finer than theirs,
+  // and none is coarser than the zoom the buildings begin to stand at
+  // (`buildingsMinimumZoom`). Applies live.
+  optional double buildings_distance_zoom_drop = 3 [(range) = { min: 0, max: 8 }];
 }
 
 // The evening and the night of the models of a model archive
@@ -2492,8 +2501,16 @@ message ModelArchiveSettings {
   // (`ExtrusionSettings.riseSeconds`). There are no model tiles under zoom
   // 13. 13 in the day's file, the buildings' zoom. Applies live.
   optional double minimum_zoom = 7 [(range) = { min: 0, max: 24 }];
+  // How many zooms coarser the models' tiles are for each doubling of their
+  // distance from the camera's eye, counted from the camera's zoom at the
+  // point it looks at. 1, as in the day's file, keeps the detail the same
+  // size on the screen. More drops it sooner, where far models shimmer or
+  // cost too much, less keeps it farther, and 0 leaves the zooms of the
+  // map's rings. The rings bound it: no tile is finer than theirs. The
+  // coarsest is zoom 13. Applies live.
+  optional double distance_zoom_drop = 13 [(range) = { min: 0, max: 8 }];
   // medium_detail_zoom, high_detail_zoom, detail_switch_margin: the rings
-  // choose a tile's zoom.
+  // and the distance choose a tile's zoom.
   reserved 8, 9, 10;
 }
 
