@@ -1231,7 +1231,7 @@ message GroundFlatteningSettings {
     double from_tile_zoom_value = 3 [(range) = { min: 0, max: 24 }];
   }
   // The grid a flattened tile's triangles keep to, cells a side: no triangle
-  // crosses a cell. More cells, more triangles. Clamped to `1...256`. With
+  // crosses a cell. More cells, more triangles. Clamped to `1...512`. With
   // the ground relief on, the relief is as fine as the grid: a cell of a
   // coarse tile covers far more ground than a cell of a deep one, so
   // `gridByTileZoom` gives the coarse zooms more cells.
@@ -1251,7 +1251,9 @@ message GroundFlatteningSettings {
   // (`GroundReliefSettings.displacementMaximumZoom`) from zoom 12 on, every
   // second height at 11, every fourth at 10, which the eye does not tell
   // apart from the near ring's 53 m, the slopes' shading being per pixel and
-  // finer. A finer displacement wants these raised with it.
+  // finer. A finer displacement wants these raised with it, up to 512 cells,
+  // a vertex per height of the terrain of the tile's own zoom, some 520
+  // thousand triangles a tile. Clamped as `grid` is.
   optional NumberMap grid_by_tile_zoom = 5;
 }
 

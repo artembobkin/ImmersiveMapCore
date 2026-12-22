@@ -40,7 +40,11 @@ pub struct TileParseOptions {
 }
 
 impl TileParseOptions {
-    pub const GROUND_FLATTENING_GRID_RANGE: std::ops::RangeInclusive<i32> = 1..=256;
+    /// The cells a side a flattened tile's grid may have. The ceiling is the
+    /// heights a terrain tile has a side, 512: a tile raised by the terrain
+    /// of its own zoom then has a vertex per height, and more cells would
+    /// show nothing new.
+    pub const GROUND_FLATTENING_GRID_RANGE: std::ops::RangeInclusive<i32> = 1..=512;
 
     #[allow(clippy::too_many_arguments)]
     pub fn new(
@@ -105,5 +109,19 @@ impl TileParseOptions {
 
     pub fn flattens_ground(&self, tile_zoom: i32) -> bool {
         self.ground_flattening_from_tile_zoom.is_some_and(|from| tile_zoom >= from)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_grid_is_clamped_to_a_vertex_per_height_of_a_terrain_tile() {
+        let options = TileParseOptions::new(true, false, None, Some(10), 0, BTreeMap::from([(14, 512), (15, 1000)]), true, None, 0);
+        assert_eq!(options.ground_flattening_grid_for(12), 1);
+        assert_eq!(options.ground_flattening_grid_for(14), 512);
+        assert_eq!(options.ground_flattening_grid_for(15), 512);
+        assert_eq!(options.relief_subdivision_step(15), Some(8.0));
     }
 }
