@@ -127,14 +127,17 @@ impl CameraSettings {
     }
 }
 
-/// A pinch: the zoom the pinch's scale and velocity ask for. A velocity
-/// along the scale's direction boosts it, up to the limit.
+/// A pinch: the zoom the pinch's scale and velocity ask for. The scale is
+/// how many times further apart the fingers are, and the zoom is its
+/// logarithm, so with a factor of 1 the map grows as the fingers spread and
+/// the ground under them stays under them. A velocity along the scale's
+/// direction boosts it, up to the limit.
 pub fn pinch_zoom_delta(scale: f64, velocity: f64, settings: &CameraSettings) -> f64 {
-    let scale_delta = scale - 1.0;
     let (factor, velocity_factor, velocity_limit) = (settings.pinch_zoom_factor, settings.pinch_zoom_velocity_factor, settings.pinch_zoom_velocity_limit);
-    if ![scale_delta, velocity, factor, velocity_factor, velocity_limit].iter().all(|value| value.is_finite()) {
+    if ![scale, velocity, factor, velocity_factor, velocity_limit].iter().all(|value| value.is_finite()) || scale <= 0.0 {
         return 0.0;
     }
-    let aligned = if scale_delta == 0.0 || scale_delta * velocity <= 0.0 { 0.0 } else { velocity.abs().min(velocity_limit.max(0.0)) };
-    scale_delta * factor * (1.0 + aligned * velocity_factor.max(0.0))
+    let levels = scale.log2();
+    let aligned = if levels == 0.0 || levels * velocity <= 0.0 { 0.0 } else { velocity.abs().min(velocity_limit.max(0.0)) };
+    levels * factor * (1.0 + aligned * velocity_factor.max(0.0))
 }
