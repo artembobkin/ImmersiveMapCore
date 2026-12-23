@@ -35,6 +35,7 @@ impl ProtomapsBasemapDefaultMapStyle {
             anchor_zoom: 16,
             fallback_height: Self::BUILDING_FALLBACK_HEIGHT_METRES,
             edge_radius: features.building_edge_radius,
+            edge_detail_by_tile_zoom: features.building_edge_detail_by_tile_zoom.clone(),
             ..ExtrusionStyle::new(40, self.color(BasemapColor::Building))
         })
     }

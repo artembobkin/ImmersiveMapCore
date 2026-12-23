@@ -37,6 +37,36 @@ pub struct ParsedExtrudedMesh {
 /// lost to the vertex quantization.
 pub const MINIMUM_EDGE_RADIUS: f32 = 0.5;
 
+/// How much of the rounding a building is built with
+/// (`ExtrusionStyle::edge_detail_by_tile_zoom`), each step the one before
+/// and more: the triangles to a footprint edge are about 4, 7 and 10, where
+/// a sharp box has 2.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum EdgeDetail {
+    /// The band from the walls' top up to the roof's rim, drawn in. The
+    /// corners stay sharp down the walls.
+    Rim,
+    /// And a bevel down every corner, from the ground up.
+    Corners,
+    /// And the walls widening to the footprint's corners over the ground,
+    /// so the building stands on its footprint.
+    #[default]
+    Full,
+}
+
+impl EdgeDetail {
+    /// The detail a style's number names, `None` for the sharp box. A number
+    /// past the last step is the last step.
+    pub fn from_number(number: i32) -> Option<Self> {
+        match number {
+            ..=0 => None,
+            1 => Some(EdgeDetail::Rim),
+            2 => Some(EdgeDetail::Corners),
+            _ => Some(EdgeDetail::Full),
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn build(
     clipped_exterior: &[V2],
@@ -45,6 +75,7 @@ pub fn build(
     base_height: f32,
     top_height: f32,
     edge_radius: f32,
+    edge_detail: EdgeDetail,
     tile_extent: f32,
     quarter: Option<usize>,
 ) -> Option<ParsedExtrudedMesh> {
@@ -53,7 +84,7 @@ pub fn build(
     }
     let cut = cut_square(tile_extent, quarter);
     if edge_radius > 0.0
-        && let Some(rounded) = build_rounded(clipped_exterior, clipped_interiors, base_height, top_height, edge_radius, cut)
+        && let Some(rounded) = build_rounded(clipped_exterior, clipped_interiors, base_height, top_height, edge_radius, edge_detail, cut)
     {
         return Some(rounded);
     }
@@ -185,7 +216,9 @@ fn left_normal(d: V2) -> V3 {
     V3::new(-d.y, d.x, 0.0)
 }
 
-fn rounded_ring(points: Vec<V2>, radius: f32, cut: ClipSquare) -> RoundedRing {
+/// Without `bevels_corners` no wall draws back, and the roof's rim is drawn
+/// in all the same.
+fn rounded_ring(points: Vec<V2>, radius: f32, bevels_corners: bool, cut: ClipSquare) -> RoundedRing {
     let n = points.len();
     let is_wall: Vec<bool> = (0..n).map(|i| !is_boundary_edge(points[i], points[(i + 1) % n], cut)).collect();
     let lengths: Vec<f32> = (0..n).map(|i| (points[(i + 1) % n] - points[i]).length()).collect();
@@ -216,7 +249,7 @@ fn rounded_ring(points: Vec<V2>, radius: f32, cut: ClipSquare) -> RoundedRing {
         let cosine = incoming.dot(outgoing).clamp(-1.0, 1.0);
         let tan_half = ((1.0 - cosine) / (1.0 + cosine).max(1e-4)).sqrt();
         let back = (radius * tan_half).min(shortest / 3.0);
-        draw_back[i] = if back >= MINIMUM_EDGE_RADIUS * 0.5 { back } else { 0.0 };
+        draw_back[i] = if bevels_corners && back >= MINIMUM_EDGE_RADIUS * 0.5 { back } else { 0.0 };
         let miter = bisector * (1.0 / bisector_length);
         let cos_half = miter.dot(incoming_normal).max(0.25);
         let inset = (radius / cos_half).min(radius * 4.0).min(shortest / 2.0);
@@ -272,6 +305,7 @@ pub fn build_rounded(
     base_height: f32,
     top_height: f32,
     edge_radius: f32,
+    detail: EdgeDetail,
     cut: ClipSquare,
 ) -> Option<ParsedExtrudedMesh> {
     let exterior = ensure_winding(sanitize_ring(clipped_exterior), true);
@@ -302,11 +336,13 @@ pub fn build_rounded(
     }
     let mut all_rings = vec![exterior];
     all_rings.extend(interiors);
-    let rings: Vec<RoundedRing> = all_rings.into_iter().map(|r| rounded_ring(r, radius, cut)).collect();
+    let rings: Vec<RoundedRing> = all_rings.into_iter().map(|r| rounded_ring(r, radius, detail >= EdgeDetail::Corners, cut)).collect();
     let mut b = MeshBuilder::default();
     let up = V3::UP;
     let wall_top = top_height - radius;
-    let bevel_bottom = base_height + radius;
+    // Without the widening a corner's bevel runs down to the ground.
+    let widens = detail >= EdgeDetail::Full;
+    let bevel_bottom = if widens { base_height + radius } else { base_height };
     let roof_start = b.vertices.len() as u32;
     for ring in &rings {
         for p in &ring.roof_point {
@@ -337,11 +373,13 @@ pub fn build_rounded(
                     [incoming_normal, outgoing_normal, outgoing_normal, incoming_normal],
                     bevel_outward,
                 );
-                b.triangle_at(
-                    [at(point, base_height), at(to, bevel_bottom), at(from, bevel_bottom)],
-                    [bevel_outward, outgoing_normal, incoming_normal],
-                    (bevel_outward + up).normalized(),
-                );
+                if widens {
+                    b.triangle_at(
+                        [at(point, base_height), at(to, bevel_bottom), at(from, bevel_bottom)],
+                        [bevel_outward, outgoing_normal, incoming_normal],
+                        (bevel_outward + up).normalized(),
+                    );
+                }
                 let roof_point = ring.roof_point[i];
                 b.triangle_at([at(from, wall_top), at(to, wall_top), at(roof_point, top_height)], [incoming_normal, outgoing_normal, up], (bevel_outward + up).normalized());
             }
@@ -356,7 +394,7 @@ pub fn build_rounded(
             let start = point + direction * ring.draw_back[i];
             let end = ring.points[next] - direction * ring.draw_back[next];
             let footprint_end = ring.points[next];
-            if ring.draw_back[i] > 0.0 || ring.draw_back[next] > 0.0 {
+            if widens && (ring.draw_back[i] > 0.0 || ring.draw_back[next] > 0.0) {
                 b.quad([at(point, base_height), at(footprint_end, base_height), at(end, bevel_bottom), at(start, bevel_bottom)], [normal; 4], normal);
                 b.quad([at(start, bevel_bottom), at(end, bevel_bottom), at(end, wall_top), at(start, wall_top)], [normal; 4], normal);
             } else {
@@ -382,7 +420,7 @@ mod tests {
     #[test]
     fn a_box_has_a_lid_and_four_outward_walls() {
         let (ring, roof) = square(100.0, 200.0);
-        let mesh = build(&ring, &[], &roof, 0.0, 50.0, 0.0, 4096.0, None).unwrap();
+        let mesh = build(&ring, &[], &roof, 0.0, 50.0, 0.0, EdgeDetail::Full, 4096.0, None).unwrap();
         assert_eq!(mesh.indices.len(), 6 + 4 * 6);
         let centre = V3::new(150.0, 150.0, 25.0);
         for v in mesh.vertices.iter().filter(|v| v.normal.z == 0.0) {
@@ -393,14 +431,14 @@ mod tests {
     #[test]
     fn edges_on_the_tile_border_stand_no_wall() {
         let (ring, roof) = square(0.0, 200.0);
-        let mesh = build(&ring, &[], &roof, 0.0, 50.0, 0.0, 4096.0, None).unwrap();
+        let mesh = build(&ring, &[], &roof, 0.0, 50.0, 0.0, EdgeDetail::Full, 4096.0, None).unwrap();
         assert_eq!(mesh.indices.len(), 6 + 2 * 6);
     }
 
     #[test]
     fn a_rounded_box_keeps_its_triangles_outward() {
         let (ring, roof) = square(100.0, 300.0);
-        let mesh = build(&ring, &[], &roof, 0.0, 120.0, 10.0, 4096.0, None).unwrap();
+        let mesh = build(&ring, &[], &roof, 0.0, 120.0, 10.0, EdgeDetail::Full, 4096.0, None).unwrap();
         assert!(mesh.indices.len() > 6 + 4 * 6);
         let centre = V3::new(200.0, 200.0, 60.0);
         for t in mesh.indices.chunks(3) {
@@ -409,5 +447,24 @@ mod tests {
             let mid = (a + b + c) * (1.0 / 3.0);
             assert!(face.dot(mid - centre) >= -1e-3, "every triangle faces out of the material");
         }
+    }
+
+    /// A sharp box's square has 2 triangles of a lid and 2 to a wall. The
+    /// rim adds 2 to a wall, the corners 3 each, the foot 2 to a wall and 1
+    /// to a corner.
+    #[test]
+    fn each_step_of_the_detail_adds_its_triangles() {
+        let (ring, roof) = square(100.0, 300.0);
+        let triangles = |radius, detail| build(&ring, &[], &roof, 0.0, 120.0, radius, detail, 4096.0, None).unwrap().indices.len() / 3;
+        assert_eq!(triangles(0.0, EdgeDetail::Full), 2 + 4 * 2);
+        assert_eq!(triangles(10.0, EdgeDetail::Rim), 2 + 4 * 4);
+        assert_eq!(triangles(10.0, EdgeDetail::Corners), 2 + 4 * 7);
+        assert_eq!(triangles(10.0, EdgeDetail::Full), 2 + 4 * 10);
+    }
+
+    #[test]
+    fn a_number_names_a_step_of_the_detail() {
+        let steps: Vec<_> = [-1, 0, 1, 2, 3, 9].into_iter().map(EdgeDetail::from_number).collect();
+        assert_eq!(steps, [None, None, Some(EdgeDetail::Rim), Some(EdgeDetail::Corners), Some(EdgeDetail::Full), Some(EdgeDetail::Full)]);
     }
 }

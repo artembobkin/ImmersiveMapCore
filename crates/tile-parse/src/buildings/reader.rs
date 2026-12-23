@@ -15,7 +15,7 @@ use map_style::style::ExtrusionStyle;
 use mvt::geometry::Polygon;
 
 use super::candidate::{BuildingExtrusionCandidate, FootprintSignature};
-use super::mesh_builder::ParsedExtrudedMesh;
+use super::mesh_builder::{EdgeDetail, ParsedExtrudedMesh};
 use super::{DEEPEST_MERGED_ZOOM, mesh_builder, resolver};
 use crate::coordinate_space::{TILE_EXTENT, render_points};
 use crate::layer_geometry::LayerGeometry;
@@ -52,7 +52,9 @@ impl PartInfo {
 pub struct ExtrusionHeights {
     pub base: f32,
     pub top: f32,
+    /// Zero where the style rounds nothing at the tile's zoom.
     pub edge_radius: f32,
+    pub edge_detail: EdgeDetail,
 }
 
 /// A feature's extrusion, decided once for all of its polygons.
@@ -114,6 +116,7 @@ pub fn candidate(polygon: &Polygon, geometry: &ParsedGeometry, style_key: u8, ex
         base_height: h.base,
         top_height: h.top,
         edge_radius: h.edge_radius,
+        edge_detail: h.edge_detail,
         quarter,
         model_id: extrusion.model_id.clone(),
     })
@@ -132,7 +135,7 @@ pub fn extruded_meshes(candidates: &[BuildingExtrusionCandidate]) -> (Vec<Buildi
     };
     let mut meshes_by_style: BTreeMap<u8, Vec<ParsedExtrudedMesh>> = BTreeMap::new();
     for c in &resolved {
-        if let Some(mut mesh) = mesh_builder::build(&c.clipped_exterior, &c.clipped_interiors, &c.roof, c.base_height, c.top_height, c.edge_radius, TILE_EXTENT, c.quarter) {
+        if let Some(mut mesh) = mesh_builder::build(&c.clipped_exterior, &c.clipped_interiors, &c.roof, c.base_height, c.top_height, c.edge_radius, c.edge_detail, TILE_EXTENT, c.quarter) {
             mesh.model_id = c.model_id.clone();
             mesh.quarter = c.quarter;
             meshes_by_style.entry(c.style_key).or_default().push(mesh);
@@ -158,6 +161,25 @@ pub fn extrusion_heights(building: &BuildingExtrusion, tile_zoom: i32, style: &E
     let scaled_min = min_height * style.height_scale * zoom_scale;
     let base = scaled_min.min(scaled).max(0.0);
     let top = scaled.max(base);
-    let edge_radius = style.edge_radius.max(0.0) * style.height_scale * zoom_scale;
-    Some(ExtrusionHeights { base, top, edge_radius })
+    let detail = EdgeDetail::from_number(style.edge_detail_by_tile_zoom.get(&tile_zoom).copied().unwrap_or(0));
+    let edge_radius = if detail.is_some() { style.edge_radius.max(0.0) * style.height_scale * zoom_scale } else { 0.0 };
+    Some(ExtrusionHeights { base, top, edge_radius, edge_detail: detail.unwrap_or_default() })
+}
+
+#[cfg(test)]
+mod tests {
+    use map_style::style::ColorId;
+
+    use super::*;
+
+    #[test]
+    fn the_edges_are_rounded_at_the_zooms_the_style_names() {
+        let style = ExtrusionStyle { height_scale: 8.0, edge_radius: 1.5, edge_detail_by_tile_zoom: BTreeMap::from([(14, 0), (15, 1), (16, 3)]), ..ExtrusionStyle::new(1, ColorId::TRANSPARENT) };
+        let building = BuildingExtrusion { height_metres: Some(20.0), ..Default::default() };
+        let heights = |zoom| extrusion_heights(&building, zoom, &style).expect("heights");
+        assert_eq!(heights(13).edge_radius, 0.0, "a zoom left out");
+        assert_eq!(heights(14).edge_radius, 0.0, "a detail of 0");
+        assert_eq!((heights(15).edge_radius, heights(15).edge_detail), (6.0, EdgeDetail::Rim));
+        assert_eq!((heights(16).edge_radius, heights(16).edge_detail), (12.0, EdgeDetail::Full));
+    }
 }

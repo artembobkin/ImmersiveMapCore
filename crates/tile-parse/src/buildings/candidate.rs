@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use mvt::geometry::{Point, Polygon};
 
+use super::mesh_builder::EdgeDetail;
 use crate::geom::V2;
 use crate::parsed_polygon::ParsedPolygon;
 
@@ -88,6 +89,8 @@ pub struct BuildingExtrusionCandidate {
     pub top_height: f32,
     /// The radius its edges are rounded by, in tile units, zero for a sharp box.
     pub edge_radius: f32,
+    /// How much of the rounding it is built with.
+    pub edge_detail: EdgeDetail,
     /// The quarter of its tile the footprint was cut to, `None` for a tile kept whole.
     pub quarter: Option<usize>,
     /// The model that stands in for the building, `None` for none.

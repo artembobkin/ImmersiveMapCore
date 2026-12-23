@@ -1,6 +1,8 @@
 // Copyright (c) 2025-2026 Artem Bobkin.
 // SPDX-License-Identifier: MIT
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::style::{
@@ -641,6 +643,18 @@ pub struct FeatureStyles {
     /// boxes. Zero keeps the boxes. Baked into the prepared tiles, so a
     /// change re-parses them.
     pub building_edge_radius: f32,
+    /// The tile zooms an extruded building's edges are rounded at, and how
+    /// much of the rounding a tile of each zoom is built with
+    /// (`ExtrusionStyle::edge_detail_by_tile_zoom`). A building's tiles are
+    /// of zooms 13 to 16, the finest under the eye and a zoom coarser for
+    /// each doubling of the distance, so the rounding can be kept for the
+    /// near buildings, where it is seen, and left out of the far ones,
+    /// where it is most of their triangles. The detail of a zoom is 1, the
+    /// rim of the roof alone, 2, the rim and a bevel down every corner, or
+    /// 3, those and the walls widening to the footprint on the ground. A
+    /// zoom left out keeps the sharp boxes, and so does a detail of 0.
+    /// Baked into the prepared tiles, so a change re-parses them.
+    pub building_edge_detail_by_tile_zoom: BTreeMap<i32, i32>,
 }
 
 impl ProtomapsBasemapTheme {
@@ -752,6 +766,10 @@ impl ProtomapsBasemapTheme {
         out.push(if self.features.building_extrusion { 1.0 } else { 0.0 });
         out.push(if self.features.labels_stand_on_roofs { 1.0 } else { 0.0 });
         out.push(self.features.building_edge_radius);
+        // The count first, so no two tables read as one run of numbers.
+        let details = &self.features.building_edge_detail_by_tile_zoom;
+        out.push(details.len() as f32);
+        out.extend(details.iter().flat_map(|(&zoom, &detail)| [zoom as f32, detail as f32]));
         let labels = &self.labels;
         for appearance in
             [&labels.city, &labels.town, &labels.district, &labels.country, &labels.region, &labels.poi, &labels.water, &labels.road]

@@ -1,6 +1,8 @@
 // Copyright (c) 2025-2026 Artem Bobkin.
 // SPDX-License-Identifier: MIT
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::style::{
@@ -552,7 +554,7 @@ impl RoadStyle {
 /// A building: the footprint raised to the heights the schema reading
 /// states for it (`FeatureFacts::Building`). The footprint also draws as a
 /// ground fill in the same colour, whether or not it rises.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ExtrusionStyle {
     pub key: u8,
     /// The building's colour, a place in the style's palette (`Palette`).
@@ -571,13 +573,21 @@ pub struct ExtrusionStyle {
     /// building too small or too low for the radius takes a smaller one.
     /// Baked into the prepared tiles with the rest of the style.
     pub edge_radius: f32,
+    /// The tile zooms the edges are rounded at, and how much of the
+    /// rounding a tile of each zoom is built with: 1 is the rim of the roof
+    /// alone, 2 the rim and a bevel down every corner, 3 those and the
+    /// walls widening to the footprint on the ground. A zoom left out keeps
+    /// the sharp box, and so does a detail of 0. The far buildings come
+    /// from tiles of coarser zooms, so leaving those out spends the
+    /// rounding's triangles on the near buildings alone.
+    pub edge_detail_by_tile_zoom: BTreeMap<i32, i32>,
 }
 
 impl ExtrusionStyle {
     /// A building of a colour: a scale of one at zoom 16, flat without a
     /// height, sharp edges.
     pub const fn new(key: u8, color: ColorId) -> Self {
-        ExtrusionStyle { key, color, height_scale: 1.0, anchor_zoom: 16, fallback_height: 0.0, edge_radius: 0.0 }
+        ExtrusionStyle { key, color, height_scale: 1.0, anchor_zoom: 16, fallback_height: 0.0, edge_radius: 0.0, edge_detail_by_tile_zoom: BTreeMap::new() }
     }
 }
 
@@ -821,8 +831,9 @@ impl FeatureStyle {
     /// states for it (`FeatureFacts::Building`). `height_scale`,
     /// `anchor_zoom` and `fallback_height` say how metres become tile units
     /// and what a building without a height gets, `edge_radius` how round
-    /// its edges are, in metres. A feature the reading found to be no
-    /// building stays a flat fill.
+    /// its edges are, in metres, and `edge_detail_by_tile_zoom` at which
+    /// tile zooms they are rounded and how much. A feature the reading
+    /// found to be no building stays a flat fill.
     pub fn extruded_polygon(extrusion: ExtrusionStyle) -> FeatureStyle {
         FeatureStyle::Extrusion(extrusion)
     }

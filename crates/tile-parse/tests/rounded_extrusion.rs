@@ -5,7 +5,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use tile_parse::buildings::mesh_builder::{ParsedExtrudedMesh, build};
+use tile_parse::buildings::mesh_builder::{EdgeDetail, ParsedExtrudedMesh, build};
 use tile_parse::geom::{V2, V3};
 use tile_parse::parsed_polygon::ParsedPolygon;
 
@@ -22,8 +22,12 @@ fn ell() -> Vec<V2> {
 }
 
 fn mesh(exterior: &[V2], top: f32, radius: f32, quarter: Option<usize>) -> ParsedExtrudedMesh {
+    detailed_mesh(exterior, top, radius, EdgeDetail::Full, quarter)
+}
+
+fn detailed_mesh(exterior: &[V2], top: f32, radius: f32, detail: EdgeDetail, quarter: Option<usize>) -> ParsedExtrudedMesh {
     let roof = ParsedPolygon::new(exterior.to_vec(), vec![0, 1, 2, 0, 2, 3]);
-    build(exterior, &[], &roof, 0.0, top, radius, 4096.0, quarter).expect("a mesh")
+    build(exterior, &[], &roof, 0.0, top, radius, detail, 4096.0, quarter).expect("a mesh")
 }
 
 type PointKey = (u32, u32, u32);
@@ -53,8 +57,9 @@ fn every_face_of_a_rounded_block_faces_out() {
 
 #[test]
 fn a_rounded_building_is_closed_but_for_its_floor() {
-    for ring in [square(), ell()] {
-        let rounded = mesh(&ring, 80.0, 10.0, None);
+    let details = [EdgeDetail::Rim, EdgeDetail::Corners, EdgeDetail::Full];
+    for (ring, detail) in [square(), ell()].into_iter().flat_map(|ring| details.map(|detail| (ring.clone(), detail))) {
+        let rounded = detailed_mesh(&ring, 80.0, 10.0, detail, None);
         let mut uses: HashMap<(PointKey, PointKey), (usize, bool)> = HashMap::new();
         for t in rounded.indices.chunks(3) {
             let corners: Vec<V3> = t.iter().map(|&i| rounded.vertices[i as usize].position).collect();

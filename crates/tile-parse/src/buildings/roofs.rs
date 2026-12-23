@@ -247,6 +247,7 @@ mod tests {
             base_height: 0.0,
             top_height,
             edge_radius: 0.0,
+            edge_detail: Default::default(),
             quarter: None,
             model_id: None,
         }

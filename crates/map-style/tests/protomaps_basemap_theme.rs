@@ -26,12 +26,12 @@ fn the_fingerprints_are_the_engines() {
     let recoloured = day
         .with_layers(|layers| layers.water = [1.0, 0.0, 1.0, 1.0].into())
         .with_labels(|labels| labels.country.fill_color = [1.0, 0.0, 1.0].into());
-    assert_eq!(day.cache_fingerprint(), 2723194313);
-    assert_eq!(ProtomapsBasemapDefaultMapStyle::new(day.clone()).cache_fingerprint(), 2723194343);
-    assert_eq!(support::night_theme().cache_fingerprint(), 2723194313);
-    assert_eq!(day.with_road_metrics(|metrics| metrics.draws_casing = true).cache_fingerprint(), 1993040053);
-    assert_eq!(day.with_layers(|layers| layers.biomes.maximum_tile_zoom = -1).cache_fingerprint(), 3133320012);
-    assert_eq!(recoloured.cache_fingerprint(), 2723194313);
+    assert_eq!(day.cache_fingerprint(), 2142090931);
+    assert_eq!(ProtomapsBasemapDefaultMapStyle::new(day.clone()).cache_fingerprint(), 2142090961);
+    assert_eq!(support::night_theme().cache_fingerprint(), 2142090931);
+    assert_eq!(day.with_road_metrics(|metrics| metrics.draws_casing = true).cache_fingerprint(), 1036944434);
+    assert_eq!(day.with_layers(|layers| layers.biomes.maximum_tile_zoom = -1).cache_fingerprint(), 3381493121);
+    assert_eq!(recoloured.cache_fingerprint(), 2142090931);
     assert_eq!(ProtomapsBasemapDefaultMapStyle::new(day.clone()).palette().layout_fingerprint(), 1460335635);
 }
 
