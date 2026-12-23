@@ -1,8 +1,8 @@
 // Copyright (c) 2025-2026 Artem Bobkin.
 // SPDX-License-Identifier: MIT
 
-//! The globe's pan inertia: after a fling the globe keeps turning, its
-//! speed halving every half life until it drops under the stop speed. The
+//! The pan inertia: after a fling the map glides on, the globe and the flat
+//! map alike, its speed halving every half life until it drops under the stop speed. The
 //! web's `GlobeCameraPanInertia` (`ui/gestures/globe-camera-pan-inertia.ts`,
 //! the Swift `GlobeCameraPanInertia`), on the maths in `follow`. Velocities
 //! and translations are in points (the web's CSS pixels); the host pans by

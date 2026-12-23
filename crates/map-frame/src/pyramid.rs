@@ -23,7 +23,7 @@
 //! such order, so here each piece of ground is in one tile: a coarse tile
 //! with a finer one in it gives its ground to its children.
 //!
-//! `squares_flat` and `neighbours_flat` take the same as flat `i32` arrays of
+//! `squares_flat`, `without_past_coarsest_flat` and `neighbours_flat` take the same as flat `i32` arrays of
 //! z, x, y, wrap, for a host that calls across a binding.
 
 use std::collections::HashSet;
@@ -56,6 +56,11 @@ pub struct Distance {
 }
 
 impl Distance {
+    /// Whether the distance takes any detail at all.
+    fn falls(&self) -> bool {
+        self.zoom_drop > 0.0 && self.eye.iter().any(|&value| value != 0.0)
+    }
+
     /// The zoom wanted at the point of `square` nearest to the eye.
     fn wanted_zoom(&self, square: Slot, camera_zoom: f64) -> f64 {
         let [x, y, size] = self.flat.tile_origin_and_size(square.tile.x, square.tile.y, square.tile.z, square.wrap);
@@ -72,7 +77,7 @@ impl Distance {
     /// take it, and no two share ground after it if none did before.
     /// `last` are the squares of the last frame.
     fn coarsened(&self, squares: Vec<Slot>, camera_zoom: f64, last: &[Slot]) -> Vec<Slot> {
-        if !(self.zoom_drop > 0.0 && self.eye.iter().any(|&value| value != 0.0)) {
+        if !self.falls() {
             return squares;
         }
         let split = holders(last);
@@ -105,6 +110,23 @@ pub fn squares(targets: &[Slot], base_zoom: i32, camera_zoom: f64, zooms: &Range
     }
     let distance = Distance { coarsest: distance.coarsest.max(*zooms.start()), ..*distance };
     distance.coarsened(disjoint(&own), camera_zoom, last)
+}
+
+/// `squares` without the ones so far that their distance wants a tile more
+/// than `zooms` coarser than the coarsest the pyramid has: detail that far
+/// is finer than the screen shows it. The ones among `last`, the squares of
+/// the last frame, stay a little longer, so a camera that trembles at the
+/// distance does not flick them on and off.
+pub fn without_past_coarsest(squares: &[Slot], zooms: f64, camera_zoom: f64, distance: &Distance, last: &[Slot]) -> Vec<Slot> {
+    if !distance.falls() {
+        return squares.to_vec();
+    }
+    let last: HashSet<Slot> = last.iter().copied().collect();
+    let is_past = |square: Slot| {
+        let margin = if last.contains(&square) { KEEP_MARGIN } else { 0.0 };
+        distance.wanted_zoom(square, camera_zoom) < f64::from(distance.coarsest) - zooms - margin
+    };
+    squares.iter().copied().filter(|&square| !is_past(square)).collect()
 }
 
 /// The squares that a tile standing next to `squares` lies in, for what
@@ -214,6 +236,11 @@ pub fn squares_flat(targets: &[i32], base_zoom: i32, camera_zoom: f64, coarsest:
     write_squares(&squares(&read_squares(targets), base_zoom, camera_zoom, &(coarsest..=deepest), distance, &read_squares(last)))
 }
 
+/// `without_past_coarsest` over flat arrays.
+pub fn without_past_coarsest_flat(squares: &[i32], zooms: f64, camera_zoom: f64, distance: &Distance, last: &[i32]) -> Vec<i32> {
+    write_squares(&without_past_coarsest(&read_squares(squares), zooms, camera_zoom, distance, &read_squares(last)))
+}
+
 /// `neighbours` over flat arrays. A negative `reach` is no bound.
 pub fn neighbours_flat(squares: &[i32], base_zoom: i32, center_x: i32, center_y: i32, reach: i32) -> Vec<i32> {
     write_squares(&neighbours(&read_squares(squares), base_zoom, (center_x, center_y), (reach >= 0).then_some(reach)))
@@ -307,6 +334,22 @@ mod tests {
         assert!(!split(-0.02, &[slot(cell)]));
         assert!(split(-0.02, &children), "and the finer stay a little past it");
         assert!(!split(-0.06, &children));
+    }
+
+    #[test]
+    fn the_ground_past_the_coarsest_detail_has_no_tile() {
+        // Straight above its point, a tile of zoom 13 whose near side is `x` units away.
+        let above = Distance { eye: [0.0, 0.0, 1.0], ..TILTED };
+        let far = slots(&[T { z: 13, x: 4096, y: 4095 }, T { z: 13, x: 4099, y: 4095 }]);
+        let wanted = |camera_zoom: f64, last: &[Slot]| without_past_coarsest(&far, 1.0, camera_zoom, &above, last);
+        // The second is 24 units off, which takes log2 of the root of 577 from the camera's zoom.
+        let edge = 12.0 + 0.5 * 577f64.log2();
+        assert_eq!(wanted(edge + 0.01, &[]), far);
+        assert_eq!(wanted(edge - 0.01, &[]), far[..1]);
+        assert_eq!(wanted(edge - 0.01, &far), far, "one that was there stays a little past it");
+        assert_eq!(wanted(edge - 0.06, &far), far[..1]);
+        let rings = Distance { zoom_drop: 0.0, ..above };
+        assert_eq!(without_past_coarsest(&far, 1.0, 0.0, &rings, &[]), far, "the rings alone take nothing");
     }
 
     #[test]

@@ -30,6 +30,7 @@ pub mod flight;
 mod flight_spline;
 pub mod follow;
 pub mod pan_inertia;
+pub mod pinch_inertia;
 pub mod presentation;
 pub mod render_camera;
 pub mod settings;

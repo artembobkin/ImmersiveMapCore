@@ -74,7 +74,8 @@ pub struct CameraSettings {
     pub pinch_zoom_factor: f64,
     pub pinch_zoom_velocity_factor: f64,
     pub pinch_zoom_velocity_limit: f64,
-    /// The globe keeps turning after a fling (`pan_inertia::PanInertia`); the flat map has none.
+    /// The map glides on after a fling (`pan_inertia::PanInertia`) and after a pinch
+    /// (`pinch_inertia::PinchInertia`), on both surfaces: the name is from when the globe alone did.
     pub globe_pan_inertia_enabled: bool,
     /// Seconds for the fling's speed to halve.
     pub globe_pan_inertia_half_life: f64,
