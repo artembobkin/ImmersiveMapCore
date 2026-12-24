@@ -23,6 +23,10 @@
 // where a tile did not leave it out, reaches a little out of the model, and
 // this is what puts the model over it. The shadow takes a vertex where it
 // stands.
+//
+// A tile of version 7 (CompactTile) has no texture: a vertex carries its
+// colour, already shaded, and the light it burns by. It draws by the compact
+// entry points, everything else the same.
 
 // The clipped variant: what is below the ground, the plane Z = 0, is not
 // drawn. A tile coming up out of the ground (ExtrusionRise) is drawn
@@ -119,6 +123,57 @@ fn modelTileVertex(in: ModelTileVertexIn, @builtin(instance_index) drawIndex: u3
     return out;
 }
 
+// The 12-byte vertex of a tile of version 7: the position as the first
+// three of four unsigned normalized shorts, the normal as two signed
+// normalized bytes on the octahedron, the colour and the light as four
+// unsigned normalized bytes.
+struct CompactModelTileVertexIn {
+    @location(0) position: vec4f,
+    @location(1) normal: vec2f,
+    @location(2) colorAndLight: vec4f,
+}
+
+struct CompactModelTileVertexOut {
+    @builtin(position) position: vec4f,
+    @location(0) worldPosition: vec3f,
+    @location(1) worldNormal: vec3f,
+    @location(2) color: vec3f,
+    // The corners of a triangle are of one light.
+    @location(3) @interpolate(flat) light: u32,
+    @builtin(clip_distances) groundClip: array<f32, 1>, // clip-distances
+}
+
+struct CompactModelTileFragmentIn {
+    @location(0) worldPosition: vec3f,
+    @location(1) worldNormal: vec3f,
+    @location(2) color: vec3f,
+    @location(3) @interpolate(flat) light: u32,
+}
+
+// A direction out of its place on the octahedron |x| + |y| + |z| = 1 seen
+// from above, whose lower half is folded out over the corners. Not of unit
+// length: the fragment normalizes it.
+fn octahedralNormal(stored: vec2f) -> vec3f {
+    let z = 1.0 - abs(stored.x) - abs(stored.y);
+    let fold = max(-z, 0.0);
+    return vec3f(stored + select(vec2f(fold), vec2f(-fold), stored >= vec2f(0.0)), z);
+}
+
+@vertex
+fn compactModelTileVertex(in: CompactModelTileVertexIn, @builtin(instance_index) drawIndex: u32) -> CompactModelTileVertexOut {
+    let draw = modelTileDraws[drawIndex];
+    let worldPosition = draw.model * vec4f(in.position.xyz, 1.0);
+    let drawnPosition = worldPosition.xyz + (camera.eye - worldPosition.xyz) * draw.depthBias;
+    var out: CompactModelTileVertexOut;
+    out.position = camera.matrix * vec4f(drawnPosition, 1.0);
+    out.worldPosition = worldPosition.xyz;
+    out.worldNormal = normalize(octahedralNormal(in.normal));
+    out.color = in.colorAndLight.rgb;
+    out.light = u32(round(in.colorAndLight.a * 255.0));
+    out.groundClip[0] = select(1.0, worldPosition.z, kModelTileClipsBelowGround); // clip-distances
+    return out;
+}
+
 // The casters: the record's matrix is the light's projection-view times the
 // tile's, and a caster nearer than the fitted near plane is pancaked onto
 // it (the Metal depth clamp).
@@ -128,6 +183,12 @@ fn modelTileShadowVertex(@location(0) position: vec4f, @builtin(instance_index) 
     return vec4f(clip.xy, clamp(clip.z, 0.0, clip.w), clip.w);
 }
 
+// The light of a code, unlit for one past the lights.
+fn lightOfCode(code: u32) -> vec4f {
+    if (code >= kModelTileLightCount) { return vec4f(0.0); }
+    return modelTileLighting.lights[code];
+}
+
 // The light a texel names, unlit for none. The code is read from the finest
 // mip level with no filter: a blend of two codes is a third one, so a
 // filtered read would light the windows of a far model in strange colours.
@@ -135,9 +196,7 @@ fn modelTileLight(uv: vec2f, layer: u32) -> vec4f {
     let size = vec2f(textureDimensions(baseColorTextures));
     let texel = vec2u(clamp(uv * size, vec2f(0.0), size - 1.0));
     let alpha = textureLoad(baseColorTextures, texel, layer, 0).a;
-    let code = u32(floor(alpha * 255.0 / 10.0));
-    if (code >= kModelTileLightCount) { return vec4f(0.0); }
-    return modelTileLighting.lights[code];
+    return lightOfCode(u32(floor(alpha * 255.0 / 10.0)));
 }
 
 // No analytic lighting, matching the building extrusion and the scene
@@ -159,6 +218,21 @@ fn modelTileFragment(in: ModelTileFragmentIn) -> @location(0) vec4f {
         let light = modelTileLight(in.lightUV, in.layer);
         if (light.w > 0.0) {
             color = select(light.xyz, base.rgb * light.xyz, light.w > 1.5);
+        }
+    }
+    return vec4f(applyGroundFog(color, in.worldPosition, buildingFog), 1.0);
+}
+
+// The same for a tile of version 7, its colour and light the vertices'.
+@fragment
+fn compactModelTileFragment(in: CompactModelTileFragmentIn) -> @location(0) vec4f {
+    if (kModelTileClipsBelowGround && in.worldPosition.z < 0.0) { discard; } // no-clip-distances
+    let shadowFactor = sampleShadowFactor(shadow, shadowMap, shadowSampler, in.worldPosition, normalize(in.worldNormal));
+    var color = in.color * shadowColorMultiplier(shadow, shadowFactor) * modelTileLighting.wall.xyz;
+    if (modelTileLighting.wall.w > 0.0) {
+        let light = lightOfCode(in.light);
+        if (light.w > 0.0) {
+            color = select(light.xyz, in.color * light.xyz, light.w > 1.5);
         }
     }
     return vec4f(applyGroundFog(color, in.worldPosition, buildingFog), 1.0);

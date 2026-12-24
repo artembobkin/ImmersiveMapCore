@@ -1,0 +1,148 @@
+// Copyright (c) 2025-2026 Artem Bobkin.
+// SPDX-License-Identifier: MIT
+
+//! Version 7 of the model tile: what is written comes back, a tile is its
+//! models' pieces, and bytes that are not a tile are refused, never drawn.
+
+use model_tile::compact::{assemble, from_octahedral, octahedral, pieces};
+use model_tile::{CompactModel, CompactTile, CompactVertex, ModelTileElement, ModelTileFormatError, ReplacedBuilding, format_version};
+
+/// A box's corner cut into triangles that share corners, two colours, one light.
+fn model(id: &str, at: f32) -> CompactModel {
+    let vertex = |x: f32, y: f32, z: f32, colour, shade, light| CompactVertex { position: [at + x, y, z], normal: [0.0, -1.0, 0.0], colour, shade, light };
+    CompactModel {
+        id: id.to_owned(),
+        latitude: 55.75,
+        longitude: 37.62,
+        altitude_meters: 1.5,
+        replaced_buildings: vec![ReplacedBuilding { element: ModelTileElement::Way(77), map_tile_zoom: 15 }],
+        colours: vec![[200, 100, 50], [10, 20, 30]],
+        vertices: vec![
+            vertex(0.0, 0.0, 0.0, 0, 255, 255),
+            vertex(10.0, 0.0, 0.0, 0, 255, 255),
+            vertex(10.0, 0.0, 20.0, 0, 128, 255),
+            vertex(0.0, 0.0, 20.0, 0, 255, 255),
+            // The first corner again: it becomes one vertex with it.
+            vertex(0.0, 0.0, 0.0, 0, 255, 255),
+            vertex(0.0, 5.0, 0.0, 1, 255, 3),
+            vertex(10.0, 5.0, 0.0, 1, 255, 3),
+            vertex(10.0, 5.0, 20.0, 1, 255, 3),
+        ],
+        indices: vec![0, 1, 2, 4, 2, 3, 7, 6, 5],
+    }
+}
+
+fn tile(models: &[CompactModel]) -> Vec<u8> {
+    let made: Vec<Vec<u8>> = models.iter().map(|m| m.piece().unwrap()).collect();
+    assemble(14, 9904, 5121, made.iter().map(Vec::as_slice))
+}
+
+fn position(tile: &CompactTile, vertex: usize) -> [f32; 3] {
+    let at = vertex * CompactTile::VERTEX_STRIDE;
+    std::array::from_fn(|axis| {
+        let stored = u16::from_le_bytes([tile.vertices[at + axis * 2], tile.vertices[at + axis * 2 + 1]]);
+        tile.bounds_minimum[axis] + f32::from(stored) / 65_535.0 * (tile.bounds_maximum[axis] - tile.bounds_minimum[axis])
+    })
+}
+
+#[test]
+fn a_tile_comes_back_as_it_was_written() {
+    let bytes = tile(&[model("west", 0.0), model("east", 100.0)]);
+    assert_eq!(format_version(&bytes), Some(7));
+    let read = CompactTile::decode(&bytes).unwrap();
+    assert_eq!((read.zoom, read.x, read.y), (14, 9904, 5121));
+    assert_eq!((read.bounds_minimum, read.bounds_maximum), ([0.0, 0.0, 0.0], [110.0, 5.0, 20.0]));
+    assert_eq!(read.models.iter().map(|m| (m.id.as_str(), m.first_vertex, m.vertex_count, m.first_index, m.index_count)).collect::<Vec<_>>(), [("west", 0, 7, 0, 9), ("east", 7, 7, 9, 9)]);
+    assert_eq!(read.models[0].replaced_buildings, model("west", 0.0).replaced_buildings);
+    assert_eq!((read.models[1].latitude, read.models[1].longitude, read.models[1].altitude_meters), (55.75, 37.62, 1.5));
+    // Every corner of every triangle, in the order they were given.
+    for (m, at) in [0.0, 100.0].into_iter().enumerate() {
+        let source = model("", at);
+        for (i, index) in source.indices.iter().enumerate() {
+            let vertex = read.models[m].first_vertex + usize::from(read.indices[read.models[m].first_index + i]);
+            let given = source.vertices[*index as usize];
+            for (a, b) in position(&read, vertex).into_iter().zip(given.position) {
+                assert!((a - b).abs() < 0.002, "{a} and {b}");
+            }
+            let stored = &read.vertices[vertex * CompactTile::VERTEX_STRIDE..][..CompactTile::VERTEX_STRIDE];
+            assert_eq!(from_octahedral([stored[6] as i8, stored[7] as i8]), [0.0, -1.0, 0.0]);
+            let shaded = source.colours[usize::from(given.colour)].map(|c| (f32::from(c) * f32::from(given.shade) / 255.0).round() as u8);
+            assert_eq!(&stored[8..11], &shaded);
+            assert_eq!(stored[11], given.light);
+        }
+    }
+}
+
+#[test]
+fn a_tile_is_its_pieces_copied() {
+    let (west, east) = (model("west", 0.0).piece().unwrap(), model("east", 100.0).piece().unwrap());
+    let bytes = tile(&[model("west", 0.0), model("east", 100.0)]);
+    assert_eq!(pieces(&bytes).unwrap().models, [west.as_slice(), east.as_slice()]);
+    assert_eq!(CompactTile::decode(&assemble(14, 9904, 5121, [])).unwrap().models, []);
+}
+
+#[test]
+fn a_normal_keeps_its_direction() {
+    for x in -4i8..=4 {
+        for y in -4i8..=4 {
+            for z in -4i8..=4 {
+                let v = [f32::from(x), f32::from(y), f32::from(z)];
+                let length = v.iter().map(|c| c * c).sum::<f32>().sqrt();
+                if length == 0.0 {
+                    continue;
+                }
+                let unit = v.map(|c| c / length);
+                let back = from_octahedral(octahedral(unit));
+                let cosine: f32 = unit.iter().zip(back).map(|(a, b)| a * b).sum();
+                assert!(cosine > 0.9995, "{unit:?} came back as {back:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn what_no_tile_can_hold_is_refused_when_written() {
+    let refused = |change: fn(&mut CompactModel)| {
+        let mut wrong = model("wrong", 0.0);
+        change(&mut wrong);
+        wrong.piece().unwrap_err().to_string()
+    };
+    assert!(refused(|m| m.vertices[0].colour = 2).contains("a colour there is not"));
+    assert!(refused(|m| m.vertices[0].light = 24).contains("a light there is not"));
+    assert!(refused(|m| m.indices[0] = 8).contains("a vertex there is not"));
+    assert!(refused(|m| m.indices.push(0)).contains("whole triangles"));
+    assert!(refused(|m| m.vertices[0].position[0] = f32::NAN).contains("not a number"));
+    let large = |count: u32| {
+        let vertices = (0..count).map(|i| CompactVertex { position: [(i % 256) as f32, (i / 256) as f32, 0.0], normal: [0.0, 0.0, 1.0], colour: 0, shade: 255, light: 255 }).collect();
+        CompactModel { vertices, indices: (0..count).collect(), ..model("large", 0.0) }
+    };
+    assert!(large(65_538).piece().unwrap_err().to_string().contains("65538 vertices, and 65535 is the most"));
+    let whole = assemble(14, 0, 0, [large(65_535).piece().unwrap().as_slice()]);
+    assert_eq!(CompactTile::decode(&whole).unwrap().indices.last(), Some(&65_534));
+}
+
+#[test]
+fn no_bytes_make_it_read_past_them() {
+    let bytes = tile(&[model("west", 0.0), model("east", 100.0)]);
+    for length in 0..bytes.len() {
+        assert!(CompactTile::decode(&bytes[..length]).is_err(), "cut to {length}");
+    }
+    let mut longer = bytes.clone();
+    longer.push(0);
+    assert!(CompactTile::decode(&longer).is_err());
+    // Any byte changed is another tile or an error, and an index never names a vertex past its model's.
+    for at in 0..bytes.len() {
+        for value in [0, 1, 127, 128, 255] {
+            let mut changed = bytes.clone();
+            changed[at] = value;
+            if let Ok(tile) = CompactTile::decode(&changed) {
+                for m in &tile.models {
+                    assert!(tile.indices[m.first_index..m.first_index + m.index_count].iter().all(|i| usize::from(*i) < m.vertex_count));
+                }
+            }
+        }
+    }
+    let mut old = bytes;
+    old[4] = 6;
+    assert_eq!(CompactTile::decode(&old).unwrap_err(), ModelTileFormatError::UnsupportedVersion(6));
+}

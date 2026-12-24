@@ -1,0 +1,626 @@
+// Copyright (c) 2025-2026 Artem Bobkin.
+// SPDX-License-Identifier: MIT
+
+//! Version 7 of the model tile, for models of plain colours. This comment is
+//! its reference. Version 6 (`crate::contents`) stays for models with
+//! textures and for the tiles baked before.
+//!
+//! It holds no texture: a vertex has its colour, how shaded it is and the
+//! light it belongs to. Every model is a piece whole in itself, its positions
+//! in its own box, its colours in its own table, its indices counted from its
+//! own first vertex, so a tile is its header and the pieces of its models one
+//! after another, put together or taken apart by copying bytes
+//! (`assemble`, `pieces`).
+//!
+//! A piece is written for the way: its vertices column by column, each value
+//! as its difference from the one before, which a general compressor (the
+//! tile is served gzipped) packs into some 60% of version 6. `decode` makes
+//! the vertices and the indices a GPU draws out of it.
+//!
+//! All integers and floats are little-endian, none aligned.
+//!
+//! Header, `HEADER_BYTE_COUNT` bytes:
+//!
+//! ```text
+//!     0   4 bytes  magic "IMMT"
+//!     4   u32      version, 7
+//!     8   u32 x 3  tile zoom, x, y
+//!     20  u32      model count
+//! ```
+//!
+//! Then the models, each:
+//!
+//! ```text
+//!     0   u32      byte count of the piece, these four included
+//!     4   f64 x 2  latitude, longitude of the model's origin, degrees
+//!     20  f32      altitude of the origin above the map surface, meters,
+//!                  already in the vertices
+//!     24  f32 x 3  minimum of the model's bounding box, tile space
+//!     36  f32 x 3  maximum of the model's bounding box, tile space
+//!     48  u32      vertex count, 65535 at most
+//!     52  u32      index count, a multiple of three
+//!     56  u16      byte count of the id
+//!     58  u16      colour count, 256 at most
+//!     60  u32      replaced building count
+//!     64           the id, UTF-8
+//!                  the replaced buildings: u64 element, u32 map tile zoom
+//!                  the colours: u8 x 3 each, red, green, blue
+//!                  the vertices' columns
+//!                  the indices' columns
+//! ```
+//!
+//! A replaced building's element is as in version 6.
+//!
+//! The vertices' columns, each of the vertex count:
+//!
+//! ```text
+//!     u16  position x, across the model's box as in version 6
+//!     u16  position y
+//!     u16  position z
+//!     u8   normal, octahedral x (`octahedral`)
+//!     u8   normal, octahedral y
+//!     u8   colour, a place in the model's table
+//!     u8   shade: what the colour is multiplied by, 255 for 1
+//!     u8   light: the row of the map's lights the vertex burns by (0 to
+//!          23), 255 for none
+//! ```
+//!
+//! A column holds the differences of each value from the one before it (from
+//! 0 for the first), wrapping, zigzag coded: 0, -1, 1, -2 as 0, 1, 2, 3. A
+//! column of u16 is two of bytes, every low byte and then every high one.
+//!
+//! The indices are a triangle list, counter-clockwise front faces seen from
+//! outside, and the vertices come in the order the indices first name them.
+//! So an index is at most the next vertex not yet named, and what is written
+//! is how far below that one it lies, 0 for a vertex named for the first
+//! time: a u16 column, its low bytes and then its high ones.
+//!
+//! The corners of a triangle are of one light.
+
+use crate::error::malformed;
+use crate::{ByteWriter, ModelTileContents, ModelTileElement, ModelTileFormatError, ReplacedBuilding};
+
+/// A corner of a model as version 7 keeps it, its place not yet a share of
+/// the model's box.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CompactVertex {
+    /// In tile space.
+    pub position: [f32; 3],
+    /// A unit vector in tile space.
+    pub normal: [f32; 3],
+    /// A place in the model's colours.
+    pub colour: u8,
+    /// What the colour is multiplied by, 255 for 1.
+    pub shade: u8,
+    /// The row of the map's lights it burns by, `CompactTile::UNLIT` for none.
+    pub light: u8,
+}
+
+/// A model to be written: what a baker hands over.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CompactModel {
+    pub id: String,
+    pub latitude: f64,
+    pub longitude: f64,
+    pub altitude_meters: f32,
+    pub replaced_buildings: Vec<ReplacedBuilding>,
+    pub colours: Vec<[u8; 3]>,
+    pub vertices: Vec<CompactVertex>,
+    /// A triangle list. Corners that come out the same are made one vertex.
+    pub indices: Vec<u32>,
+}
+
+/// A model of a decoded tile: its description and its part of the tile's
+/// vertices and indices.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DecodedModel {
+    pub id: String,
+    pub latitude: f64,
+    pub longitude: f64,
+    pub altitude_meters: f32,
+    pub replaced_buildings: Vec<ReplacedBuilding>,
+    /// An index of the model counts from here.
+    pub first_vertex: usize,
+    pub vertex_count: usize,
+    pub first_index: usize,
+    pub index_count: usize,
+    /// In tile space.
+    pub bounds_minimum: [f32; 3],
+    pub bounds_maximum: [f32; 3],
+}
+
+/// A tile of version 7, decoded into what a GPU draws.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CompactTile {
+    pub zoom: u32,
+    pub x: u32,
+    pub y: u32,
+    pub models: Vec<DecodedModel>,
+    /// The box of every model, in tile space: what the vertices' positions
+    /// are shares of.
+    pub bounds_minimum: [f32; 3],
+    pub bounds_maximum: [f32; 3],
+    /// The vertices, `VERTEX_STRIDE` bytes each:
+    ///
+    /// ```text
+    ///     0   u16 x 3  position, unsigned normalized across the tile's box
+    ///     6   i8 x 2   normal, signed normalized, octahedral
+    ///     8   u8 x 3   colour, shaded
+    ///     11  u8       light, 255 for none
+    /// ```
+    pub vertices: Vec<u8>,
+    /// A model's indices count from its first vertex.
+    pub indices: Vec<u16>,
+}
+
+impl CompactTile {
+    pub const VERSION: u32 = 7;
+    pub const HEADER_BYTE_COUNT: usize = 24;
+    /// The bytes of a piece before its id.
+    pub const MODEL_HEADER_BYTE_COUNT: usize = 64;
+    pub const REPLACED_BUILDING_BYTE_COUNT: usize = 12;
+    /// The bytes a vertex takes in a piece, and an index.
+    pub const PACKED_VERTEX_BYTE_COUNT: usize = 11;
+    pub const PACKED_INDEX_BYTE_COUNT: usize = 2;
+    /// The bytes of a decoded vertex.
+    pub const VERTEX_STRIDE: usize = 12;
+    pub const NORMAL_OFFSET: usize = 6;
+    pub const COLOUR_OFFSET: usize = 8;
+    pub const LIGHT_OFFSET: usize = 11;
+    pub const MOST_VERTICES: usize = 65_535;
+    /// The rows of the map's lights.
+    pub const LIGHT_COUNT: u8 = 24;
+    pub const UNLIT: u8 = 255;
+
+    /// Reads a tile and everything in it, checked: no index names a vertex
+    /// past its model's, no vertex a colour or a light there is not.
+    pub fn decode(data: &[u8]) -> Result<CompactTile, ModelTileFormatError> {
+        let Pieces { zoom, x, y, models: pieces } = pieces(data)?;
+        let mut read = Vec::with_capacity(pieces.len());
+        for bytes in pieces {
+            read.push(Piece::read(bytes)?);
+        }
+        let mut minimum = [f32::INFINITY; 3];
+        let mut maximum = [f32::NEG_INFINITY; 3];
+        for piece in &read {
+            for axis in 0..3 {
+                minimum[axis] = minimum[axis].min(piece.minimum[axis]);
+                maximum[axis] = maximum[axis].max(piece.maximum[axis]);
+            }
+        }
+        if read.is_empty() {
+            (minimum, maximum) = ([0.0; 3], [0.0; 3]);
+        }
+        let vertex_count = read.iter().map(|piece| piece.vertex_count).sum::<usize>();
+        let index_count = read.iter().map(|piece| piece.index_count).sum::<usize>();
+        let mut vertices = vec![0; vertex_count * Self::VERTEX_STRIDE];
+        let mut indices = Vec::with_capacity(index_count);
+        let mut models = Vec::with_capacity(read.len());
+        let mut first_vertex = 0;
+        for piece in read {
+            let first_index = indices.len();
+            let end = first_vertex + piece.vertex_count;
+            piece.vertices(minimum, maximum, &mut vertices[first_vertex * Self::VERTEX_STRIDE..end * Self::VERTEX_STRIDE])?;
+            piece.indices(&mut indices)?;
+            models.push(DecodedModel {
+                id: piece.id.to_owned(),
+                latitude: piece.latitude,
+                longitude: piece.longitude,
+                altitude_meters: piece.altitude_meters,
+                replaced_buildings: piece.replaced,
+                first_vertex,
+                vertex_count: piece.vertex_count,
+                first_index,
+                index_count: piece.index_count,
+                bounds_minimum: piece.minimum,
+                bounds_maximum: piece.maximum,
+            });
+            first_vertex = end;
+        }
+        Ok(CompactTile { zoom, x, y, models, bounds_minimum: minimum, bounds_maximum: maximum, vertices, indices })
+    }
+
+    /// A stored position into tile space, column-major
+    /// (`ModelTileContents::position_matrix`).
+    #[rustfmt::skip]
+    pub fn position_matrix(&self) -> [f32; 16] {
+        let [min_x, min_y, min_z] = self.bounds_minimum;
+        let [max_x, max_y, max_z] = self.bounds_maximum;
+        [
+            max_x - min_x, 0.0, 0.0, 0.0,
+            0.0, max_y - min_y, 0.0, 0.0,
+            0.0, 0.0, max_z - min_z, 0.0,
+            min_x, min_y, min_z, 1.0,
+        ]
+    }
+}
+
+/// A tile's bytes out of its models' pieces (`CompactModel::piece`).
+pub fn assemble<'a>(zoom: u32, x: u32, y: u32, pieces: impl IntoIterator<Item = &'a [u8]>) -> Vec<u8> {
+    let mut writer = ByteWriter::new();
+    writer.bytes(&ModelTileContents::MAGIC);
+    writer.u32(CompactTile::VERSION);
+    writer.u32(zoom);
+    writer.u32(x);
+    writer.u32(y);
+    let mut count = 0;
+    let mut body = Vec::new();
+    for piece in pieces {
+        body.extend_from_slice(piece);
+        count += 1;
+    }
+    writer.u32(count);
+    writer.bytes(&body);
+    writer.into_data()
+}
+
+/// A tile taken apart: its place and the bytes of each of its models' pieces.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pieces<'a> {
+    pub zoom: u32,
+    pub x: u32,
+    pub y: u32,
+    pub models: Vec<&'a [u8]>,
+}
+
+/// Takes a tile apart, its models' pieces not read into.
+pub fn pieces(data: &[u8]) -> Result<Pieces<'_>, ModelTileFormatError> {
+    let mut reader = Reader { data };
+    if reader.bytes(4)? != ModelTileContents::MAGIC {
+        return Err(ModelTileFormatError::BadMagic);
+    }
+    let version = reader.u32()?;
+    if version != CompactTile::VERSION {
+        return Err(ModelTileFormatError::UnsupportedVersion(version));
+    }
+    let (zoom, x, y, count) = (reader.u32()?, reader.u32()?, reader.u32()?, reader.u32()?);
+    if zoom > 24 || x >= 1 << zoom || y >= 1 << zoom {
+        return Err(malformed("the tile coordinate is outside its zoom"));
+    }
+    let mut models = Vec::new();
+    for _ in 0..count {
+        let length = Reader { data: reader.data }.u32()? as usize;
+        if length < CompactTile::MODEL_HEADER_BYTE_COUNT {
+            return Err(malformed("a model's piece is shorter than its header"));
+        }
+        models.push(reader.bytes(length)?);
+    }
+    if !reader.data.is_empty() {
+        return Err(malformed("bytes follow the tile's last model"));
+    }
+    Ok(Pieces { zoom, x, y, models })
+}
+
+impl CompactModel {
+    /// The model's piece: its bytes in every tile that holds it. Its corners
+    /// that come out the same are one vertex, the vertices are put in the
+    /// order the indices name them, and the triangles stay in theirs.
+    pub fn piece(&self) -> Result<Vec<u8>, ModelTileFormatError> {
+        let refuse = |reason: &str| Err(malformed(format!("model {}: {reason}", self.id)));
+        if self.colours.len() > 256 {
+            return refuse("more than 256 colours");
+        }
+        if self.id.len() > usize::from(u16::MAX) {
+            return refuse("its id is too long");
+        }
+        if !self.indices.len().is_multiple_of(3) {
+            return refuse("its indices are not whole triangles");
+        }
+        let mut minimum = [f32::INFINITY; 3];
+        let mut maximum = [f32::NEG_INFINITY; 3];
+        for vertex in &self.vertices {
+            if !vertex.position.iter().chain(&vertex.normal).all(|v| v.is_finite()) {
+                return refuse("a vertex is not a number");
+            }
+            if usize::from(vertex.colour) >= self.colours.len() {
+                return refuse("a vertex names a colour there is not");
+            }
+            if vertex.light != CompactTile::UNLIT && vertex.light >= CompactTile::LIGHT_COUNT {
+                return refuse("a vertex names a light there is not");
+            }
+            for axis in 0..3 {
+                minimum[axis] = minimum[axis].min(vertex.position[axis]);
+                maximum[axis] = maximum[axis].max(vertex.position[axis]);
+            }
+        }
+        if self.vertices.is_empty() {
+            (minimum, maximum) = ([0.0; 3], [0.0; 3]);
+        }
+
+        let mut order: Vec<Packed> = Vec::new();
+        let mut known = std::collections::HashMap::new();
+        let mut steps = Vec::with_capacity(self.indices.len());
+        for index in &self.indices {
+            let Some(vertex) = self.vertices.get(*index as usize) else {
+                return refuse("an index names a vertex there is not");
+            };
+            let packed = Packed::new(vertex, minimum, maximum);
+            let next = order.len();
+            let place = *known.entry(packed).or_insert_with(|| {
+                order.push(packed);
+                next
+            });
+            steps.push(next - place);
+        }
+        if order.len() > CompactTile::MOST_VERTICES {
+            return refuse(&format!("{} vertices, and {} is the most", order.len(), CompactTile::MOST_VERTICES));
+        }
+
+        let mut writer = ByteWriter::new();
+        writer.f64(self.latitude);
+        writer.f64(self.longitude);
+        writer.f32(self.altitude_meters);
+        for value in minimum.iter().chain(&maximum) {
+            writer.f32(*value);
+        }
+        writer.u32(order.len() as u32);
+        writer.u32(steps.len() as u32);
+        writer.bytes(&(self.id.len() as u16).to_le_bytes());
+        writer.bytes(&(self.colours.len() as u16).to_le_bytes());
+        writer.u32(self.replaced_buildings.len() as u32);
+        writer.bytes(self.id.as_bytes());
+        for replaced in &self.replaced_buildings {
+            writer.u64(replaced.element.entry());
+            writer.u32(replaced.map_tile_zoom);
+        }
+        writer.bytes(self.colours.as_flattened());
+        for axis in 0..3 {
+            let mut last = 0;
+            let column: Vec<u16> = order.iter().map(|v| zigzag16(v.position[axis].wrapping_sub(std::mem::replace(&mut last, v.position[axis])))).collect();
+            write_planes(&mut writer, &column);
+        }
+        for column in 0..5 {
+            let mut last = 0;
+            let bytes: Vec<u8> = order.iter().map(|v| zigzag8(v.bytes[column].wrapping_sub(std::mem::replace(&mut last, v.bytes[column])))).collect();
+            writer.bytes(&bytes);
+        }
+        let steps: Vec<u16> = steps.into_iter().map(|step| step as u16).collect();
+        write_planes(&mut writer, &steps);
+        let body = writer.into_data();
+        let mut piece = Vec::with_capacity(body.len() + 4);
+        piece.extend_from_slice(&(body.len() as u32 + 4).to_le_bytes());
+        piece.extend_from_slice(&body);
+        Ok(piece)
+    }
+}
+
+/// A vertex as a piece keeps it.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct Packed {
+    position: [u16; 3],
+    /// The normal's two, the colour, the shade, the light.
+    bytes: [u8; 5],
+}
+
+impl Packed {
+    fn new(vertex: &CompactVertex, minimum: [f32; 3], maximum: [f32; 3]) -> Packed {
+        let position = std::array::from_fn(|axis| {
+            let size = f64::from(maximum[axis]) - f64::from(minimum[axis]);
+            if size <= 0.0 { 0 } else { ((f64::from(vertex.position[axis]) - f64::from(minimum[axis])) / size * 65_535.0).round() as u16 }
+        });
+        let [x, y] = octahedral(vertex.normal);
+        Packed { position, bytes: [x as u8, y as u8, vertex.colour, vertex.shade, vertex.light] }
+    }
+}
+
+/// A unit vector as two signed normalized bytes: its place on the octahedron
+/// |x| + |y| + |z| = 1 seen from above, the lower half folded out over the
+/// corners.
+pub fn octahedral(normal: [f32; 3]) -> [i8; 2] {
+    let [x, y, z] = normal;
+    let sum = x.abs() + y.abs() + z.abs();
+    if sum <= 0.0 {
+        return [0, 0];
+    }
+    let (x, y) = (x / sum, y / sum);
+    let (x, y) = if z < 0.0 { ((1.0 - y.abs()) * 1.0f32.copysign(x), (1.0 - x.abs()) * 1.0f32.copysign(y)) } else { (x, y) };
+    [x, y].map(|v| (v * 127.0).round().clamp(-127.0, 127.0) as i8)
+}
+
+/// The unit vector of `octahedral`'s two bytes, as the shader reads them.
+pub fn from_octahedral(stored: [i8; 2]) -> [f32; 3] {
+    let [x, y] = stored.map(|v| (f32::from(v) / 127.0).max(-1.0));
+    let z = 1.0 - x.abs() - y.abs();
+    let fold = (-z).max(0.0);
+    let (x, y) = (x - fold.copysign(x), y - fold.copysign(y));
+    let length = (x * x + y * y + z * z).sqrt();
+    [x / length, y / length, z / length]
+}
+
+fn zigzag16(difference: u16) -> u16 {
+    (difference << 1) ^ ((difference as i16 >> 15) as u16)
+}
+
+fn zigzag8(difference: u8) -> u8 {
+    (difference << 1) ^ ((difference as i8 >> 7) as u8)
+}
+
+fn unzigzag16(coded: u16) -> u16 {
+    (coded >> 1) ^ (coded & 1).wrapping_neg()
+}
+
+fn unzigzag8(coded: u8) -> u8 {
+    (coded >> 1) ^ (coded & 1).wrapping_neg()
+}
+
+fn write_planes(writer: &mut ByteWriter, column: &[u16]) {
+    writer.bytes(&column.iter().map(|v| *v as u8).collect::<Vec<_>>());
+    writer.bytes(&column.iter().map(|v| (*v >> 8) as u8).collect::<Vec<_>>());
+}
+
+/// A piece's description read and checked, its columns still as written.
+struct Piece<'a> {
+    id: &'a str,
+    latitude: f64,
+    longitude: f64,
+    altitude_meters: f32,
+    minimum: [f32; 3],
+    maximum: [f32; 3],
+    vertex_count: usize,
+    index_count: usize,
+    replaced: Vec<ReplacedBuilding>,
+    colours: &'a [[u8; 3]],
+    vertex_columns: &'a [u8],
+    index_columns: &'a [u8],
+}
+
+impl<'a> Piece<'a> {
+    fn read(data: &'a [u8]) -> Result<Piece<'a>, ModelTileFormatError> {
+        let mut reader = Reader { data };
+        reader.u32()?;
+        let (latitude, longitude, altitude_meters) = (reader.f64()?, reader.f64()?, reader.f32()?);
+        let (minimum, maximum) = (reader.vector()?, reader.vector()?);
+        let (vertex_count, index_count) = (reader.u32()? as usize, reader.u32()? as usize);
+        let (id_length, colour_count) = (usize::from(reader.u16()?), usize::from(reader.u16()?));
+        let replaced_count = reader.u32()? as usize;
+        let id = std::str::from_utf8(reader.bytes(id_length)?).map_err(|_| malformed("a model's id is not text"))?;
+        let wrong = |reason: &str| malformed(format!("model {id}: {reason}"));
+        if vertex_count > CompactTile::MOST_VERTICES || colour_count > 256 || !index_count.is_multiple_of(3) {
+            return Err(wrong("its counts are not a model's"));
+        }
+        if !latitude.is_finite()
+            || !longitude.is_finite()
+            || latitude.abs() > 90.0
+            || longitude.abs() > 180.0
+            || !altitude_meters.is_finite()
+            || !minimum.iter().chain(&maximum).all(|v| v.is_finite())
+            || (0..3).any(|axis| minimum[axis] > maximum[axis])
+        {
+            return Err(wrong("its placement is not a number"));
+        }
+        let entries = reader.many(replaced_count, CompactTile::REPLACED_BUILDING_BYTE_COUNT)?;
+        let mut replaced = Vec::with_capacity(replaced_count);
+        for entry in entries.as_chunks::<{ CompactTile::REPLACED_BUILDING_BYTE_COUNT }>().0 {
+            let mut entry = Reader { data: entry };
+            let (coded, map_tile_zoom) = (entry.u64()?, entry.u32()?);
+            let shift = ModelTileContents::REPLACED_BUILDING_KIND_SHIFT;
+            let element = ModelTileElement::from_kind(coded >> shift, coded & ((1 << shift) - 1)).ok_or_else(|| wrong("a replaced building is an element of an unknown kind"))?;
+            if map_tile_zoom > 24 {
+                return Err(wrong("a replaced building is listed for a zoom no map tile has"));
+            }
+            replaced.push(ReplacedBuilding { element, map_tile_zoom });
+        }
+        let colours = reader.many(colour_count, 3)?.as_chunks::<3>().0;
+        let vertex_columns = reader.many(vertex_count, CompactTile::PACKED_VERTEX_BYTE_COUNT)?;
+        let index_columns = reader.many(index_count, CompactTile::PACKED_INDEX_BYTE_COUNT)?;
+        if !reader.data.is_empty() {
+            return Err(wrong("bytes follow its indices"));
+        }
+        Ok(Piece { id, latitude, longitude, altitude_meters, minimum, maximum, vertex_count, index_count, replaced, colours, vertex_columns, index_columns })
+    }
+
+    /// The vertices as the GPU draws them, their positions shares of the
+    /// tile's box, into `out`.
+    fn vertices(&self, tile_minimum: [f32; 3], tile_maximum: [f32; 3], out: &mut [u8]) -> Result<(), ModelTileFormatError> {
+        let count = self.vertex_count;
+        if count == 0 {
+            return Ok(());
+        }
+        let out = out.as_chunks_mut::<{ CompactTile::VERTEX_STRIDE }>().0;
+        let column = |k: usize| &self.vertex_columns[k * count..(k + 1) * count];
+        for axis in 0..3 {
+            let tile_size = f64::from(tile_maximum[axis]) - f64::from(tile_minimum[axis]);
+            let size = f64::from(self.maximum[axis]) - f64::from(self.minimum[axis]);
+            let (start, step) = if tile_size > 0.0 {
+                ((f64::from(self.minimum[axis]) - f64::from(tile_minimum[axis])) / tile_size * 65_535.0, size / tile_size)
+            } else {
+                (0.0, 0.0)
+            };
+            let (low, high) = (column(axis * 2), column(axis * 2 + 1));
+            let mut value = 0u16;
+            for ((vertex, low), high) in out.iter_mut().zip(low).zip(high) {
+                value = value.wrapping_add(unzigzag16(u16::from_le_bytes([*low, *high])));
+                // Both terms are not negative, so adding a half and cutting rounds.
+                let place = (start + f64::from(value) * step + 0.5) as u16;
+                vertex[axis * 2..axis * 2 + 2].copy_from_slice(&place.to_le_bytes());
+            }
+        }
+        for k in 0..2 {
+            let mut value = 0u8;
+            for (vertex, coded) in out.iter_mut().zip(column(6 + k)) {
+                value = value.wrapping_add(unzigzag8(*coded));
+                vertex[CompactTile::NORMAL_OFFSET + k] = value;
+            }
+        }
+        let (mut colour, mut shade, mut light) = (0u8, 0u8, 0u8);
+        for (((vertex, c), s), l) in out.iter_mut().zip(column(8)).zip(column(9)).zip(column(10)) {
+            colour = colour.wrapping_add(unzigzag8(*c));
+            shade = shade.wrapping_add(unzigzag8(*s));
+            light = light.wrapping_add(unzigzag8(*l));
+            let Some(base) = self.colours.get(usize::from(colour)) else {
+                return Err(malformed(format!("model {}: a vertex names a colour there is not", self.id)));
+            };
+            if light != CompactTile::UNLIT && light >= CompactTile::LIGHT_COUNT {
+                return Err(malformed(format!("model {}: a vertex names a light there is not", self.id)));
+            }
+            for (k, channel) in base.iter().enumerate() {
+                vertex[CompactTile::COLOUR_OFFSET + k] = ((u32::from(*channel) * u32::from(shade) + 127) / 255) as u8;
+            }
+            vertex[CompactTile::LIGHT_OFFSET] = light;
+        }
+        Ok(())
+    }
+
+    /// The indices, counted from the model's first vertex, added to `out`.
+    fn indices(&self, out: &mut Vec<u16>) -> Result<(), ModelTileFormatError> {
+        let (low, high) = self.index_columns.split_at(self.index_count);
+        let mut next = 0usize;
+        for (low, high) in low.iter().zip(high) {
+            let step = usize::from(u16::from_le_bytes([*low, *high]));
+            if step > next || (step == 0 && next >= self.vertex_count) {
+                return Err(malformed(format!("model {}: an index names a vertex there is not", self.id)));
+            }
+            out.push((next - step) as u16);
+            next += usize::from(step == 0);
+        }
+        Ok(())
+    }
+}
+
+/// Reads little-endian values in order, each checked to be there.
+struct Reader<'a> {
+    data: &'a [u8],
+}
+
+impl<'a> Reader<'a> {
+    fn bytes(&mut self, count: usize) -> Result<&'a [u8], ModelTileFormatError> {
+        let (bytes, rest) = self.data.split_at_checked(count).ok_or(ModelTileFormatError::Truncated)?;
+        self.data = rest;
+        Ok(bytes)
+    }
+
+    /// `count` things of `size` bytes, the product checked.
+    fn many(&mut self, count: usize, size: usize) -> Result<&'a [u8], ModelTileFormatError> {
+        self.bytes(count.checked_mul(size).ok_or(ModelTileFormatError::Truncated)?)
+    }
+
+    fn array<const N: usize>(&mut self) -> Result<[u8; N], ModelTileFormatError> {
+        let (array, rest) = self.data.split_first_chunk::<N>().ok_or(ModelTileFormatError::Truncated)?;
+        self.data = rest;
+        Ok(*array)
+    }
+
+    fn u16(&mut self) -> Result<u16, ModelTileFormatError> {
+        Ok(u16::from_le_bytes(self.array()?))
+    }
+
+    fn u32(&mut self) -> Result<u32, ModelTileFormatError> {
+        Ok(u32::from_le_bytes(self.array()?))
+    }
+
+    fn u64(&mut self) -> Result<u64, ModelTileFormatError> {
+        Ok(u64::from_le_bytes(self.array()?))
+    }
+
+    fn f32(&mut self) -> Result<f32, ModelTileFormatError> {
+        Ok(f32::from_bits(self.u32()?))
+    }
+
+    fn f64(&mut self) -> Result<f64, ModelTileFormatError> {
+        Ok(f64::from_bits(self.u64()?))
+    }
+
+    fn vector(&mut self) -> Result<[f32; 3], ModelTileFormatError> {
+        Ok([self.f32()?, self.f32()?, self.f32()?])
+    }
+}

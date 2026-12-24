@@ -11,9 +11,15 @@
 //!
 //! `astc` decodes a tile's texture array to RGBA8, the fallback for a GPU
 //! without ASTC.
+//!
+//! `compact` is version 7 of the format, for models of plain colours: no
+//! textures, each model a piece of its own that a tile is put together from
+//! without touching its geometry. Both versions are read, told apart by
+//! `format_version`.
 
 pub mod astc;
 mod byte_writer;
+pub mod compact;
 pub mod contents;
 mod element;
 mod error;
@@ -21,8 +27,16 @@ mod vertex;
 pub mod writer;
 
 pub use byte_writer::ByteWriter;
+pub use compact::{CompactModel, CompactTile, CompactVertex};
 pub use contents::{ModelTileContents, ReplacedBuilding};
 pub use element::ModelTileElement;
 pub use error::ModelTileFormatError;
 pub use vertex::ModelTileVertex;
 pub use writer::ModelTile;
+
+/// The version a tile's bytes say they are of, `None` for bytes that are no
+/// model tile.
+pub fn format_version(data: &[u8]) -> Option<u32> {
+    let version = data.strip_prefix(&ModelTileContents::MAGIC)?.first_chunk::<4>()?;
+    Some(u32::from_le_bytes(*version))
+}

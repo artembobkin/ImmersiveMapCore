@@ -25,6 +25,11 @@
 // `enable subgroups;` before this text (ModelTileTriangleCuller), which the
 // shader check's naga does not take yet.
 
+// A tile of version 7 (CompactTile): a vertex of three words, and indices of
+// 16 bits, two a word, that count from their model's first vertex. What is
+// written out is of 32 bits and counts from the tile's, for every tile.
+override kCompactTile: bool = false;
+
 struct Camera {
     matrix: mat4x4f,
     eye: vec3f,
@@ -55,11 +60,12 @@ const workgroupSize = 256u;
 
 @group(0) @binding(0) var<uniform> camera: Camera;
 @group(0) @binding(1) var<uniform> parameters: CullParameters;
-// The tile's 16-byte vertices, four words each: x and y, then z and u.
+// The tile's vertices, four words each, or three: x and y, then z and what is not a place.
 @group(0) @binding(2) var<storage, read> vertices: array<u32>;
 @group(0) @binding(3) var<storage, read> indices: array<u32>;
 // One run a vec4u: its first triangle among the runs' triangles, its first
-// triangle in the tile's index buffer, its triangle count.
+// triangle in the tile's index buffer, its triangle count, and the vertex
+// its indices count from.
 @group(0) @binding(4) var<storage, read> runs: array<vec4u>;
 @group(0) @binding(5) var<storage, read_write> culled: array<u32>;
 // A chunk's slot of three indices a triangle, its kept ones first.
@@ -90,8 +96,9 @@ fn composeStoredToClip() -> mat4x4f {
 }
 
 fn clipPosition(index: u32) -> vec4f {
-    let first = vertices[index * 4u];
-    let second = vertices[index * 4u + 1u];
+    let words = select(4u, 3u, kCompactTile);
+    let first = vertices[index * words];
+    let second = vertices[index * words + 1u];
     let stored = vec3f(f32(first & 0xffffu), f32(first >> 16u), f32(second & 0xffffu)) / 65535.0;
     return storedToClip * vec4f(stored, 1.0);
 }
@@ -134,9 +141,15 @@ fn isDrawn(a: vec4f, b: vec4f, c: vec4f) -> bool {
     return x && y;
 }
 
-// The first index of a triangle of the runs in the tile's index buffer:
-// the run holding it, by bisection over the runs' starts.
-fn sourceIndex(triangle: u32) -> u32 {
+// An index of the tile's index buffer as it is stored.
+fn storedIndex(place: u32) -> u32 {
+    if (!kCompactTile) { return indices[place]; }
+    return (indices[place / 2u] >> ((place & 1u) * 16u)) & 0xffffu;
+}
+
+// The corners of a triangle of the runs, counted from the tile's first
+// vertex: the run holding it, by bisection over the runs' starts.
+fn cornersOf(triangle: u32) -> vec3u {
     var low = 0u;
     var high = parameters.runCount;
     while (high - low > 1u) {
@@ -144,7 +157,8 @@ fn sourceIndex(triangle: u32) -> u32 {
         if (runs[middle].x <= triangle) { low = middle; } else { high = middle; }
     }
     let run = runs[low];
-    return (run.y + triangle - run.x) * 3u;
+    let source = (run.y + triangle - run.x) * 3u;
+    return vec3u(storedIndex(source), storedIndex(source + 1u), storedIndex(source + 2u)) + run.w;
 }
 
 fn workgroupIndex(group: vec3u) -> u32 {
@@ -192,8 +206,7 @@ fn cullTriangles(
     var kept = false;
     var corners = vec3u(0u);
     if (triangle < parameters.triangleCount) {
-        let source = sourceIndex(triangle);
-        corners = vec3u(indices[source], indices[source + 1u], indices[source + 2u]);
+        corners = cornersOf(triangle);
         kept = isDrawn(clipPosition(corners.x), clipPosition(corners.y), clipPosition(corners.z));
     }
     let ballot = subgroupBallot(kept);
