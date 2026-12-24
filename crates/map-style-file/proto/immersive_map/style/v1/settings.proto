@@ -2121,8 +2121,9 @@ message ModelLight {
 // of the theme): this is when and how many. The trees draw from the tiles
 // the buildings draw from and rise out of the ground with them
 // (`ExtrusionSettings.riseSeconds`). They stand on the plane, since at
-// their zooms the ground relief is not drawn. Each throws the
-// shadow of its own shape on the ground, trunk and crown, with the darkening of `ShadowSettings` and none while the shadows are off.
+// their zooms the ground relief is not drawn. Each throws the shadow of its
+// kind's shape on the ground, trunk and crown, with the darkening of
+// `ShadowSettings` and none while the shadows are off.
 message TreeSettings {
   optional bool is_enabled = 1 [(apply) = APPLY_TILES];
   // The camera zoom the trees draw from. Below it there are none. Read per
@@ -2144,6 +2145,13 @@ message TreeSettings {
   // never costs more than this many per tile. Part of the prepared tiles'
   // identity. 4000 in the day's file, at least 0.
   optional double maximum_per_tile = 5 [(apply) = APPLY_TILES];
+  // How tall on the screen a tree must be to draw as its model, as a share
+  // of the view's height. A tree lower than this draws as a flat picture of
+  // its model turned to the camera, four vertices for the model's hundreds,
+  // so a wood far from the camera costs little. 0 draws every tree as its
+  // model. 0.02 in the day's file: raise it on a map whose woods cost too
+  // much, lower it where the change from the picture to the model shows.
+  optional double sprite_screen_height = 6 [(range) = { min: 0, max: 1 }];
 }
 
 message PinSettings {
