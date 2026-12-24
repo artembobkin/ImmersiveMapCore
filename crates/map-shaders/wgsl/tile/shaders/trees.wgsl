@@ -8,8 +8,15 @@
 // height in tile units and stood at its point, all in the tile's space,
 // then taken into the world by the tile's matrix as the buildings are.
 //
-// Their shadows are the models themselves laid flat on the ground along the
-// sun's rays, trunk and crown, written into the ground shadow mask's pass
+// A tree far from the camera draws as a quad with a picture of its model
+// (treeSpriteVertex): the pictures are drawn once a kind, from several
+// heights of the camera and several sides of the tree
+// (map_frame::tree_pictures), and hold no colour, only where each point
+// faces and where in the tree it lies, so a sprite is coloured and lit as
+// the model is.
+//
+// A tree's shadow is a quad with the silhouette of its kind laid on the
+// ground along the sun's rays, written into the ground shadow mask's pass
 // (ground-shadow-mask.wgsl) after its fullscreen triangle, with a minimum
 // blend: the darker of two shadows stands where they cross, so nothing darkens
 // twice. No caster pass of the shadow map.
@@ -102,26 +109,149 @@ fn treeFragment(in: TreeVertexOut) -> @location(0) vec4f {
     return vec4f(applyGroundFog(in.color * shade, in.worldPosition, buildingFog), 1.0);
 }
 
-// A tree's shadow on the ground (z = 0): each point of the model slides down
-// the sun's ray to the plane, in the tile's space. The vertex buffers are the
-// tree's own.
+// The pictures of a draw's kind of tree, in the model's metres
+// (map_frame::tree_pictures::TreeKindPictures::uniform_floats). 64 bytes.
+struct TreeKind {
+    // The pictures' radius about the trunk, the model's height, and the
+    // height of the crown's middle, which a sprite's plane passes through.
+    spriteShape: vec4f,
+    // How many heights of the camera the sprite has pictures from, and how
+    // many sides of the tree at each.
+    views: vec4f,
+    // The unit direction the shadow falls in, then how far a point slides
+    // towards the sun for each metre of its height.
+    shadowAxis: vec4f,
+    // The pictures' radius, and how far the top's shadow falls from the foot.
+    shadowExtent: vec4f,
+}
+
+@group(2) @binding(0) var<uniform> treeKind: TreeKind;
+// Where each point of the tree faces, in the picture's own axes (right, up,
+// towards the camera), the alpha the tree's cover. A layer a view.
+@group(2) @binding(1) var treeNormals: texture_2d_array<f32>;
+// How far up its part a point lies, and whether it is of the trunk.
+@group(2) @binding(2) var treeShading: texture_2d_array<f32>;
+// The kind's shadow on the ground under this frame's sun.
+@group(2) @binding(3) var treeShadowPicture: texture_2d<f32>;
+@group(2) @binding(4) var treePictureSampler: sampler;
+
+// A quad's draw: no model, the tile's tree instances alone.
+struct TreeQuadIn {
+    @builtin(vertex_index) vertexIndex: u32,
+    @location(3) instancePosition: vec2f,
+    @location(4) instanceHeight: f32,
+    @location(5) instancePacked: u32,
+}
+
+// The corner of a quad drawn as a strip of four: x across, y along.
+fn treeQuadCorner(vertexIndex: u32) -> vec2f {
+    return vec2f(f32(vertexIndex & 1u), f32(vertexIndex >> 1u));
+}
+
+struct TreeSpriteVertexOut {
+    @builtin(position) position: vec4f,
+    @location(0) worldPosition: vec3f,
+    @location(1) uv: vec2f,
+    @location(2) @interpolate(flat) right: vec3f,
+    @location(3) @interpolate(flat) up: vec3f,
+    @location(4) @interpolate(flat) tint: f32,
+    @location(5) @interpolate(flat) layer: u32,
+}
+
+// A tree as a picture: a quad in the plane through the crown's middle that
+// faces the camera, as wide as the pictures and as tall as the model seen
+// from the camera's height. Which height's pictures a tree takes is its own
+// throw between the two nearest, so a wood changes pictures tree by tree
+// as the camera tilts, and which side is the tree's turn seen from where
+// the camera stands.
+@vertex
+fn treeSpriteVertex(in: TreeQuadIn) -> TreeSpriteVertexOut {
+    let radius = treeKind.spriteShape.x;
+    let height = treeKind.spriteShape.y;
+    let centreHeight = treeKind.spriteShape.z;
+    let scale = in.instanceHeight * treeTile.heightScale * length(treeTile.modelMatrix[0].xyz);
+    let foot = (treeTile.modelMatrix * vec4f(in.instancePosition, 0.0, 1.0)).xyz;
+
+    let toTree = foot + vec3f(0.0, 0.0, centreHeight * scale) - camera.eye;
+    let span = length(toTree.xy);
+    var ahead = vec2f(0.0, 1.0);
+    if (span > 1e-6) {
+        ahead = toTree.xy / span;
+    }
+    let chance = f32((in.instancePacked * 0x9E3779B1u) >> 24u) / 256.0;
+    let lastElevation = treeKind.views.x - 1.0;
+    let tilt = clamp(atan2(-toTree.z, span) / 1.570796327, 0.0, 1.0) * lastElevation;
+    let elevationIndex = min(floor(tilt + chance), lastElevation);
+    let elevation = elevationIndex / max(lastElevation, 1.0) * 1.570796327;
+    let sinElevation = sin(elevation);
+    let cosElevation = cos(elevation);
+
+    let turn = f32(in.instancePacked & 0xFFFFu) / 65535.0;
+    let side = turn + 0.25 - atan2(ahead.y, ahead.x) / 6.283185307;
+    let azimuthIndex = floor(fract(side + 0.5 / treeKind.views.y) * treeKind.views.y);
+
+    let right = vec3f(ahead.y, -ahead.x, 0.0);
+    let up = vec3f(ahead * sinElevation, cosElevation);
+    let away = vec3f(ahead * cosElevation, -sinElevation);
+    let corner = treeQuadCorner(in.vertexIndex);
+    let across = (corner.x * 2.0 - 1.0) * radius;
+    let along = mix(-radius * sinElevation, radius * sinElevation + height * cosElevation, corner.y);
+    let worldPosition = foot + scale * (right * across + up * along - away * (centreHeight * sinElevation));
+
+    var out: TreeSpriteVertexOut;
+    out.position = select(camera.matrix * vec4f(worldPosition, 1.0), vec4f(0.0, 0.0, 0.0, 1.0), treeIsOfOtherKind(in.instancePacked));
+    out.worldPosition = worldPosition;
+    out.uv = vec2f(corner.x, 1.0 - corner.y);
+    out.right = right;
+    out.up = up;
+    out.tint = f32((in.instancePacked >> 16u) & 0xFFu) / 255.0;
+    out.layer = u32(elevationIndex * treeKind.views.y + azimuthIndex);
+    return out;
+}
+
+// The model's colours and light over the picture: nothing where the picture
+// has no tree.
+@fragment
+fn treeSpriteFragment(in: TreeSpriteVertexOut) -> @location(0) vec4f {
+    let facing = textureSample(treeNormals, treePictureSampler, in.uv, in.layer);
+    let part = textureSample(treeShading, treePictureSampler, in.uv, in.layer).rg;
+    if (facing.a < 0.5) {
+        discard;
+    }
+    let local = facing.rgb * 2.0 - 1.0;
+    let normal = normalize(in.right * local.x + in.up * local.y + cross(in.right, in.up) * local.z);
+
+    let crown = mix(treeTile.crownShadeColor.rgb, treeTile.crownColor.rgb, part.x);
+    let trunk = treeTile.trunkColor.rgb * (0.85 + 0.2 * part.x);
+    let base = select(crown, trunk, part.y > 0.5) * (0.86 + 0.28 * in.tint);
+
+    let diffuse = max(dot(normal, treeFrame.lightDirection.xyz), 0.0);
+    let shade = 0.68 + 0.26 * diffuse + 0.06 * saturate(normal.z);
+    return vec4f(applyGroundFog(base * shade, in.worldPosition, buildingFog), 1.0);
+}
+
+// A tree's shadow on the ground: a quad along the direction the shadow
+// falls in, from a radius behind the foot to a radius past where the top's
+// shadow lands, with the kind's silhouette on it.
 struct TreeShadowVertexOut {
     @builtin(position) position: vec4f,
     @location(0) worldPoint: vec2f,
+    @location(1) uv: vec2f,
 }
 
 @vertex
-fn treeShadowVertex(in: TreeVertexIn) -> TreeShadowVertexOut {
-    let turn = f32(in.instancePacked & 0xFFFFu) / 65535.0 * 6.283185307;
-    let local = in.position * (in.instanceHeight * treeTile.heightScale);
-    let light = treeFrame.lightDirection.xyz;
-    // The sun never below a fifth of the sky, so a shadow stays in bounds.
-    let slide = light.xy / max(light.z, 0.2) * local.z;
-    let point = treeTurned(local.xy, sin(turn), cos(turn)) + in.instancePosition - slide;
+fn treeShadowVertex(in: TreeQuadIn) -> TreeShadowVertexOut {
+    let fall = treeKind.shadowAxis.xy;
+    let radius = treeKind.shadowExtent.x;
+    let corner = treeQuadCorner(in.vertexIndex);
+    let local = fall * mix(-radius, radius + treeKind.shadowExtent.y, corner.y)
+        + vec2f(-fall.y, fall.x) * ((corner.x * 2.0 - 1.0) * radius);
+    let point = in.instancePosition + local * (in.instanceHeight * treeTile.heightScale);
     let worldPosition = treeTile.modelMatrix * vec4f(point, 0.0, 1.0);
     var out: TreeShadowVertexOut;
     out.position = select(camera.matrix * worldPosition, vec4f(0.0, 0.0, 0.0, 1.0), treeIsOfOtherKind(in.instancePacked));
     out.worldPoint = worldPosition.xy;
+    out.uv = vec2f(corner.x, 1.0 - corner.y);
     return out;
 }
 
@@ -130,5 +260,6 @@ fn treeShadowVertex(in: TreeVertexIn) -> TreeShadowVertexOut {
 // has.
 @fragment
 fn treeShadowFragment(in: TreeShadowVertexOut) -> @location(0) vec4f {
-    return vec4f(1.0 - shadow.eyeAndStrength.w * shadowCascadeBlend(shadow, in.worldPoint).y, 0.0, 0.0, 1.0);
+    let cover = textureSample(treeShadowPicture, treePictureSampler, in.uv).r;
+    return vec4f(1.0 - cover * shadow.eyeAndStrength.w * shadowCascadeBlend(shadow, in.worldPoint).y, 0.0, 0.0, 1.0);
 }

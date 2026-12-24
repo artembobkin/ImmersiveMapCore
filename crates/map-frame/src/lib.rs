@@ -22,5 +22,7 @@ pub mod planner;
 pub mod pyramid;
 pub mod road_labels;
 pub mod tile_grid;
+pub mod tree_detail;
+pub mod tree_pictures;
 pub mod trees;
 pub mod view;

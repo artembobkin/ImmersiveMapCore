@@ -108,32 +108,43 @@ fn shadowWindowVisibility(cascade: ShadowCascade, shadowMap: texture_depth_2d_ar
     return visibility * (1.0 / 16.0);
 }
 
+// One bilinear compare at the point: the hardware's own 2x2 ramp, a quarter
+// of the tent's lookups. What a far wall or roof reads, where a texel of the
+// far window is wider than the softening would show.
+fn shadowWindowPlainVisibility(cascade: ShadowCascade, shadowMap: texture_depth_2d_array, shadowSampler: sampler_comparison, slice: u32, uvz: vec3f) -> f32 {
+    return textureSampleCompareLevel(shadowMap, shadowSampler, uvz.xy, slice, uvz.z - cascade.depthBias);
+}
+
 // One window's visibility at a point: the receiver stepped off its surface
 // by the window's normal offset (`normal` zero for the ground), lit outside
 // its sampling rectangle. The light projection is orthographic: no divide.
-fn shadowCascadeVisibility(cascade: ShadowCascade, shadowMap: texture_depth_2d_array, shadowSampler: sampler_comparison, slice: u32, worldPos: vec3f, normal: vec3f) -> f32 {
+// `isPlain` takes one compare in place of the tent's four.
+fn shadowCascadeVisibility(cascade: ShadowCascade, shadowMap: texture_depth_2d_array, shadowSampler: sampler_comparison, slice: u32, worldPos: vec3f, normal: vec3f, isPlain: bool) -> f32 {
     let position = worldPos + normal * cascade.normalOffsetWorld;
     let uvz = (cascade.worldToShadowTexture * vec4f(position, 1.0)).xyz;
     if (!shadowWindowContains(cascade, uvz)) {
         return 1.0;
+    }
+    if (isPlain) {
+        return shadowWindowPlainVisibility(cascade, shadowMap, shadowSampler, slice, uvz);
     }
     return shadowWindowVisibility(cascade, shadowMap, shadowSampler, slice, uvz);
 }
 
 // The map's visibility at a point, 1 fully lit: the near window where it
 // reaches, the far one beyond it, the two blended over the near window's
-// fade band.
-fn shadowMapVisibility(shadow: Shadow, shadowMap: texture_depth_2d_array, shadowSampler: sampler_comparison, worldPos: vec3f, normal: vec3f, blend: vec3f) -> f32 {
+// fade band. `isFarPlain` reads the far window with one compare.
+fn shadowMapVisibility(shadow: Shadow, shadowMap: texture_depth_2d_array, shadowSampler: sampler_comparison, worldPos: vec3f, normal: vec3f, blend: vec3f, isFarPlain: bool) -> f32 {
     var nearVisibility = 1.0;
     if (blend.x > 0.0) {
-        nearVisibility = shadowCascadeVisibility(shadow.near, shadowMap, shadowSampler, kShadowNearSlice, worldPos, normal);
+        nearVisibility = shadowCascadeVisibility(shadow.near, shadowMap, shadowSampler, kShadowNearSlice, worldPos, normal, false);
     }
     if (blend.z == 0.0) {
         return nearVisibility;
     }
     var farVisibility = 1.0;
     if (blend.x < 1.0) {
-        farVisibility = shadowCascadeVisibility(shadow.far, shadowMap, shadowSampler, kShadowFarSlice, worldPos, normal);
+        farVisibility = shadowCascadeVisibility(shadow.far, shadowMap, shadowSampler, kShadowFarSlice, worldPos, normal, isFarPlain);
     }
     return mix(farVisibility, nearVisibility, blend.x);
 }
@@ -168,7 +179,9 @@ fn sampleShadowFactor(shadow: Shadow, shadowMap: texture_depth_2d_array, shadowS
     if (geometricVisibility <= 0.0) {
         return 1.0 - kShadowSelfShadowStrengthFraction * strength * fade;
     }
-    let mapVisibility = shadowMapVisibility(shadow, shadowMap, shadowSampler, worldPos, normal, blend);
+    // A wall, a roof or a model reads the far window with one compare: the
+    // ground, which has no normal, keeps the tent there.
+    let mapVisibility = shadowMapVisibility(shadow, shadowMap, shadowSampler, worldPos, normal, blend, hasNormal);
     let selfShadowAmount = (1.0 - geometricVisibility) * kShadowSelfShadowStrengthFraction;
     let castShadowAmount = geometricVisibility * (1.0 - mapVisibility);
     let shadowAmount = min(1.0, selfShadowAmount + castShadowAmount);

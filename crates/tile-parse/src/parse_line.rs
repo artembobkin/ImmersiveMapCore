@@ -215,7 +215,6 @@ struct GeneratedPolygon {
     distances: Vec<f32>,
     parameters: Vec<f32>,
     indices: Vec<u32>,
-    edge_line_indices: Vec<u32>,
 }
 
 impl GeneratedPolygon {
@@ -226,12 +225,6 @@ impl GeneratedPolygon {
         self.normals.push(normal);
         self.distances.push(distance);
         self.parameters.push(parameter);
-    }
-
-    #[inline(always)]
-    fn edge_line(&mut self, a: u32, b: u32) {
-        self.edge_line_indices.push(a);
-        self.edge_line_indices.push(b);
     }
 }
 
@@ -314,25 +307,24 @@ impl ParseLine {
             o.feather_start && !o.start_cap_round && feathers_ends,
             o.feather_end && !o.end_cap_round && feathers_ends,
             o.emits_arc_length,
-            o.deferred_extrusion,
             o.subdivision_step,
             &mut polygon,
         );
         if o.line_join_round {
-            append_round_joins(&pre, extruded, o.emits_arc_length, o.deferred_extrusion, &mut polygon);
+            append_round_joins(&pre, extruded, o.emits_arc_length, &mut polygon);
         }
         if o.start_cap_round
             && let Some(first) = pre.first_valid
         {
             let parameter = if o.emits_arc_length { pre.point_arc_lengths[0] } else { 1.0 };
-            append_cap(pre.points[0], pre.segment_directions[first], extruded, true, parameter, o.deferred_extrusion, &mut polygon);
+            append_cap(pre.points[0], pre.segment_directions[first], extruded, true, parameter, &mut polygon);
         }
         if o.end_cap_round
             && let Some(last) = pre.last_valid
         {
             let end = points.len() - 1;
             let parameter = if o.emits_arc_length { pre.point_arc_lengths[end] } else { 1.0 };
-            append_cap(pre.points[end], pre.segment_directions[last], extruded, false, parameter, o.deferred_extrusion, &mut polygon);
+            append_cap(pre.points[end], pre.segment_directions[last], extruded, false, parameter, &mut polygon);
         }
         if o.deferred_extrusion {
             return quantize_deferred(polygon, o.emits_arc_length);
@@ -503,7 +495,6 @@ fn append_segments(
     feather_start: bool,
     feather_end: bool,
     emits_arc_length: bool,
-    emits_edge_lines: bool,
     subdivision_step: Option<f32>,
     polygon: &mut GeneratedPolygon,
 ) {
@@ -559,19 +550,12 @@ fn append_segments(
             let rb = base + (r * 2) as u32;
             polygon.indices.extend_from_slice(&[rb, rb + 1, rb + 2, rb + 1, rb + 3, rb + 2]);
         }
-        if emits_edge_lines {
-            for r in 0..rows_ref.len() - 1 {
-                let rb = base + (r * 2) as u32;
-                polygon.edge_line(rb, rb + 2);
-                polygon.edge_line(rb + 1, rb + 3);
-            }
-        }
     }
 }
 
 /// The wedge on the outside of each turn, a fan from the centre along the
 /// rim's arc in steps sized to the turn.
-fn append_round_joins(pre: &PrecomputedLine, extruded: f32, emits_arc_length: bool, emits_edge_lines: bool, polygon: &mut GeneratedPolygon) {
+fn append_round_joins(pre: &PrecomputedLine, extruded: f32, emits_arc_length: bool, polygon: &mut GeneratedPolygon) {
     if pre.points.len() <= 2 {
         return;
     }
@@ -612,15 +596,10 @@ fn append_round_joins(pre: &PrecomputedLine, extruded: f32, emits_arc_length: bo
             polygon.indices.push(if inner_is_left { rim0 } else { rim1 });
             polygon.indices.push(base);
         }
-        if emits_edge_lines {
-            for s in 0..steps {
-                polygon.edge_line(base + 1 + s as u32, base + 2 + s as u32);
-            }
-        }
     }
 }
 
-fn append_cap(center: V2, direction: V2, radius: f32, flip: bool, parameter: f32, emits_edge_lines: bool, polygon: &mut GeneratedPolygon) {
+fn append_cap(center: V2, direction: V2, radius: f32, flip: bool, parameter: f32, polygon: &mut GeneratedPolygon) {
     let forward = if flip { -direction } else { direction };
     let right = V2::new(-forward.y, forward.x);
     let base = polygon.vertices.len() as u32;
@@ -632,11 +611,6 @@ fn append_cap(center: V2, direction: V2, radius: f32, flip: bool, parameter: f32
     }
     for i in 1..semicircle.len() {
         polygon.indices.extend_from_slice(&[base + i as u32, base + i as u32 + 1, base]);
-    }
-    if emits_edge_lines {
-        for i in 1..semicircle.len() {
-            polygon.edge_line(base + i as u32, base + i as u32 + 1);
-        }
     }
 }
 
@@ -662,7 +636,6 @@ fn quantize_deferred(polygon: GeneratedPolygon, emits_arc_length: bool) -> Optio
         line_normals: polygon.normals.iter().map(|&n| ParseLine::quantize_normal(n)).collect(),
         vertices: polygon.centres,
         indices: polygon.indices,
-        edge_line_indices: polygon.edge_line_indices,
         outline_starts: Vec::new(),
     })
 }
@@ -842,13 +815,13 @@ mod tests {
     }
 
     #[test]
-    fn deferred_ribbons_keep_the_centreline_and_emit_edge_lines() {
+    fn deferred_ribbons_keep_the_centreline() {
         let mut o = opts(20.0);
         o.deferred_extrusion = true;
         let p = ParseLine::new().parse(&[V2::new(100.0, 100.0), V2::new(300.0, 100.0)], &o).unwrap();
         assert_eq!(p.vertices[0], V2::new(100.0, 3996.0));
         assert_eq!(p.line_normals[0], [0, 127]);
-        assert_eq!(p.edge_line_indices, vec![0, 2, 1, 3]);
+        assert_eq!(p.indices.len(), 6);
     }
 
     #[test]

@@ -25,10 +25,6 @@ override kTileRoadBlended: bool = false;
 /// texture (ground-relief.wgsl). The fills on the relief shade their slopes
 /// (groundReliefHillshade) and darken where the terrain hides the sky.
 override kTileGroundRelief: bool = false;
-/// How far the relief's line primitives (the roads' edge lines) are pulled
-/// toward the eye, a share of the clip w: WebGPU gives a line no depth bias,
-/// which the relief's other classes over the ground draw with.
-override kTileReliefLineDepthPull: f32 = 0.0;
 
 struct Camera {
     matrix: mat4x4f,
@@ -42,8 +38,8 @@ struct TileDraw {
     model: mat4x4f,
     depthOffset: f32,
     depthRankStep: f32,
-    // The road edge lines draw at a share of the road's alpha.
-    alphaScale: f32,
+    // Unread: the slot the other tile shaders' draws keep their alpha scale in.
+    reserved: f32,
     // Tile units per layout point at the source tile's nominal display scale:
     // the dash pattern stays anchored to the geometry (the Swift LineDashUniform).
     dashUnitsPerPoint: f32,
@@ -172,7 +168,6 @@ fn tileVertex(in: VertexIn, @builtin(instance_index) drawIndex: u32) -> VertexOu
     let layerDepthScale = 1.0 - draw.depthOffset - styleRank * draw.depthRankStep - kFlatTileLayerDepthStep;
     if (kTileGroundRelief) {
         out.position.z *= 1.0 + kReliefGroundBehind - (1.0 - layerDepthScale) * kReliefBandScale;
-        out.position.z -= kTileReliefLineDepthPull * out.position.w;
         out.reliefUV = groundReliefShadingUV(localPosition);
     } else {
         out.position.z *= layerDepthScale / kFlatRealDepthScale;
@@ -259,7 +254,6 @@ fn tileRoadFragment(in: VertexOut) -> @location(0) vec4f {
     let draw = draws[in.drawIndex];
     var color = in.color;
     if (kTileRoadBlended) {
-        color.a *= draw.alphaScale;
         // The derivative before the discard: fwidth needs the whole quad.
         let parameterSpan = fwidth(in.lineParameterRaw);
         let lineStyle = lineStyles[in.styleIndex];

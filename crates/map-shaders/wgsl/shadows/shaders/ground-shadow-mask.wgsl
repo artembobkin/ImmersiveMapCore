@@ -58,6 +58,6 @@ fn groundShadowMaskFragment(@builtin(position) position: vec4f) -> @location(0) 
     if (blend.y <= 0.0) {
         return vec4f(1.0);
     }
-    let mapVisibility = shadowMapVisibility(shadow, shadowMap, shadowSampler, worldPosition, vec3f(0.0), blend);
+    let mapVisibility = shadowMapVisibility(shadow, shadowMap, shadowSampler, worldPosition, vec3f(0.0), blend, false);
     return vec4f(1.0 - (1.0 - mapVisibility) * strength * blend.y);
 }

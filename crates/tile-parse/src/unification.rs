@@ -42,7 +42,9 @@ use crate::prepared_labels::{PreparedLabels, TileLabelsMeta};
 /// 8: the names along the lines come in runs of one look
 /// (`RoadLabels::style_runs`), the rivers' beside the streets', in place of
 /// one style for all of them.
-pub const PREPARED_FORMAT_VERSION: u32 = 8;
+/// 9: a road has no edge lines: a road layer's indices are the bodies of its
+/// roads alone, and the tile states no boundary in them.
+pub const PREPARED_FORMAT_VERSION: u32 = 9;
 
 pub const ARENA_SPAN_ALIGNMENT: usize = 256;
 
@@ -276,8 +278,6 @@ pub struct GeometryLayer {
     pub line_styles: Vec<TileLineStyle>,
     /// Ground only: the boundary between fills and ribbons, in index elements.
     pub fills_index_count: Option<usize>,
-    /// Road buckets only: where the edge lines start.
-    pub edge_line_index_start: Option<usize>,
     /// The style index of each vertex, for the run scan.
     vertex_styles: Vec<u8>,
 }
@@ -353,8 +353,7 @@ fn unify_polygon_layer(polygon_by_style: &BTreeMap<u8, Vec<ParsedPolygon>>, styl
 }
 
 /// One road layer: the style indices handed out by class priority, the lowest
-/// first, and the polygons nearest first. The indices are the bodies as
-/// triangles, then the edge lines as line segments.
+/// first, and the polygons nearest first.
 fn unify_ordered_road_layer(sorted: &[&OrderedRoadPolygon], styles: &BTreeMap<u8, BakedStyle>) -> GeometryLayer {
     let mut layer = GeometryLayer::default();
     let mut priority: BTreeMap<u8, i32> = BTreeMap::new();
@@ -380,14 +379,8 @@ fn unify_ordered_road_layer(sorted: &[&OrderedRoadPolygon], styles: &BTreeMap<u8
         let (sa, sb) = (index_of.get(&a.style_key).copied().unwrap_or(0), index_of.get(&b.style_key).copied().unwrap_or(0));
         sb.cmp(&sa).then(ia.cmp(ib))
     });
-    let mut offsets = Vec::with_capacity(nearest_first.len());
     for (_, p) in &nearest_first {
-        offsets.push(layer.vertex_count as u32);
         layer.append_polygon(&p.polygon, index_of.get(&p.style_key).copied().unwrap_or(0));
-    }
-    layer.edge_line_index_start = Some(layer.indices.len());
-    for ((_, p), offset) in nearest_first.iter().zip(offsets) {
-        layer.indices.extend(p.polygon.edge_line_indices.iter().map(|i| i.wrapping_add(offset)));
     }
     layer
 }
@@ -475,7 +468,6 @@ pub struct TileArenaMeta {
     pub spans: Vec<ArenaSpan>,
     pub text_run_counts: TextRunCounts,
     pub ground_style_runs: Vec<GroundStyleRun>,
-    pub road_edge_line_index_starts: Vec<usize>,
     pub tree_quarter_starts: Vec<u32>,
     /// The labels' records and run styles, their vertices the label slots.
     pub labels: TileLabelsMeta,
@@ -662,7 +654,6 @@ pub fn write_arena(unified: &UnifiedTile, ground_is_flattened: bool, trees: &[u8
         spans: w.spans,
         text_run_counts,
         ground_style_runs: scan_ground_runs(&unified.ground, ground_is_flattened),
-        road_edge_line_index_starts: unified.roads.iter().map(|l| l.edge_line_index_start.unwrap_or(l.indices.len())).collect(),
         tree_quarter_starts: tree_quarter_starts.to_vec(),
         labels,
     };
@@ -719,12 +710,11 @@ mod tests {
     }
 
     #[test]
-    fn roads_rank_by_class_and_go_nearest_first_with_edge_lines_last() {
+    fn roads_rank_by_class_and_go_nearest_first() {
         let mut r = ReadingStageResult::default();
         r.register_road_style(style(1.0), 1);
         r.register_road_style(style(1.0), 2);
-        let mut road = quad(0.0, 10.0);
-        road.edge_line_indices = vec![0, 1];
+        let road = quad(0.0, 10.0);
         r.append_road(road.clone(), 2, RoadStructureKind::Ground, 0, 10, RoadPassRole::Fill);
         r.append_road(road, 1, RoadStructureKind::Ground, 0, 20, RoadPassRole::Fill);
         let u = unify(&r);
@@ -732,8 +722,7 @@ mod tests {
         assert_eq!(fill.vertex_count, 8);
         // Key 2 has the lower priority: style index 0. Key 1: index 1, drawn first (nearest).
         assert_eq!(fill.vertex_styles[0], 1);
-        assert_eq!(fill.edge_line_index_start, Some(12));
-        assert_eq!(&fill.indices[12..], &[0, 1, 4, 5]);
+        assert_eq!(fill.indices.len(), 12);
     }
 
     #[test]

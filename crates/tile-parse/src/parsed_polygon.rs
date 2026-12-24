@@ -25,11 +25,6 @@ pub struct ParsedPolygon {
     /// itself (a join's or a cap's hub). Empty for pre-extruded ribbons and
     /// fills, whose vertices are final.
     pub line_normals: Vec<[i8; 2]>,
-    /// A deferred ribbon's edge lines: the rim as line segments, two indices
-    /// each, over the rim vertices `indices` reads too. The road buckets
-    /// draw them apart from the body as one-pixel lines at half the road's
-    /// alpha that soften its hard edge. Empty for everything else.
-    pub edge_line_indices: Vec<u32>,
     /// A fill kept as its outline for the flattening: where each ring starts
     /// in `vertices`, the exterior first and its holes after it, every ring
     /// closed implicitly, the exterior counter-clockwise and the holes
