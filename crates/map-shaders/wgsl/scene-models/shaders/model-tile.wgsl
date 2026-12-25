@@ -262,9 +262,18 @@ fn modelTileFragment(in: ModelTileFragmentIn) -> @location(0) vec4f {
 // wide it is in sixteenths of a bay, in the next three how tall, (2 + n) / 10
 // of a storey, in the top bit whether its head is an arch.
 
-// The share of the lit windows of a wall whose light burns: not every room
-// has its light on.
-const kDrawnWindowLitShare: f32 = 0.55;
+// A wall's light is the first of its building's lights, and each window
+// takes one of the building's own, or none: not every room has its light on.
+// The lights' rows are the landmarks editor's lamps: a home's are the twelve
+// from row 0, which light 385 rooms of 1000 between them, an office's the
+// four from row 12, half of its rooms. Any other row is that one light on
+// every window.
+const kDrawnWindowHomeFirst: u32 = 0u;
+const kDrawnWindowHomeCount: u32 = 12u;
+const kDrawnWindowHomeShare: f32 = 0.385;
+const kDrawnWindowOfficeFirst: u32 = 12u;
+const kDrawnWindowOfficeCount: u32 = 4u;
+const kDrawnWindowOfficeShare: f32 = 0.5;
 // How much darker the glass is under the window's head than at its sill, the
 // shade of the wall's own thickness over it.
 const kDrawnWindowHeadShade: f32 = 0.22;
@@ -278,13 +287,31 @@ fn drawnWindowGlass(window: u32) -> vec3f {
     return vec3f(f32((window >> 8u) & 255u), f32((window >> 16u) & 255u), f32(window >> 24u)) / 255.0;
 }
 
-// One number from 0 to 1 a window, the same at every zoom and from every side.
-fn drawnWindowHash(cell: vec2f, window: u32) -> f32 {
+// Two numbers from 0 to 1 a window, the same at every zoom and from every side.
+fn drawnWindowHash(cell: vec2f, window: u32) -> vec2f {
     let at = bitcast<vec2u>(vec2i(floor(cell)));
     var h = (window & 255u) ^ (at.x * 0x9e3779b9u) ^ (at.y * 0x85ebca6bu);
     h = (h ^ (h >> 16u)) * 0x7feb352du;
     h = (h ^ (h >> 15u)) * 0x846ca68bu;
-    return f32((h ^ (h >> 16u)) & 0xffffu) / 65535.0;
+    h = h ^ (h >> 16u);
+    return vec2f(f32(h & 0xffffu), f32(h >> 16u)) / 65535.0;
+}
+
+// The light of a window of a wall whose light is the row `first`, unlit for
+// a room with its light off.
+fn drawnWindowLight(first: u32, cell: vec2f, window: u32) -> vec4f {
+    var count = 1u;
+    var share = 1.0;
+    if (first == kDrawnWindowHomeFirst) {
+        count = kDrawnWindowHomeCount;
+        share = kDrawnWindowHomeShare;
+    } else if (first == kDrawnWindowOfficeFirst) {
+        count = kDrawnWindowOfficeCount;
+        share = kDrawnWindowOfficeShare;
+    }
+    let hash = drawnWindowHash(cell, window);
+    if (hash.x >= share) { return vec4f(0.0); }
+    return lightOfCode(first + min(u32(hash.y * f32(count)), count - 1u));
 }
 
 // How much of the pixel is glass, 0 to 1, and in y how far up the window the
@@ -356,14 +383,16 @@ fn compactModelTileFragment(in: CompactModelTileFragmentIn) -> @location(0) vec4
     }
     var color = base * lit;
     if (modelTileLighting.wall.w > 0.0) {
-        let light = lightOfCode(in.light);
-        if (light.w > 0.0) {
-            if (drawsWindows) {
-                // The wall does not burn: its windows do, a share of them.
-                let burns = step(drawnWindowHash(in.cell, in.window), kDrawnWindowLitShare);
+        if (drawsWindows) {
+            // The wall does not burn: its windows do, each by its own light.
+            let light = drawnWindowLight(in.light, in.cell, in.window);
+            if (light.w > 0.0) {
                 let burning = select(light.xyz, drawnWindowGlass(in.window) * light.xyz, light.w > 1.5);
-                color = mix(color, burning, glassShare * burns);
-            } else {
+                color = mix(color, burning, glassShare);
+            }
+        } else {
+            let light = lightOfCode(in.light);
+            if (light.w > 0.0) {
                 color = select(light.xyz, in.color * light.xyz, light.w > 1.5);
             }
         }
