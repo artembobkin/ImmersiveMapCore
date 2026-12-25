@@ -69,6 +69,15 @@ const kTileDeferredRibbonMaximumUnits: f32 = 1024.0;
 const kTileRoadMinimumHalfWidthPx: f32 = 0.5;
 // The style ranks of one road band: a style past the last shares it.
 const kTileRoadBandRanks: f32 = 12.0;
+// The side of a tile's square in its own units (tile-parse, TILE_EXTENT).
+const kTileExtent: f32 = 4096.0;
+// How far past its tile's square a blended road is still drawn
+// (tileRoadFragment), in tile units and in pixels, added: enough that no
+// pixel on the seam of two tiles is left to neither, each finding the seam
+// through its own matrix a thousandth of a unit apart, and little enough
+// that a pixel's centre seldom falls where both draw.
+const kTileRoadSeamOverlapUnits: f32 = 1.0 / 256.0;
+const kTileRoadSeamOverlapPx: f32 = 1.0 / 1024.0;
 // The ground relief's depth (kTileGroundRelief): a hill has to hide the
 // buildings behind it, so a flattened tile raised by its terrain keeps the
 // real geometry's depth scale, which the camera applied (kFlatRealDepthScale
@@ -101,6 +110,9 @@ struct VertexOut {
     @location(7) @interpolate(flat) drawIndex: u32,
     // Where the point lies in the terrain its slopes are shaded by (the relief's fills).
     @location(8) reliefUV: vec2f,
+    // Where the point lies in its tile, in tile units: a blended road is cut
+    // at its tile's square by it (tileRoadFragment).
+    @location(9) tilePosition: vec2f,
 }
 
 @vertex
@@ -174,6 +186,7 @@ fn tileVertex(in: VertexIn, @builtin(instance_index) drawIndex: u32) -> VertexOu
         out.reliefUV = vec2f(0.0);
     }
     out.worldPos = worldPosition.xyz;
+    out.tilePosition = localPosition;
     out.styleIndex = in.styleIndex;
     out.lineParameterRaw = f32(in.lineParameter);
     out.lineDistance = f32(in.lineDistance) / 127.0;
@@ -249,6 +262,16 @@ fn tileFragment(in: VertexOut) -> @location(0) vec4f {
 
 /// The road ribbons: the geometry is the road, so there is no coverage. Which
 /// road owns a pixel is the depth test's work, over the rank the vertex wrote.
+///
+/// A road runs past its tile's square, so that two tiles overlap and show no
+/// seam (tile-parse, the separate-road path), and the neighbour draws the
+/// same road there at the same rank. The depth test cannot tell the two
+/// apart: each tile's depth comes through its own matrix, so the second is
+/// now a hair nearer and now a hair farther, and a blended road was painted
+/// twice in patches that moved with the camera. So a blended road is drawn
+/// inside its tile's square alone, where the neighbour's copy is cut the
+/// same way. An opaque road keeps its overlap: painted twice, it is the
+/// same colour.
 @fragment
 fn tileRoadFragment(in: VertexOut) -> @location(0) vec4f {
     let draw = draws[in.drawIndex];
@@ -256,6 +279,10 @@ fn tileRoadFragment(in: VertexOut) -> @location(0) vec4f {
     if (kTileRoadBlended) {
         // The derivative before the discard: fwidth needs the whole quad.
         let parameterSpan = fwidth(in.lineParameterRaw);
+        let seamReach = fwidth(in.tilePosition) * kTileRoadSeamOverlapPx + kTileRoadSeamOverlapUnits;
+        if (any(in.tilePosition < -seamReach) || any(in.tilePosition > vec2f(kTileExtent) + seamReach)) {
+            discard;
+        }
         let lineStyle = lineStyles[in.styleIndex];
         if (lineStyle.dashLengthPoints > 0.0 && parameterSpan > 2e-5) {
             let unitScale = select(draw.dashUnitsPerPoint, 1.0, lineStyle.dashInTileUnits > 0.0);
