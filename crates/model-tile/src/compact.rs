@@ -40,7 +40,8 @@
 //!     48  u32      vertex count, 65535 at most
 //!     52  u32      index count, a multiple of three
 //!     56  u16      byte count of the id
-//!     58  u16      colour count, 256 at most
+//!     58  u16      colour count, 256 at most, in the low fifteen bits. The
+//!                  top bit says the vertices have the windows' columns
 //!     60  u32      replaced building count
 //!     64           the id, UTF-8
 //!                  the replaced buildings: u64 element, u32 map tile zoom
@@ -76,6 +77,33 @@
 //! time: a u16 column, its low bytes and then its high ones.
 //!
 //! The corners of a triangle are of one light.
+//!
+//! The windows of a wall may be drawn, not modelled: the face is plain, and
+//! its vertices say where on it they stand, counted in windows. A piece that
+//! has such a face has seven more columns after the light's, and says so in
+//! the top bit of its colour count:
+//!
+//! ```text
+//!     u16  the bay: how many windows along the wall the vertex stands, in
+//!          256ths of one (a column of u16, as a position's)
+//!     u16  the storey: how many rows of windows up, in 256ths of one
+//!     u8   the window, 0 for a face with none: in its low four bits how
+//!          wide it is in sixteenths of a bay (1 to 15), in the next three
+//!          how tall, `(2 + n) / 10` of a storey, and in the top bit
+//!          whether its head is an arch
+//!     u8 x 3  the glass, red, green, blue: three columns
+//! ```
+//!
+//! The bay and the storey run evenly between the corners of a face, so a
+//! fragment knows which window's cell it is in and where in the cell, and a
+//! window stands in the middle of its cell. A face over five windows and
+//! three storeys has corners (0, 0), (5, 0), (5, 3) and (0, 3) times 256, or
+//! the same counted from any other numbers: a face need not start or end at
+//! a cell's edge, and which of a wall's windows are lit at night is told by
+//! the cells' whole numbers, so two walls that start from different ones
+//! light different windows. The light of such a face is its windows', the
+//! row they burn by: the wall itself never burns, and the face's colour is
+//! the wall's between the windows.
 
 use crate::error::malformed;
 use crate::{ByteWriter, ModelTileContents, ModelTileElement, ModelTileFormatError, ReplacedBuilding};
@@ -93,7 +121,15 @@ pub struct CompactVertex {
     /// What the colour is multiplied by, 255 for 1.
     pub shade: u8,
     /// The row of the map's lights it burns by, `CompactTile::UNLIT` for none.
+    /// On a face with drawn windows, the row its windows burn by.
     pub light: u8,
+    /// Where on a wall with drawn windows the corner stands: the bay and the
+    /// storey, in 256ths of a window's cell. Zero on any other face.
+    pub wall: [u16; 2],
+    /// The drawn window (`CompactTile::window`), 0 for a face with none.
+    pub window: u8,
+    /// The drawn window's glass, red, green, blue.
+    pub glass: [u8; 3],
 }
 
 /// A model to be written: what a baker hands over.
@@ -147,6 +183,10 @@ pub struct CompactTile {
     ///     6   i8 x 2   normal, signed normalized, octahedral
     ///     8   u8 x 3   colour, shaded
     ///     11  u8       light, 255 for none
+    ///     12  u16 x 2  the bay and the storey of a wall with drawn windows,
+    ///                  in 256ths of a window's cell
+    ///     16  u8       the drawn window, 0 for none
+    ///     17  u8 x 3   the drawn window's glass
     /// ```
     pub vertices: Vec<u8>,
     /// A model's indices count from its first vertex.
@@ -161,16 +201,34 @@ impl CompactTile {
     pub const REPLACED_BUILDING_BYTE_COUNT: usize = 12;
     /// The bytes a vertex takes in a piece, and an index.
     pub const PACKED_VERTEX_BYTE_COUNT: usize = 11;
+    /// The same in a piece with the windows' columns.
+    pub const PACKED_WINDOWED_VERTEX_BYTE_COUNT: usize = 19;
+    /// The bit of a piece's colour count that says it has them.
+    pub const WINDOWS_FLAG: u16 = 0x8000;
     pub const PACKED_INDEX_BYTE_COUNT: usize = 2;
     /// The bytes of a decoded vertex.
-    pub const VERTEX_STRIDE: usize = 12;
+    pub const VERTEX_STRIDE: usize = 20;
     pub const NORMAL_OFFSET: usize = 6;
     pub const COLOUR_OFFSET: usize = 8;
     pub const LIGHT_OFFSET: usize = 11;
+    pub const WALL_OFFSET: usize = 12;
+    pub const WINDOW_OFFSET: usize = 16;
+    pub const GLASS_OFFSET: usize = 17;
+    /// The steps of a window's cell a wall's coordinate counts in.
+    pub const WALL_STEPS: f32 = 256.0;
     pub const MOST_VERTICES: usize = 65_535;
     /// The rows of the map's lights.
     pub const LIGHT_COUNT: u8 = 24;
     pub const UNLIT: u8 = 255;
+
+    /// A drawn window's byte: `width` of the bay and `height` of the storey
+    /// it takes, each a share from 0 to 1, taken to the nearest step there
+    /// is. Never 0, which is a face with no windows.
+    pub fn window(width: f32, height: f32, arched: bool) -> u8 {
+        let wide = (width * 16.0).round().clamp(1.0, 15.0) as u8;
+        let tall = (height * 10.0 - 2.0).round().clamp(0.0, 7.0) as u8;
+        wide | tall << 4 | u8::from(arched) << 7
+    }
 
     /// Reads a tile and everything in it, checked: no index names a vertex
     /// past its model's, no vertex a colour or a light there is not.
@@ -300,6 +358,7 @@ impl CompactModel {
         if self.colours.len() > 256 {
             return refuse("more than 256 colours");
         }
+        let windowed = self.vertices.iter().any(|vertex| vertex.window != 0);
         if self.id.len() > usize::from(u16::MAX) {
             return refuse("its id is too long");
         }
@@ -356,7 +415,7 @@ impl CompactModel {
         writer.u32(order.len() as u32);
         writer.u32(steps.len() as u32);
         writer.bytes(&(self.id.len() as u16).to_le_bytes());
-        writer.bytes(&(self.colours.len() as u16).to_le_bytes());
+        writer.bytes(&(self.colours.len() as u16 | if windowed { CompactTile::WINDOWS_FLAG } else { 0 }).to_le_bytes());
         writer.u32(self.replaced_buildings.len() as u32);
         writer.bytes(self.id.as_bytes());
         for replaced in &self.replaced_buildings {
@@ -369,10 +428,23 @@ impl CompactModel {
             let column: Vec<u16> = order.iter().map(|v| zigzag16(v.position[axis].wrapping_sub(std::mem::replace(&mut last, v.position[axis])))).collect();
             write_planes(&mut writer, &column);
         }
-        for column in 0..5 {
+        let bytes_column = |writer: &mut ByteWriter, column: usize| {
             let mut last = 0;
             let bytes: Vec<u8> = order.iter().map(|v| zigzag8(v.bytes[column].wrapping_sub(std::mem::replace(&mut last, v.bytes[column])))).collect();
             writer.bytes(&bytes);
+        };
+        for column in 0..5 {
+            bytes_column(&mut writer, column);
+        }
+        if windowed {
+            for axis in 0..2 {
+                let mut last = 0;
+                let column: Vec<u16> = order.iter().map(|v| zigzag16(v.wall[axis].wrapping_sub(std::mem::replace(&mut last, v.wall[axis])))).collect();
+                write_planes(&mut writer, &column);
+            }
+            for column in 5..9 {
+                bytes_column(&mut writer, column);
+            }
         }
         let steps: Vec<u16> = steps.into_iter().map(|step| step as u16).collect();
         write_planes(&mut writer, &steps);
@@ -388,8 +460,10 @@ impl CompactModel {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct Packed {
     position: [u16; 3],
-    /// The normal's two, the colour, the shade, the light.
-    bytes: [u8; 5],
+    /// The normal's two, the colour, the shade, the light, the window, the
+    /// glass's three.
+    bytes: [u8; 9],
+    wall: [u16; 2],
 }
 
 impl Packed {
@@ -399,7 +473,10 @@ impl Packed {
             if size <= 0.0 { 0 } else { ((f64::from(vertex.position[axis]) - f64::from(minimum[axis])) / size * 65_535.0).round() as u16 }
         });
         let [x, y] = octahedral(vertex.normal);
-        Packed { position, bytes: [x as u8, y as u8, vertex.colour, vertex.shade, vertex.light] }
+        // A face with no windows keeps nothing of them, so two corners that
+        // differ only there are one vertex.
+        let (wall, [red, green, blue]) = if vertex.window == 0 { ([0; 2], [0; 3]) } else { (vertex.wall, vertex.glass) };
+        Packed { position, bytes: [x as u8, y as u8, vertex.colour, vertex.shade, vertex.light, vertex.window, red, green, blue], wall }
     }
 }
 
@@ -460,6 +537,8 @@ struct Piece<'a> {
     index_count: usize,
     replaced: Vec<ReplacedBuilding>,
     colours: &'a [[u8; 3]],
+    /// Whether the vertices have the windows' columns.
+    windowed: bool,
     vertex_columns: &'a [u8],
     index_columns: &'a [u8],
 }
@@ -471,7 +550,9 @@ impl<'a> Piece<'a> {
         let (latitude, longitude, altitude_meters) = (reader.f64()?, reader.f64()?, reader.f32()?);
         let (minimum, maximum) = (reader.vector()?, reader.vector()?);
         let (vertex_count, index_count) = (reader.u32()? as usize, reader.u32()? as usize);
-        let (id_length, colour_count) = (usize::from(reader.u16()?), usize::from(reader.u16()?));
+        let (id_length, colour_field) = (usize::from(reader.u16()?), reader.u16()?);
+        let windowed = colour_field & CompactTile::WINDOWS_FLAG != 0;
+        let colour_count = usize::from(colour_field & !CompactTile::WINDOWS_FLAG);
         let replaced_count = reader.u32()? as usize;
         let id = std::str::from_utf8(reader.bytes(id_length)?).map_err(|_| malformed("a model's id is not text"))?;
         let wrong = |reason: &str| malformed(format!("model {id}: {reason}"));
@@ -501,12 +582,12 @@ impl<'a> Piece<'a> {
             replaced.push(ReplacedBuilding { element, map_tile_zoom });
         }
         let colours = reader.many(colour_count, 3)?.as_chunks::<3>().0;
-        let vertex_columns = reader.many(vertex_count, CompactTile::PACKED_VERTEX_BYTE_COUNT)?;
+        let vertex_columns = reader.many(vertex_count, if windowed { CompactTile::PACKED_WINDOWED_VERTEX_BYTE_COUNT } else { CompactTile::PACKED_VERTEX_BYTE_COUNT })?;
         let index_columns = reader.many(index_count, CompactTile::PACKED_INDEX_BYTE_COUNT)?;
         if !reader.data.is_empty() {
             return Err(wrong("bytes follow its indices"));
         }
-        Ok(Piece { id, latitude, longitude, altitude_meters, minimum, maximum, vertex_count, index_count, replaced, colours, vertex_columns, index_columns })
+        Ok(Piece { id, latitude, longitude, altitude_meters, minimum, maximum, vertex_count, index_count, replaced, colours, windowed, vertex_columns, index_columns })
     }
 
     /// The vertices as the GPU draws them, their positions shares of the
@@ -557,6 +638,24 @@ impl<'a> Piece<'a> {
                 vertex[CompactTile::COLOUR_OFFSET + k] = ((u32::from(*channel) * u32::from(shade) + 127) / 255) as u8;
             }
             vertex[CompactTile::LIGHT_OFFSET] = light;
+        }
+        // A piece without the columns leaves the eight bytes as they came, zero.
+        if self.windowed {
+            for axis in 0..2 {
+                let (low, high) = (column(11 + axis * 2), column(12 + axis * 2));
+                let mut value = 0u16;
+                for ((vertex, low), high) in out.iter_mut().zip(low).zip(high) {
+                    value = value.wrapping_add(unzigzag16(u16::from_le_bytes([*low, *high])));
+                    vertex[CompactTile::WALL_OFFSET + axis * 2..CompactTile::WALL_OFFSET + axis * 2 + 2].copy_from_slice(&value.to_le_bytes());
+                }
+            }
+            for k in 0..4 {
+                let mut value = 0u8;
+                for (vertex, coded) in out.iter_mut().zip(column(15 + k)) {
+                    value = value.wrapping_add(unzigzag8(*coded));
+                    vertex[CompactTile::WINDOW_OFFSET + k] = value;
+                }
+            }
         }
         Ok(())
     }

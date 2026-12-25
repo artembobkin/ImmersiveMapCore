@@ -296,7 +296,7 @@ mod tests {
 
     #[test]
     fn a_compact_tile_is_described_with_no_texture() {
-        let vertex = |x: f32, y: f32| CompactVertex { position: [x, y, 5.0], normal: [0.0, 0.0, 1.0], colour: 0, shade: 255, light: 255 };
+        let vertex = |x: f32, y: f32| CompactVertex { position: [x, y, 5.0], normal: [0.0, 0.0, 1.0], colour: 0, shade: 255, light: 255, wall: [0, 0], window: 0, glass: [0; 3] };
         let model = |id: &str| CompactModel {
             id: id.to_owned(),
             latitude: 55.7602,
@@ -310,7 +310,7 @@ mod tests {
         let pieces = ["a", "b"].map(|id| model(id).piece().unwrap());
         let bytes = assemble(14, 9904, 5121, pieces.iter().map(Vec::as_slice));
         let prepared = prepare_compact(&bytes, 14, 9904, 5121).unwrap();
-        assert_eq!((prepared.vertices.len(), prepared.indices.as_slice()), (6 * 12, [0, 1, 2, 0, 1, 2].as_slice()));
+        assert_eq!((prepared.vertices.len(), prepared.indices.as_slice()), (6 * CompactTile::VERTEX_STRIDE, [0, 1, 2, 0, 1, 2].as_slice()));
         let meta = &prepared.meta;
         assert!(meta.starts_with(r#"{"zoom":14,"x":9904,"y":5121,"vertexCount":6,"indexCount":6,"boundsMinimum":[10,20,5],"boundsMaximum":[110,220,5],"positionMatrix":[100,0,0,0,0,200,0,0,0,0,0,0,10,20,5,1],"models":[{"id":"a","firstVertex":0,"firstIndex":0,"indexCount":3,"#), "{meta}");
         assert!(meta.contains(r#"{"id":"b","firstVertex":3,"firstIndex":3,"indexCount":3,"boundsMinimum":[10,20,5],"boundsMaximum":[110,220,5],"latitude":55.7602,"longitude":37.6186,"altitudeMeters":1.5}"#), "{meta}");

@@ -9,7 +9,7 @@ use model_tile::{CompactModel, CompactTile, CompactVertex, ModelTileElement, Mod
 
 /// A box's corner cut into triangles that share corners, two colours, one light.
 fn model(id: &str, at: f32) -> CompactModel {
-    let vertex = |x: f32, y: f32, z: f32, colour, shade, light| CompactVertex { position: [at + x, y, z], normal: [0.0, -1.0, 0.0], colour, shade, light };
+    let vertex = |x: f32, y: f32, z: f32, colour, shade, light| CompactVertex { position: [at + x, y, z], normal: [0.0, -1.0, 0.0], colour, shade, light, wall: [0, 0], window: 0, glass: [0; 3] };
     CompactModel {
         id: id.to_owned(),
         latitude: 55.75,
@@ -113,12 +113,51 @@ fn what_no_tile_can_hold_is_refused_when_written() {
     assert!(refused(|m| m.indices.push(0)).contains("whole triangles"));
     assert!(refused(|m| m.vertices[0].position[0] = f32::NAN).contains("not a number"));
     let large = |count: u32| {
-        let vertices = (0..count).map(|i| CompactVertex { position: [(i % 256) as f32, (i / 256) as f32, 0.0], normal: [0.0, 0.0, 1.0], colour: 0, shade: 255, light: 255 }).collect();
+        let vertices = (0..count).map(|i| CompactVertex { position: [(i % 256) as f32, (i / 256) as f32, 0.0], normal: [0.0, 0.0, 1.0], colour: 0, shade: 255, light: 255, wall: [0, 0], window: 0, glass: [0; 3] }).collect();
         CompactModel { vertices, indices: (0..count).collect(), ..model("large", 0.0) }
     };
     assert!(large(65_538).piece().unwrap_err().to_string().contains("65538 vertices, and 65535 is the most"));
     let whole = assemble(14, 0, 0, [large(65_535).piece().unwrap().as_slice()]);
     assert_eq!(CompactTile::decode(&whole).unwrap().indices.last(), Some(&65_534));
+}
+
+#[test]
+fn a_wall_with_drawn_windows_comes_back_and_a_piece_without_them_is_as_before() {
+    let plain = model("plain", 0.0).piece().unwrap();
+    // One face over five windows and three storeys, starting a quarter of a
+    // cell in, its light the windows'.
+    let mut walled = model("walled", 100.0);
+    let window = CompactTile::window(0.5, 0.6, true);
+    let glass = [90, 122, 148];
+    for (vertex, wall) in walled.vertices.iter_mut().zip([[64, 0], [1344, 0], [1344, 768], [64, 768], [64, 0]]) {
+        (vertex.wall, vertex.window, vertex.glass, vertex.light) = (wall, window, glass, 2);
+    }
+    let piece = walled.piece().unwrap();
+    // Eight more bytes a vertex, and the mark in the colour count.
+    assert_eq!(piece.len(), plain.len() - "plain".len() + "walled".len() + 7 * 8);
+    assert_eq!(u16::from_le_bytes([piece[58], piece[59]]), 2 | CompactTile::WINDOWS_FLAG);
+    assert_eq!(u16::from_le_bytes([plain[58], plain[59]]), 2);
+
+    // Both in one tile: the plain model's vertices have no windows.
+    let read = CompactTile::decode(&assemble(14, 9904, 5121, [plain.as_slice(), piece.as_slice()])).unwrap();
+    let windows = |vertex: usize| {
+        let at = vertex * CompactTile::VERTEX_STRIDE;
+        let short = |offset: usize| u16::from_le_bytes([read.vertices[at + offset], read.vertices[at + offset + 1]]);
+        let glass = <[u8; 3]>::try_from(&read.vertices[at + CompactTile::GLASS_OFFSET..at + CompactTile::VERTEX_STRIDE]).unwrap();
+        (read.vertices[at + CompactTile::LIGHT_OFFSET], [short(CompactTile::WALL_OFFSET), short(CompactTile::WALL_OFFSET + 2)], read.vertices[at + CompactTile::WINDOW_OFFSET], glass)
+    };
+    assert!((0..7).all(|vertex| windows(vertex) == (windows(vertex).0, [0, 0], 0, [0; 3])));
+    let first = read.models[1].first_vertex;
+    let corners: Vec<_> = read.indices[9..15].iter().map(|index| windows(first + usize::from(*index))).collect();
+    let corner = |bay, storey| (2, [bay, storey], window, glass);
+    assert_eq!(corners, [corner(64, 0), corner(1344, 0), corner(1344, 768), corner(64, 0), corner(1344, 768), corner(64, 768)]);
+    // The other face of the model has none.
+    assert!(read.indices[15..18].iter().all(|index| windows(first + usize::from(*index)) == (3, [0, 0], 0, [0; 3])));
+
+    // The window's byte: half a bay wide, six tenths of a storey tall, arched.
+    assert_eq!(window, 8 | 4 << 4 | 1 << 7);
+    assert_eq!(CompactTile::window(0.0, 0.0, false), 1, "never the 0 of a face with none");
+    assert_eq!(CompactTile::window(1.0, 1.0, false), 15 | 7 << 4);
 }
 
 #[test]

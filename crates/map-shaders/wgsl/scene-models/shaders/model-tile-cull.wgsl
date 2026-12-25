@@ -25,7 +25,7 @@
 // `enable subgroups;` before this text (ModelTileTriangleCuller), which the
 // shader check's naga does not take yet.
 
-// A tile of version 7 (CompactTile): a vertex of three words, and indices of
+// A tile of version 7 (CompactTile): a vertex of five words, and indices of
 // 16 bits, two a word, that count from their model's first vertex. What is
 // written out is of 32 bits and counts from the tile's, for every tile.
 override kCompactTile: bool = false;
@@ -60,7 +60,7 @@ const workgroupSize = 256u;
 
 @group(0) @binding(0) var<uniform> camera: Camera;
 @group(0) @binding(1) var<uniform> parameters: CullParameters;
-// The tile's vertices, four words each, or three: x and y, then z and what is not a place.
+// The tile's vertices, four words each, or five: x and y, then z and what is not a place.
 @group(0) @binding(2) var<storage, read> vertices: array<u32>;
 @group(0) @binding(3) var<storage, read> indices: array<u32>;
 // One run a vec4u: its first triangle among the runs' triangles, its first
@@ -96,7 +96,7 @@ fn composeStoredToClip() -> mat4x4f {
 }
 
 fn clipPosition(index: u32) -> vec4f {
-    let words = select(4u, 3u, kCompactTile);
+    let words = select(4u, 5u, kCompactTile);
     let first = vertices[index * words];
     let second = vertices[index * words + 1u];
     let stored = vec3f(f32(first & 0xffffu), f32(first >> 16u), f32(second & 0xffffu)) / 65535.0;

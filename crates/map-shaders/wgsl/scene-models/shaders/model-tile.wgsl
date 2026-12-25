@@ -27,6 +27,10 @@
 // A tile of version 7 (CompactTile) has no texture: a vertex carries its
 // colour, already shaded, and the light it burns by. It draws by the compact
 // entry points, everything else the same.
+//
+// A wall of such a tile may have its windows drawn here, not modelled: its
+// vertices say where on the wall they stand, counted in windows, and the
+// fragment draws the window of its cell (drawnWindowCoverage).
 
 // The clipped variant: what is below the ground, the plane Z = 0, is not
 // drawn. A tile coming up out of the ground (ExtrusionRise) is drawn
@@ -123,14 +127,18 @@ fn modelTileVertex(in: ModelTileVertexIn, @builtin(instance_index) drawIndex: u3
     return out;
 }
 
-// The 12-byte vertex of a tile of version 7: the position as the first
+// The 20-byte vertex of a tile of version 7: the position as the first
 // three of four unsigned normalized shorts, the normal as two signed
 // normalized bytes on the octahedron, the colour and the light as four
-// unsigned normalized bytes.
+// unsigned normalized bytes, and the drawn windows: the bay and the storey
+// the vertex stands at as two shorts, in 256ths of a window's cell, then the
+// window and its glass as four bytes.
 struct CompactModelTileVertexIn {
     @location(0) position: vec4f,
     @location(1) normal: vec2f,
     @location(2) colorAndLight: vec4f,
+    @location(3) cell: vec2u,
+    @location(4) windowAndGlass: vec4u,
 }
 
 struct CompactModelTileVertexOut {
@@ -140,6 +148,13 @@ struct CompactModelTileVertexOut {
     @location(2) color: vec3f,
     // The corners of a triangle are of one light.
     @location(3) @interpolate(flat) light: u32,
+    // Where on a wall with drawn windows the fragment is: x in bays, y in
+    // storeys.
+    @location(4) cell: vec2f,
+    // The window in the low byte and its glass's red, green and blue in the
+    // next three, the low byte 0 for a face with no windows. The corners of
+    // a triangle are of one window.
+    @location(5) @interpolate(flat) window: u32,
     @builtin(clip_distances) groundClip: array<f32, 1>, // clip-distances
 }
 
@@ -148,6 +163,8 @@ struct CompactModelTileFragmentIn {
     @location(1) worldNormal: vec3f,
     @location(2) color: vec3f,
     @location(3) @interpolate(flat) light: u32,
+    @location(4) cell: vec2f,
+    @location(5) @interpolate(flat) window: u32,
 }
 
 // A direction out of its place on the octahedron |x| + |y| + |z| = 1 seen
@@ -170,6 +187,8 @@ fn compactModelTileVertex(in: CompactModelTileVertexIn, @builtin(instance_index)
     out.worldNormal = normalize(octahedralNormal(in.normal));
     out.color = in.colorAndLight.rgb;
     out.light = u32(round(in.colorAndLight.a * 255.0));
+    out.cell = vec2f(in.cell) / 256.0;
+    out.window = in.windowAndGlass.x | (in.windowAndGlass.y << 8u) | (in.windowAndGlass.z << 16u) | (in.windowAndGlass.w << 24u);
     out.groundClip[0] = select(1.0, worldPosition.z, kModelTileClipsBelowGround); // clip-distances
     return out;
 }
@@ -239,18 +258,114 @@ fn modelTileFragment(in: ModelTileFragmentIn) -> @location(0) vec4f {
     return vec4f(applyGroundFog(color, in.worldPosition, buildingFog), 1.0);
 }
 
-// The same for a tile of version 7, its colour and light the vertices'.
+// The windows drawn on a wall. A window's byte: in its low four bits how
+// wide it is in sixteenths of a bay, in the next three how tall, (2 + n) / 10
+// of a storey, in the top bit whether its head is an arch.
+
+// The share of the lit windows of a wall whose light burns: not every room
+// has its light on.
+const kDrawnWindowLitShare: f32 = 0.55;
+// How much darker the glass is under the window's head than at its sill, the
+// shade of the wall's own thickness over it.
+const kDrawnWindowHeadShade: f32 = 0.22;
+// A cell this many pixels across, and narrower, shows no single window: the
+// wall takes the windows' share of the glass evenly. Wider than the second,
+// every window is drawn.
+const kDrawnWindowFadeStartPixels: f32 = 1.2;
+const kDrawnWindowFadeEndPixels: f32 = 3.5;
+
+fn drawnWindowGlass(window: u32) -> vec3f {
+    return vec3f(f32((window >> 8u) & 255u), f32((window >> 16u) & 255u), f32(window >> 24u)) / 255.0;
+}
+
+// One number from 0 to 1 a window, the same at every zoom and from every side.
+fn drawnWindowHash(cell: vec2f, window: u32) -> f32 {
+    let at = bitcast<vec2u>(vec2i(floor(cell)));
+    var h = (window & 255u) ^ (at.x * 0x9e3779b9u) ^ (at.y * 0x85ebca6bu);
+    h = (h ^ (h >> 16u)) * 0x7feb352du;
+    h = (h ^ (h >> 15u)) * 0x846ca68bu;
+    return f32((h ^ (h >> 16u)) & 0xffffu) / 65535.0;
+}
+
+// How much of the pixel is glass, 0 to 1, and in y how far up the window the
+// pixel is, 0 at the sill and 1 at the head. `cellWidth` is how much of a
+// cell a pixel covers on each axis, and `aspect` how many storeys wide a bay
+// is on the wall, both taken by the caller before any discard.
+fn drawnWindowCoverage(cell: vec2f, window: u32, cellWidth: vec2f, aspect: f32) -> vec2f {
+    let wide = f32(window & 15u) / 16.0;
+    let tall = (2.0 + f32((window >> 4u) & 7u)) / 10.0;
+    let local = fract(cell) - 0.5;
+    let width = max(cellWidth, vec2f(1.0e-5));
+    // The distance to the window's edge in pixels, inside above zero.
+    let inside = (vec2f(wide, tall) * 0.5 - abs(local)) / width;
+    var edge = min(inside.x, inside.y);
+    // An arched head: a half circle as wide as the window, in the wall's own
+    // measure, where a bay and a storey are not of one size.
+    let halfWide = wide * 0.5 * aspect;
+    let headFrom = tall * 0.5 - halfWide;
+    if ((window & 128u) != 0u && headFrom > -tall * 0.5 && local.y > headFrom) {
+        let fromCentre = length(vec2f(local.x * aspect, local.y - headFrom));
+        edge = min(edge, (halfWide - fromCentre) / max(width.y, width.x * aspect));
+    }
+    let drawn = saturate(edge + 0.5);
+    // From afar the windows are their share of the wall.
+    let pixelsACell = 1.0 / max(width.x, width.y);
+    let detail = smoothstep(kDrawnWindowFadeStartPixels, kDrawnWindowFadeEndPixels, pixelsACell);
+    return vec2f(mix(wide * tall, drawn, detail), saturate(local.y / tall + 0.5));
+}
+
+// How many storeys wide a bay is on the wall, from how the wall's place and
+// its cells change across the screen: the cells run evenly over a flat face,
+// so each has one size in the world.
+fn drawnWindowAspect(dPdx: vec3f, dPdy: vec3f, dCdx: vec2f, dCdy: vec2f) -> f32 {
+    let aa = dot(dPdx, dPdx);
+    let ab = dot(dPdx, dPdy);
+    let bb = dot(dPdy, dPdy);
+    let determinant = aa * bb - ab * ab;
+    if (determinant <= 1.0e-20) { return 1.0; }
+    // The squared length of a cell coordinate's gradient over the wall.
+    let bay = (bb * dCdx.x * dCdx.x - 2.0 * ab * dCdx.x * dCdy.x + aa * dCdy.x * dCdy.x) / determinant;
+    let storey = (bb * dCdx.y * dCdx.y - 2.0 * ab * dCdx.y * dCdy.y + aa * dCdy.y * dCdy.y) / determinant;
+    if (bay <= 1.0e-20 || storey <= 1.0e-20) { return 1.0; }
+    return clamp(sqrt(storey / bay), 0.05, 20.0);
+}
+
+// The same for a tile of version 7, its colour and light the vertices'. A
+// wall with drawn windows is the wall's colour and the glass by the window's
+// coverage, and at night its light is its windows', a share of them.
 @fragment
 fn compactModelTileFragment(in: CompactModelTileFragmentIn) -> @location(0) vec4f {
+    // Taken before the discard, in uniform control flow.
+    let cellDx = dpdx(in.cell);
+    let cellDy = dpdy(in.cell);
+    let placeDx = dpdx(in.worldPosition);
+    let placeDy = dpdy(in.worldPosition);
     if (kModelTileClipsBelowGround && in.worldPosition.z < 0.0) { discard; } // no-clip-distances
     let normal = normalize(in.worldNormal);
     let shadowFactor = sampleShadowFactor(shadow, shadowMap, shadowSampler, in.worldPosition, normal);
     let faceLight = modelTileFaceLight(normal, shadow.lightDirection.xyz);
-    var color = in.color * faceLight * shadowColorMultiplier(shadow, shadowFactor) * modelTileLighting.wall.xyz;
+    let lit = faceLight * shadowColorMultiplier(shadow, shadowFactor) * modelTileLighting.wall.xyz;
+    let drawsWindows = (in.window & 255u) != 0u;
+    var base = in.color;
+    var glassShare = 0.0;
+    if (drawsWindows) {
+        let cover = drawnWindowCoverage(in.cell, in.window, abs(cellDx) + abs(cellDy), drawnWindowAspect(placeDx, placeDy, cellDx, cellDy));
+        glassShare = cover.x;
+        let glass = drawnWindowGlass(in.window) * (1.0 - kDrawnWindowHeadShade * smoothstep(0.55, 1.0, cover.y));
+        base = mix(in.color, glass, glassShare);
+    }
+    var color = base * lit;
     if (modelTileLighting.wall.w > 0.0) {
         let light = lightOfCode(in.light);
         if (light.w > 0.0) {
-            color = select(light.xyz, in.color * light.xyz, light.w > 1.5);
+            if (drawsWindows) {
+                // The wall does not burn: its windows do, a share of them.
+                let burns = step(drawnWindowHash(in.cell, in.window), kDrawnWindowLitShare);
+                let burning = select(light.xyz, drawnWindowGlass(in.window) * light.xyz, light.w > 1.5);
+                color = mix(color, burning, glassShare * burns);
+            } else {
+                color = select(light.xyz, in.color * light.xyz, light.w > 1.5);
+            }
         }
     }
     return vec4f(applyGroundFog(color, in.worldPosition, buildingFog), 1.0);
