@@ -113,6 +113,38 @@ struct VertexOut {
     // Where the point lies in its tile, in tile units: a blended road is cut
     // at its tile's square by it (tileRoadFragment).
     @location(9) tilePosition: vec2f,
+    // The depth of a blended road on the plane, as a function of the pixel
+    // (tileRoadPlaneDepth): the same for every vertex of its rank.
+    @location(10) @interpolate(flat) planeDepth: vec3f,
+}
+
+/// The depth of the ground's plane at a pixel, scaled by a layer's rank: the
+/// three numbers `depth = dot(planeDepth, vec3f(ndc, 1.0))` reads it by.
+///
+/// The depth of a plane is linear across the screen, so it can be told from
+/// the pixel alone. A blended road writes this in place of the depth its
+/// triangle interpolates (tileRoadBlendedFragment): two triangles of one
+/// rank over one pixel then carry the same depth to the last bit, whatever
+/// tile and whatever road each belongs to, and the test that fails an equal
+/// depth lets one of them through. The interpolated depths of two such
+/// triangles differ by a rounding, now one way and now the other.
+///
+/// The plane's points map to the clip space by the camera's columns of the
+/// two ground axes and of the origin: `(x, y, w) = A * (X, Y, 1)` and
+/// `z = dot(zRow, (X, Y, 1))`, so `z / w = dot(transpose(inverse(A)) * zRow, (x / w, y / w, 1))`.
+fn tileRoadPlaneDepth(planeZ: f32, depthScale: f32) -> vec3f {
+    let c0 = camera.matrix[0];
+    let c1 = camera.matrix[1];
+    let c3 = camera.matrix[3] + camera.matrix[2] * planeZ;
+    let a0 = vec3f(c0.x, c0.y, c0.w);
+    let a1 = vec3f(c1.x, c1.y, c1.w);
+    let a2 = vec3f(c3.x, c3.y, c3.w);
+    let zRow = vec3f(c0.z, c1.z, c3.z);
+    let b0 = cross(a1, a2);
+    let b1 = cross(a2, a0);
+    let b2 = cross(a0, a1);
+    let determinant = dot(a0, b0);
+    return (b0 * zRow.x + b1 * zRow.y + b2 * zRow.z) * (depthScale / determinant);
 }
 
 @vertex
@@ -187,6 +219,10 @@ fn tileVertex(in: VertexIn, @builtin(instance_index) drawIndex: u32) -> VertexOu
     }
     out.worldPos = worldPosition.xyz;
     out.tilePosition = localPosition;
+    out.planeDepth = vec3f(0.0);
+    if (kTileRoadBlended && !kTileGroundRelief) {
+        out.planeDepth = tileRoadPlaneDepth(worldPosition.z, layerDepthScale / kFlatRealDepthScale);
+    }
     out.styleIndex = in.styleIndex;
     out.lineParameterRaw = f32(in.lineParameter);
     out.lineDistance = f32(in.lineDistance) / 127.0;
@@ -272,8 +308,7 @@ fn tileFragment(in: VertexOut) -> @location(0) vec4f {
 /// inside its tile's square alone, where the neighbour's copy is cut the
 /// same way. An opaque road keeps its overlap: painted twice, it is the
 /// same colour.
-@fragment
-fn tileRoadFragment(in: VertexOut) -> @location(0) vec4f {
+fn tileRoadFragmentColor(in: VertexOut) -> vec4f {
     let draw = draws[in.drawIndex];
     var color = in.color;
     if (kTileRoadBlended) {
@@ -297,4 +332,27 @@ fn tileRoadFragment(in: VertexOut) -> @location(0) vec4f {
     }
     let shaded = color.rgb * tileShadowMultiplier(in);
     return vec4f(applyGroundFog(shaded, in.worldPos, groundFog), color.a);
+}
+
+@fragment
+fn tileRoadFragment(in: VertexOut) -> @location(0) vec4f {
+    return tileRoadFragmentColor(in);
+}
+
+struct RoadBlendedOut {
+    @location(0) color: vec4f,
+    @builtin(frag_depth) depth: f32,
+}
+
+/// The blended road ribbons on the plane: the colour, and the depth of the
+/// plane at the pixel in place of the triangle's (tileRoadPlaneDepth), so
+/// that a pixel takes one fragment of a rank. On the relief the ground is
+/// no plane, and the blended roads draw by tileRoadFragment.
+@fragment
+fn tileRoadBlendedFragment(in: VertexOut) -> RoadBlendedOut {
+    let ndc = in.position.xy / max(overviewFade.viewportSizePx, vec2f(1.0)) * vec2f(2.0, -2.0) + vec2f(-1.0, 1.0);
+    var out: RoadBlendedOut;
+    out.color = tileRoadFragmentColor(in);
+    out.depth = clamp(dot(in.planeDepth, vec3f(ndc, 1.0)), 0.0, 1.0);
+    return out;
 }
