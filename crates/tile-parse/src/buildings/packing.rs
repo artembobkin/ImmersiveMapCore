@@ -21,7 +21,11 @@ use crate::unification::{ArenaSpan, ArenaWriter};
 /// The version of a prepared building tile, its arena, its metadata and its
 /// roofs' bytes: bumped whenever what the parser bakes changes. Its own,
 /// apart from the map tiles' (`unification::PREPARED_FORMAT_VERSION`).
-pub const BUILDING_TILE_FORMAT_VERSION: u32 = 2;
+///
+/// 3: a rounded building's bevels run down to the ground. A building of
+/// version 2 at the full detail widens its walls to the footprint's corners
+/// over the ground, which is built no more.
+pub const BUILDING_TILE_FORMAT_VERSION: u32 = 3;
 
 /// Runs of a tile's extruded indices, each `(start, end)` with the end left
 /// out, counted from the first index of the tile's index span.

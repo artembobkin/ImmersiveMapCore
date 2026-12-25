@@ -180,6 +180,6 @@ mod tests {
         assert_eq!(heights(13).edge_radius, 0.0, "a zoom left out");
         assert_eq!(heights(14).edge_radius, 0.0, "a detail of 0");
         assert_eq!((heights(15).edge_radius, heights(15).edge_detail), (6.0, EdgeDetail::Rim));
-        assert_eq!((heights(16).edge_radius, heights(16).edge_detail), (12.0, EdgeDetail::Full));
+        assert_eq!((heights(16).edge_radius, heights(16).edge_detail), (12.0, EdgeDetail::Corners));
     }
 }

@@ -650,9 +650,9 @@ pub struct FeatureStyles {
     /// each doubling of the distance, so the rounding can be kept for the
     /// near buildings, where it is seen, and left out of the far ones,
     /// where it is most of their triangles. The detail of a zoom is 1, the
-    /// rim of the roof alone, 2, the rim and a bevel down every corner, or
-    /// 3, those and the walls widening to the footprint on the ground. A
-    /// zoom left out keeps the sharp boxes, and so does a detail of 0.
+    /// rim of the roof alone, or 2, the rim and a bevel down every corner. A
+    /// greater number is 2: the style files' 3 was a step that is no more.
+    /// A zoom left out keeps the sharp boxes, and so does a detail of 0.
     /// Baked into the prepared tiles, so a change re-parses them.
     pub building_edge_detail_by_tile_zoom: BTreeMap<i32, i32>,
 }

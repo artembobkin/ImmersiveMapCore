@@ -22,7 +22,7 @@ fn ell() -> Vec<V2> {
 }
 
 fn mesh(exterior: &[V2], top: f32, radius: f32, quarter: Option<usize>) -> ParsedExtrudedMesh {
-    detailed_mesh(exterior, top, radius, EdgeDetail::Full, quarter)
+    detailed_mesh(exterior, top, radius, EdgeDetail::Corners, quarter)
 }
 
 fn detailed_mesh(exterior: &[V2], top: f32, radius: f32, detail: EdgeDetail, quarter: Option<usize>) -> ParsedExtrudedMesh {
@@ -57,7 +57,7 @@ fn every_face_of_a_rounded_block_faces_out() {
 
 #[test]
 fn a_rounded_building_is_closed_but_for_its_floor() {
-    let details = [EdgeDetail::Rim, EdgeDetail::Corners, EdgeDetail::Full];
+    let details = [EdgeDetail::Rim, EdgeDetail::Corners];
     for (ring, detail) in [square(), ell()].into_iter().flat_map(|ring| details.map(|detail| (ring.clone(), detail))) {
         let rounded = detailed_mesh(&ring, 80.0, 10.0, detail, None);
         let mut uses: HashMap<(PointKey, PointKey), (usize, bool)> = HashMap::new();
@@ -90,13 +90,15 @@ fn the_roof_is_drawn_in_and_the_walls_stop_a_radius_under_it() {
 }
 
 #[test]
-fn the_building_stands_on_its_sharp_footprint() {
+fn the_bevels_run_down_to_the_ground() {
     let rounded = mesh(&square(), 80.0, 10.0, None);
     let on_ground: HashSet<(u32, u32)> = rounded.vertices.iter().filter(|v| v.position.z == 0.0).map(|v| (v.position.x.to_bits(), v.position.y.to_bits())).collect();
     let footprint: HashSet<(u32, u32)> = square().iter().map(|p| (p.x.to_bits(), p.y.to_bits())).collect();
-    assert_eq!(on_ground, footprint);
+    // The corners are cut on the ground too, and the walls and the bevels
+    // are one span from the ground to their top.
+    assert!(!on_ground.is_empty() && on_ground.is_disjoint(&footprint));
     let lowest = rounded.vertices.iter().map(|v| v.position.z).filter(|&z| z > 0.0).fold(f32::MAX, f32::min);
-    assert!((lowest - 10.0).abs() < 1e-3);
+    assert!((lowest - 70.0).abs() < 1e-3);
 }
 
 #[test]
