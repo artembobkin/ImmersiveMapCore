@@ -274,6 +274,16 @@ const kDrawnWindowHomeShare: f32 = 0.385;
 const kDrawnWindowOfficeFirst: u32 = 12u;
 const kDrawnWindowOfficeCount: u32 = 4u;
 const kDrawnWindowOfficeShare: f32 = 0.5;
+// An office's lights are on by the room, which is a few windows of a storey
+// side by side: runs of one to this many.
+const kDrawnWindowOfficeRun: f32 = 4.0;
+// By day one window is a little lighter or darker than the next, by this
+// much either way: a wall of glass is no flat paint.
+const kDrawnWindowTone: f32 = 0.09;
+// At night a window with no light on still has the sky in it: this much of
+// its own colour, and a little of the night's blue.
+const kDrawnWindowNightGlass: f32 = 0.22;
+const kDrawnWindowNightSky: vec3f = vec3f(0.004, 0.012, 0.035);
 // How much darker the glass is under the window's head than at its sill, the
 // shade of the wall's own thickness over it.
 const kDrawnWindowHeadShade: f32 = 0.22;
@@ -309,7 +319,15 @@ fn drawnWindowLight(first: u32, cell: vec2f, window: u32) -> vec4f {
         count = kDrawnWindowOfficeCount;
         share = kDrawnWindowOfficeShare;
     }
-    let hash = drawnWindowHash(cell, window);
+    var room = floor(cell);
+    if (first == kDrawnWindowOfficeFirst) {
+        // The storey's rooms: each as many windows wide as the storey's own
+        // number says, begun where it says.
+        let storey = drawnWindowHash(vec2f(-7.0, room.y), window);
+        let run = 1.0 + floor(storey.x * kDrawnWindowOfficeRun * 0.999);
+        room.x = floor((room.x + floor(storey.y * run)) / run);
+    }
+    let hash = drawnWindowHash(room, window);
     if (hash.x >= share) { return vec4f(0.0); }
     return lightOfCode(first + min(u32(hash.y * f32(count)), count - 1u));
 }
@@ -318,7 +336,7 @@ fn drawnWindowLight(first: u32, cell: vec2f, window: u32) -> vec4f {
 // pixel is, 0 at the sill and 1 at the head. `cellWidth` is how much of a
 // cell a pixel covers on each axis, and `aspect` how many storeys wide a bay
 // is on the wall, both taken by the caller before any discard.
-fn drawnWindowCoverage(cell: vec2f, window: u32, cellWidth: vec2f, aspect: f32) -> vec2f {
+fn drawnWindowCoverage(cell: vec2f, window: u32, cellWidth: vec2f, aspect: f32) -> vec3f {
     let wide = f32(window & 15u) / 16.0;
     let tall = (2.0 + f32((window >> 4u) & 7u)) / 10.0;
     let local = fract(cell) - 0.5;
@@ -338,7 +356,7 @@ fn drawnWindowCoverage(cell: vec2f, window: u32, cellWidth: vec2f, aspect: f32) 
     // From afar the windows are their share of the wall.
     let pixelsACell = 1.0 / max(width.x, width.y);
     let detail = smoothstep(kDrawnWindowFadeStartPixels, kDrawnWindowFadeEndPixels, pixelsACell);
-    return vec2f(mix(wide * tall, drawn, detail), saturate(local.y / tall + 0.5));
+    return vec3f(mix(wide * tall, drawn, detail), saturate(local.y / tall + 0.5), detail);
 }
 
 // How many storeys wide a bay is on the wall, from how the wall's place and
@@ -378,14 +396,19 @@ fn compactModelTileFragment(in: CompactModelTileFragmentIn) -> @location(0) vec4
     if (drawsWindows) {
         let cover = drawnWindowCoverage(in.cell, in.window, abs(cellDx) + abs(cellDy), drawnWindowAspect(placeDx, placeDy, cellDx, cellDy));
         glassShare = cover.x;
-        let glass = drawnWindowGlass(in.window) * (1.0 - kDrawnWindowHeadShade * smoothstep(0.55, 1.0, cover.y));
+        // Its own tone, told only where the windows are told apart.
+        let tone = 1.0 + kDrawnWindowTone * (drawnWindowHash(in.cell, in.window).y * 2.0 - 1.0) * cover.z;
+        let glass = drawnWindowGlass(in.window) * tone * (1.0 - kDrawnWindowHeadShade * smoothstep(0.55, 1.0, cover.y));
         base = mix(in.color, glass, glassShare);
     }
     var color = base * lit;
     if (modelTileLighting.wall.w > 0.0) {
         if (drawsWindows) {
-            // The wall does not burn: its windows do, each by its own light.
+            // The wall does not burn: its windows do, each by its own light,
+            // and the others keep a little of the night sky.
             let light = drawnWindowLight(in.light, in.cell, in.window);
+            let dark = saturate(1.0 - max(modelTileLighting.wall.x, max(modelTileLighting.wall.y, modelTileLighting.wall.z)));
+            color += (drawnWindowGlass(in.window) * kDrawnWindowNightGlass + kDrawnWindowNightSky) * glassShare * dark;
             if (light.w > 0.0) {
                 let burning = select(light.xyz, drawnWindowGlass(in.window) * light.xyz, light.w > 1.5);
                 color = mix(color, burning, glassShare);
