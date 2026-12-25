@@ -6,10 +6,9 @@
 //! here: the overview archive of the globe ([`OVERVIEW`]), and the images
 //! the labels are drawn from ([`TEXT_ATLAS`] and [`THIN_TEXT_ATLAS`] with
 //! their metrics, [`POI_SPRITES`] with its layout), and the trees the woods
-//! and the parks stand ([`TREE_MODEL`] and the kinds beside it, with
-//! [`TREE_ZONES`], which says where each stands). Where the files live, their bake
-//! lives too: `overview/bake`, `labels/bake`, `trees/bake`. The broadleaf tree was made
-//! once and has none.
+//! and the parks stand ([`TREE_MODEL`] and the kinds beside it, each with
+//! its brush, and [`TREE_ZONES`], which says where each stands). Where the files live, their bake
+//! lives too: `overview/bake`, `labels/bake`, `trees/bake`.
 //!
 //! The renderers do not depend on this crate: a host hands them the bytes
 //! (the native renderer's `TileSettings::overview_archive`), so no library
@@ -70,7 +69,8 @@ pub static POI_SPRITES_LAYOUT: Asset = Asset { name: "poi_sprites.json", bytes: 
 
 /// The tree the woods and the parks stand, instanced over every tile's
 /// trees: two levels of detail in the form the GPU reads, loaded into one
-/// buffer as it is (the format: `trees/README.md`). Made once, with no bake.
+/// buffer as it is (the format: `trees/README.md`). Made by
+/// `trees/bake/make_broadleaf_model.py`.
 pub static TREE_MODEL: Asset = Asset { name: "tree_broadleaf.immtree", bytes: include_bytes!("../trees/tree_broadleaf.immtree") };
 
 /// The palm, in the form of [`TREE_MODEL`], as the three models below are.
@@ -83,10 +83,24 @@ pub static UMBRELLA_PINE_TREE_MODEL: Asset = Asset { name: "tree_umbrella_pine.i
 /// The acacia.
 pub static ACACIA_TREE_MODEL: Asset = Asset { name: "tree_acacia.immtree", bytes: include_bytes!("../trees/tree_acacia.immtree") };
 
+/// The broadleaf tree's brush: the strokes its crown is painted with, one
+/// channel of 128×128 with every mip, as KTX 1 (`trees/README.md`). Made by
+/// `trees/bake/make_broadleaf_brush.py`.
+pub static TREE_BRUSH: Asset = Asset { name: "tree_broadleaf_brush.ktx", bytes: include_bytes!("../trees/tree_broadleaf_brush.ktx") };
+/// The palm's brush, 64×128: its bark in the first columns, a frond's veins
+/// in the rest. Made by `trees/bake/make_tree_brushes.py`, as the three below.
+pub static PALM_TREE_BRUSH: Asset = Asset { name: "tree_palm_brush.ktx", bytes: include_bytes!("../trees/tree_palm_brush.ktx") };
+/// The conifer's brush.
+pub static CONIFER_TREE_BRUSH: Asset = Asset { name: "tree_conifer_brush.ktx", bytes: include_bytes!("../trees/tree_conifer_brush.ktx") };
+/// The umbrella pine's brush.
+pub static UMBRELLA_PINE_TREE_BRUSH: Asset = Asset { name: "tree_umbrella_pine_brush.ktx", bytes: include_bytes!("../trees/tree_umbrella_pine_brush.ktx") };
+/// The acacia's brush.
+pub static ACACIA_TREE_BRUSH: Asset = Asset { name: "tree_acacia_brush.ktx", bytes: include_bytes!("../trees/tree_acacia_brush.ktx") };
+
 /// Which trees stand where: a zone for every tile of zoom 11, from the
 /// overview's biomes (the format: `trees/README.md`, read by
 /// `map_frame::trees::TreeZones`). Baked by `trees/bake/bake_tree_zones.py`.
 pub static TREE_ZONES: Asset = Asset { name: "tree_zones.imtz", bytes: include_bytes!("../trees/tree_zones.imtz") };
 
 /// Every asset, the list a port's sync writes.
-pub static ASSETS: &[Asset] = &[OVERVIEW, TEXT_ATLAS, TEXT_ATLAS_METRICS, THIN_TEXT_ATLAS, THIN_TEXT_ATLAS_METRICS, POI_SPRITES, POI_SPRITES_LAYOUT, TREE_MODEL, PALM_TREE_MODEL, CONIFER_TREE_MODEL, UMBRELLA_PINE_TREE_MODEL, ACACIA_TREE_MODEL, TREE_ZONES];
+pub static ASSETS: &[Asset] = &[OVERVIEW, TEXT_ATLAS, TEXT_ATLAS_METRICS, THIN_TEXT_ATLAS, THIN_TEXT_ATLAS_METRICS, POI_SPRITES, POI_SPRITES_LAYOUT, TREE_MODEL, PALM_TREE_MODEL, CONIFER_TREE_MODEL, UMBRELLA_PINE_TREE_MODEL, ACACIA_TREE_MODEL, TREE_BRUSH, PALM_TREE_BRUSH, CONIFER_TREE_BRUSH, UMBRELLA_PINE_TREE_BRUSH, ACACIA_TREE_BRUSH, TREE_ZONES];

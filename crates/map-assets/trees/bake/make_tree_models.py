@@ -1,133 +1,258 @@
 #!/usr/bin/env python3
 # Copyright (c) 2025-2026 Artem Bobkin.
 # SPDX-License-Identifier: MIT
-"""Writes the palm, the conifer, the umbrella pine and the acacia beside this
-folder, in the format of ../README.md. Needs nothing but Python. The README's
-sizes and digests, and the crate's test, change with a model."""
-import math,os,random,struct
-def sub(a,b):return [a[i]-b[i] for i in range(3)]
-def cross(a,b):return [a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]]
-def norm(a):
-    l=math.sqrt(sum(x*x for x in a)) or 1;return [x/l for x in a]
+"""Writes the palm, the conifer, the umbrella pine and the acacia in the format
+of ../README.md. Usage: make_tree_models.py OUTPUT_DIRECTORY. Needs nothing but
+Python. The README's sizes and digests, and the crate's test, change with a
+model."""
+from math import sin, cos, tau, sqrt, pi, atan2, radians, hypot
+from pathlib import Path
+from struct import pack
+import sys
+
+# The version of ../README.md, which the engines' readers check.
+FORMAT_VERSION = 2
+
 class Mesh:
-    def __init__(s):s.V=[];s.I=[];s.key={}
-    def vert(s,p,n,up,trunk):
-        k=(tuple(round(x,4) for x in p),tuple(round(x*127) for x in n),round(up*255),trunk)
-        if k not in s.key:s.key[k]=len(s.V);s.V.append((p,n,up,trunk))
-        return s.key[k]
-    def flat(s,ps,ups,trunk,soft=None):
-        n=norm(cross(sub(ps[1],ps[0]),sub(ps[2],ps[0])))
-        if soft:n=norm([n[i]*.55+soft[i]*.45 for i in range(3)])
-        s.I+= [s.vert(p,n,u,trunk) for p,u in zip(ps,ups)]
-OUT=os.path.join(os.path.dirname(os.path.abspath(__file__)),'..')
-TOP=7.6
-def lean(z):t=z/TOP;return (0.45*t*t,0.12*t*t)
-def trunk(m,sides,rings):
-    prof=[(0,.34),(.5,.25)]+[(TOP*(k+1)/(rings+1),.2 if k%2 else .235) for k in range(1,rings)]+[(TOP-.25,.24),(TOP+.1,.34)]
-    prof=[p for i,p in enumerate(prof) if i==0 or p[0]>prof[i-1][0]]
-    def pt(i,k):
-        z,r=prof[i];a=2*math.pi*k/sides;x,y=lean(z);return [x+r*math.cos(a),y+r*math.sin(a),z]
-    def n(k):a=2*math.pi*k/sides;return [math.cos(a),math.sin(a),.05]
-    for i in range(len(prof)-1):
-        for k in range(sides):
-            q=[(i,k),(i,k+1),(i+1,k+1),(i+1,k)]
-            ids=[m.vert(pt(a,b%sides),norm(n(b%sides)),prof[a][0]/TOP,1) for a,b in q]
-            m.I+=[ids[0],ids[1],ids[2],ids[0],ids[2],ids[3]]
-def frond(m,az,rise,length,droop,width,segs):
-    cx,cy=lean(TOP);d=[math.cos(az),math.sin(az)];side=[-d[1],d[0]]
-    def spine(t):
-        out=length*(t-.12*t*t);z=TOP+math.sin(rise)*length*t-droop*t*t
-        return [cx+d[0]*out*math.cos(rise),cy+d[1]*out*math.cos(rise),z]
-    def wid(t):return width*(math.sin(math.pi*min(t*.82+.14,1)))
-    rows=[]
-    for i in range(segs+1):
-        t=i/segs;c=spine(t);w=wid(t) if i<segs else 0;h=w*.62
-        l=[c[0]+side[0]*w,c[1]+side[1]*w,c[2]-h];r=[c[0]-side[0]*w,c[1]-side[1]*w,c[2]-h]
-        rows.append((l,c,r,t))
-    up=lambda t:min(1,max(0,.95-.55*t+.25*math.sin(rise)))
-    under=lambda t:.12
-    soft=[0,0,1]
-    for a,b in zip(rows,rows[1:]):
-        la,ca,ra,ta=a;lb,cb,rb,tb=b;last=b is rows[-1]
-        if last:
-            m.flat([la,ca,cb],[up(ta)*.8,up(ta),up(tb)],0,soft) if False else None
-            m.flat([ca,la,cb],[up(ta),up(ta)*.75,up(tb)],0,soft)
-            m.flat([ra,ca,cb],[up(ta)*.75,up(ta),up(tb)],0,soft)
-            m.flat([la,ra,cb],[under(ta)]*3,0)
-        else:
-            m.flat([ca,la,lb],[up(ta),up(ta)*.75,up(tb)*.75],0,soft);m.flat([ca,lb,cb],[up(ta),up(tb)*.75,up(tb)],0,soft)
-            m.flat([ra,ca,cb],[up(ta)*.75,up(ta),up(tb)],0,soft);m.flat([ra,cb,rb],[up(ta)*.75,up(tb),up(tb)*.75],0,soft)
-            m.flat([la,ra,rb],[under(ta)]*3,0);m.flat([la,rb,lb],[under(ta)]*3,0)
-def palm(near):
-    m=Mesh()
-    trunk(m,7 if near else 4,6 if near else 1)
+    def __init__(self):
+        self.vertices = []
+        self.indices = []
+
+    def vertex(self, xyz, normal, height, wood=False, uv=(0,0), textured=False):
+        return self.packed_vertex(xyz, (*normal, textured), (height, wood, *uv))
+
+    def packed_vertex(self, xyz, normal, shading):
+        i = len(self.vertices)
+        snorm = lambda x: max(-127,min(127,round(127*x)))
+        unorm = lambda x: max(0,min(255,round(255*x)))
+        self.vertices.append(pack('<3f4b4B', *xyz, *map(snorm, normal), *map(unorm, shading)))
+        return i
+
+    def branch(self, n, rings):
+        prev = None
+        for x,y,z,r in rings:
+            i = len(self.vertices)
+            if not r:
+                self.vertex((x,y,z), (0,0,1), 1, True)
+                for j in range(n):
+                    self.indices.extend([prev+j,prev+(j+1)%n,i])
+                return
+            for j in range(n):
+                a = tau*j/n + .4
+                self.vertex((x+r*cos(a),y+r*sin(a),z), (cos(a),sin(a),0), z/rings[-1][2], True)
+                if prev is not None:
+                    k = (j+1)%n
+                    self.indices.extend([prev+j,prev+k,i+j,i+j,prev+k,i+k])
+            prev = i
+
+    def fan(self, centre, n):
+        for j in range(n):
+            self.indices.extend([centre,centre+1+j,centre+1+(j+1)%n])
+
+    def caps(self, layout, aspect, sides, near):
+        # A single vertical gradient from underside to top spans every cap.
+        low = min(z-r*aspect for x,y,z,r in layout)
+        high = max(z+r*aspect for x,y,z,r in layout)
+        for i,((x,y,z,r),n) in enumerate(zip(layout,sides)):
+            def point(u,v):
+                return self.vertex((x,y,z),(u,v,1-aspect),(z-low)/(high-low),
+                                   uv=(r/4,r*aspect/(high-low)))
+            centre = point(0,0)
+            for j in range(n):
+                a = tau*j/n + 2.398*i + .16
+                m = .973 + .018*cos(3*a+i) + .013*sin(2*a-i)
+                if near:
+                    m -= .072 if j%4==2 else 0
+                else:
+                    m += .023
+                point(m*cos(a),m*sin(a))
+            self.fan(centre,n)
+
+def umbrella_pine(near):
+    # A high parasol on a long trunk. A lower shelf with an asymmetric dome.
+    m = Mesh()
+    layout = [(-.24,.1,7.74,2.67), (1.60,.61,7.31,1.93),(.12,1.82,7.38,1.56),
+              (-1.41,-.56,7.32,2.11),(.82,-1.28,7.24,1.95)]
+    m.caps(layout,1.21/2.67,[18,15,12,16,15] if near else [7,6,5,6,6],near)
     if near:
-        for k in range(10):frond(m,2*math.pi*k/10+.1*(k%3),.42+.08*(k%2),3.3+.25*(k%3),3.0+.35*(k%2),.5,3)
-        for k in range(6):frond(m,2*math.pi*(k+.45)/6,.98,2.7,1.5,.42,2)
+        m.branch(4,[(0,0,0,.27),(-.09,.04,4.48,.17),(.07,.12,7.55,.094)])
+        m.branch(4,[(-.09,.04,4.12,.133),(-1.65,.25,7.15,0)])
+        m.branch(4,[(-.075,.04,4.53,.135),(1.27,-.96,7.06,0)])
     else:
-        for k in range(8):frond(m,2*math.pi*k/8,.45,3.4,3.0,.62,2)
-        for k in range(3):frond(m,2*math.pi*(k+.4)/3,1.0,2.6,1.4,.6,1)
+        m.branch(3,[(0,0,0,.28),(.03,.13,7.55,.135)])
     return m
-def tube(m,path,sides,H):
-    for (x0,y0,z0,r0),(x1,y1,z1,r1) in zip(path,path[1:]):
-        def p(x,y,z,r,k):a=2*math.pi*(k%sides)/sides;return [x+r*math.cos(a),y+r*math.sin(a),z]
-        def n(k):a=2*math.pi*(k%sides)/sides;return norm([math.cos(a),math.sin(a),.05])
-        for k in range(sides):
-            i=[m.vert(p(x0,y0,z0,r0,k),n(k),z0/H,1),m.vert(p(x0,y0,z0,r0,k+1),n(k+1),z0/H,1),m.vert(p(x1,y1,z1,r1,k+1),n(k+1),z1/H,1),m.vert(p(x1,y1,z1,r1,k),n(k),z1/H,1)]
-            m.I+=[i[0],i[1],i[2],i[0],i[2],i[3]]
-def lathe(m,c,rings,sides,z0,z1,wob=0,seed=1):
-    # rings of (radius, z, normal z), closed at radius 0; smooth normals.
-    rnd=random.Random(seed);w=[1+wob*(rnd.random()*2-1) for _ in range(sides)]
-    def v(i,k):
-        r,z,nz=rings[i];k%=sides;a=2*math.pi*k/sides+0;rr=r*w[k]
-        s=math.sqrt(max(0,1-nz*nz));return m.vert([c[0]+rr*math.cos(a),c[1]+rr*math.sin(a),z],[math.cos(a)*s,math.sin(a)*s,nz] if r else [0,0,1 if nz>0 else -1],(z-z0)/(z1-z0),0)
-    for i in range(len(rings)-1):
-        for k in range(sides):
-            
-            if rings[i][:2]==rings[i+1][:2]:continue
-            a,b,c2,d=v(i,k),v(i,k+1),v(i+1,k+1),v(i+1,k)
-            if rings[i][0]:m.I+=[a,b,c2]
-            if rings[i+1][0]:m.I+=[a,c2,d]
-            elif not rings[i][0]:pass
-def spruce(near):
-    m=Mesh();H=9.0;tube(m,[(0,0,0,.2),(0,0,1.6,.14)],6 if near else 4,H);s=11 if near else 6
-    tiers=[(1.1,4.0,2.0),(2.7,5.6,1.65),(4.3,7.2,1.25),(5.9,9.0,.85)] if near else [(1.1,5.4,1.95),(4.0,9.0,1.3)]
-    for i,(b,t,r) in enumerate(tiers):
-        lathe(m,(0,0),[(0,b+.35,-1),(r,b,-.35),(r,b,.45),(0,t,.5)],s,.2,H)
-    return m
-def umbrella(near):
-    m=Mesh();H=9.0;n=7 if near else 4
-    tube(m,[(0,0,0,.3),(.12,0,3,.22),(.05,.05,6.4,.17)] if near else [(0,0,0,.3),(.05,.05,6.4,.18)],n,H)
-    if near:
-        for k in range(4):
-            a=2*math.pi*k/4+.4;tube(m,[(.07,.03,4.9,.1),(1.5*math.cos(a),1.5*math.sin(a),6.7,.06)],3,H)
-    s=13 if near else 7
-    R=[(0,6.75,-1),(2.2,6.35,-.85),(3.35,6.85,-.1),(2.9,7.75,.6),(1.6,8.6,.88),(0,8.95,1)] if near else [(0,6.6,-1),(3.3,6.8,-.1),(2.3,8.2,.7),(0,8.95,1)]
-    lathe(m,(0,0),R,s,6.35,8.95,.09,3);return m
+
+def acacia_limb(m,n,*rings):
+    # A ring follows the local axis, including where a bough bends sideways.
+    for i,(x,y,z,r) in enumerate(rings):
+        a=rings[max(i-1,0)]
+        b=rings[min(i+1,len(rings)-1)]
+        axis = [b[j]-a[j] for j in range(3)]
+        length = hypot(*axis)
+        ax,ay,az = (v/length for v in axis)
+        if z==0: ax,ay,az=0,0,1
+        start=len(m.vertices)
+        for j in range(n):
+            t=tau*j/n+.47
+            dx,dy=cos(t),sin(t)
+            d=dx*ax+dy*ay
+            normal=(dx-ax*d/(1+az),dy-ay*d/(1+az),-d)
+            place=tuple(p+r*q for p,q in zip((x,y,z),normal))
+            # TreeModelContents reserves positive normal.w below 127 for branches.
+            # The outline has a minimum angular radius of 0.84 mrad. Cap it at
+            # 43 cm in model space. In the sprite, keep 4.8% of the tree height.
+            m.packed_vertex(place, (*normal, 84/127), (.94-z*.082, 48/255, 43/255, r))
+            if i:
+                k=(j+1)%n
+                m.indices.extend([start-n+j,start-n+k,start+j,start+j,start-n+k,start+k])
+
+def acacia_crown(m,layout,sides,aspect,near):
+    lo=min(z-aspect*r for x,y,z,r in layout)
+    hi=max(z+aspect*r for x,y,z,r in layout)
+    for i,((x,y,z,r),count) in enumerate(zip(layout,sides)):
+        def at(u,v):
+            return m.vertex((x,y,z),(u,v,1-aspect),(z-lo)/(hi-lo),uv=(r/4,r*aspect/(hi-lo)))
+        centre=at(0,0)
+        for k in range(count):
+            a=tau*k/count+i*2.28+.11
+            radial=.981+.017*cos(3*a+i)+.015*sin(2*a-i) if near else 1.014
+            if near and k%4==2: radial-=.046
+            at(cos(a)*radial,sin(a)*radial)
+        m.fan(centre,count)
+
 def acacia(near):
-    m=Mesh();H=6.6;n=6 if near else 4
-    tube(m,[(0,0,0,.26),(.15,.05,2.1,.19)],n,H)
-    pads=[((-1.35,.35),5.0,1.95,.95),((1.5,-.5),5.45,1.9,.95),((.25,1.35),5.75,1.6,.85)] if near else [((0,.1),5.2,3.1,1.35)]
-    for i,(c,z,r,h) in enumerate(pads):
-        tube(m,[(.15,.05,2.0,.14),(c[0]*.75,c[1]*.75,z+.12,.07)],4 if near else 3,H)
-        R=[(0,z+.12,-1),(r,z+.18,-.3),(r*.8,z+h*.62,.75),(0,z+h,1)] if near else [(0,z+.1,-1),(r,z+.25,-.1),(0,z+h,.9)]
-        lathe(m,c,R,10 if near else 8,4.9,H,.1,i+5)
+    m=Mesh()
+    # The low outer sprays tuck into the broad central crown.
+    tops=[(-.30,.04,5.53,2.34),(1.26,.87,5.23,1.96),(-2.29,.38,5.06,1.77),
+          (-.28,-1.40,5.19,1.63),(2.21,-.65,4.87,1.87),(-1.06,1.68,5.19,1.50)]
+    if near:
+        acacia_crown(m,tops,[13,10,10,8,9,8],.312,near)
+        acacia_limb(m,3,(0,0,0,.402),(-.37,-.063,1.85,.304),(.13,.08,3.29,.219),(-.48,.12,5.39,.129))
+        acacia_limb(m,3,(-.33,-.053,1.84,.243),(-1.14,.05,3.69,.163),(-2.44,.28,5.01,.123))
+        acacia_limb(m,3,(-.15,.02,2.52,.211),(1.22,-.34,3.52,.16),(2.26,-.57,4.87,.113))
+    else:
+        acacia_crown(m,[(-.53,.06,5.44,2.51),(1.31,.55,5.18,2.1),(-2.26,.29,5.08,1.8),(2.22,-.57,4.89,1.98)],
+              [9,8,7,7],.32,near)
+        acacia_limb(m,3,(0,0,0,.39),(-.24,0,2.24,.29),(-.52,.13,5.35,.22))
+        acacia_limb(m,3,(-.24,0,2.23,.239),(2.23,-.58,4.87,.186))
     return m
-def write(name,levels):
-    for m in levels:
-        # Winding from the vertex normals: the smooth ones point out of the surface.
-        for i in range(0,len(m.I),3):
-            a,b,c=[m.V[m.I[i+k]] for k in range(3)];g=cross(sub(b[0],a[0]),sub(c[0],a[0]))
-            s=[a[1][k]+b[1][k]+c[1][k] for k in range(3)]
-            if sum(g[k]*s[k] for k in range(3))<0:m.I[i+1],m.I[i+2]=m.I[i+2],m.I[i+1]
-    H=max(v[0][2] for v in levels[0].V);R=max(math.hypot(v[0][0],v[0][1]) for v in levels[0].V)
-    off=24+16*len(levels);out=bytearray();tab=[]
-    def pad():
-        while (off+len(out))%256:out.append(0)
-    for m in levels:
-        pad();vo=off+len(out)
-        for p,n,u,t in m.V:out.extend(struct.pack('<3f3bx4B',*p,*[max(-127,min(127,round(x*127))) for x in n],max(0,min(255,round(u*255))),255 if t else 0,0,0))
-        pad();io=off+len(out);out.extend(struct.pack('<%dH'%len(m.I),*m.I));tab.append((vo,len(m.V),io,len(m.I)))
-    f=struct.pack('<4sIIffI',b'IMTR',1,len(levels),H,R,0)+b''.join(struct.pack('<4I',*t) for t in tab)+bytes(out)
-    open(os.path.join(OUT,'tree_%s.immtree'%name),'wb').write(f);print(name,len(f),'bytes h %.2f r %.2f'%(H,R),[(t[1],t[3]//3) for t in tab])
-write('palm',[palm(1),palm(0)]);write('conifer',[spruce(1),spruce(0)]);write('umbrella_pine',[umbrella(1),umbrella(0)]);write('acacia',[acacia(1),acacia(0)])
+
+def conifer(near):
+    m = Mesh()
+    m.branch(5 if near else 3,[(0,0,0,.23),(.0,.0,2.3,.135)])
+    # Each whorl has a continuous folded rim, long boughs alternating with
+    # shorter ones. Its brush radiates outwards from the growing tip.
+    rows = [(2.0,1.12,4.28),(1.80,2.47,5.76),(1.52,3.87,7.05),
+            (1.17,5.25,8.13),(.82,6.57,9.0)]
+    if not near:
+        rows = [(2.,1.10,4.44),(1.75,2.84,6.38),(1.35,4.61,7.77),(.86,6.34,9.)]
+    for k,((r,z,tip),n) in enumerate(zip(rows,[22,20,18,16,14] if near else [8,7,6,5])):
+        phase = 2.33*k+.25
+        def point(x,y,h,normal,tint):
+            return m.vertex((x,y,h),normal,tint,uv=(.5+.489*x/r,.5+.489*y/r),textured=True)
+        centre = point(.06*cos(phase),.05*sin(phase),tip,(0,0,1),min(1,.52+.135*k))
+        for j in range(n):
+            a = tau*j/n + phase + .039*sin(j*1.72+k)
+            short = j%2 if near else 0
+            dist = r*(.975+.025*cos(3*a-k) - short*(.156+.065*sin(4*a))) if near else r*(.95+.047*sin(3*a))
+            h = z+r*(.11*sin(4*a+1.3*k)+.05*cos(3*a)+short*.175)
+            light = .11+.48*k/(len(rows)-1)+.065*sin(5*a)-.085*short
+            nz = (.51-.037*k)-.18*short
+            ang = a+.19*cos(4*a)
+            point(dist*cos(a),dist*sin(a),h,(cos(ang)*sqrt(1-nz*nz),sin(ang)*sqrt(1-nz*nz),nz),light)
+        m.fan(centre,n)
+    return m
+
+def palm(near):
+    m = Mesh()
+    # The rings of the brush cover the full stem before it is tucked into the crown.
+    rings = [(0,0,0,.362),(.34,-.02,1.68,.256),(.703,-.058,4.13,.219),(.69,.01,7.12,.202)]
+    if not near:
+        rings = [rings[0], rings[-1]]
+    for i,(x,y,z,r) in enumerate(rings):
+        start = len(m.vertices)
+        height = min(z, 6.30)
+        for j in range(3):
+            a = tau*j/3 + .4
+            m.vertex((x+r*cos(a),y+r*sin(a),height),(cos(a),sin(a),0),
+                     .64-.22*z/7,True,uv=(.0625,.03+.93*z/7),textured=True)
+            if i:
+                k=(j+1)%3
+                m.indices.extend([start-3+j,start-3+k,start+j,start+j,start-3+k,start+k])
+
+    # The two upper sprays are at the back of the crown.
+    # Control point, tip, half width, top angle, reach, tone, depth.
+    shapes=[
+        (-1.46,2.53,-2.24,1.23,.413,134,2.72,.55,.15),
+        ( 1.16,2.72, 2.17,.93,.458, 58,2.88,.53,.21),
+        (-2.37,1.96,-3.14,-.64,.546,174,3.16,.39,.32),
+        ( 2.51,1.73, 3.21,-.92,.484, 17,3.18,.41,.44),
+        (-2.09,1.26,-2.36,-1.66,.536,211,3.14,.344,.54),
+        ( 2.08,.83,1.78,-1.91,.566,-32,3.11,.30,.64),
+        ( .24,2.26,-.48,2.15,.401,97,2.11,.61,.26),
+        (-1.61,.52,-.68,-2.19,.641,249,2.68,.286,.78),
+        ( 1.17,.07,.64,-1.92,.536,-74,2.32,.34,.88),
+    ]
+    for i,(cx,cy,ex,ey,width,theta,reach,tone,order) in enumerate(shapes):
+        angle=radians(theta)
+        c,s=cos(angle),sin(angle)
+        def vertex(t,k):
+            # The two silhouettes share the painted vein and all its side branches.
+            d=sin(pi*t)**.835
+            q=width*k*d
+            u=t*(1-t)
+            x,y=2*u*cx+t*t*ex,2*u*cy+t*t*ey
+            dx,dy=cx*(1-2*t)+t*ex,cy*(1-2*t)+t*ey
+            a=atan2(dy,dx)
+            x-=(q+.041*k)*sin(a)
+            y+=(q+.041*k)*cos(a)
+            # The soft root of each spray overlaps the stem.
+            x-=.19*(1-t)**2*cos(a)
+            y-=.19*(1-t)**2*sin(a)
+            along=reach*t-.21*(1-t)**2
+            across=(q*1.46+u*(1.47 if i%3==0 else -.71))
+            X,Y=along*c-across*s, along*s+across*c
+            light=tone+.216*d-.166*t-.074*k-.27*(1-t)**3
+            uv=(.5625+.409*k*d**.6,.03+.94*t)
+            # Signed normal bytes encode the side outline, gradient and depth.
+            # Unsigned shading bytes encode the top outline and brush coordinates.
+            return m.packed_vertex((.69, .01, 6.45),
+                                   (x / 3.35, y / 2.40, light, -order),
+                                   (.5 + .5 * X / 3.35, .5 + .5 * Y / 3.35, *uv))
+        first=vertex(0,0)
+        steps = ([.235,.51,.791] if i in (6,8) else [.16,.34,.53,.723,.875]) if near else [.29,.71]
+        for j,t in enumerate(steps):
+            R,L=vertex(t,-1),vertex(t,1)
+            if not j:
+                m.indices.extend([first,R,L])
+            else:
+                m.indices.extend([pR,R,pL,pL,R,L])
+            pR,pL=R,L
+        m.indices.extend([pR,vertex(1,0),pL])
+    return m
+
+def write(path, build, height, radius):
+    data = bytearray(56)
+    data[:24] = pack('<4sIIffI',b'IMTR',FORMAT_VERSION,2,height,radius,0)
+    counts = []
+    for idx,near in enumerate([True,False]):
+        m = build(near)
+        data += bytes(-len(data)%256)
+        vo = len(data)
+        data += b''.join(m.vertices)
+        data += bytes(-len(data)%256)
+        io = len(data)
+        data += pack('<%dH'%len(m.indices),*m.indices)
+        data[24+idx*16:40+idx*16] = pack('<4I',vo,len(m.vertices),io,len(m.indices))
+        counts.append(len(m.indices)//3)
+        if counts[-1] > (100 if near else 51):
+            raise ValueError('Triangle budget exceeded')
+    path.write_bytes(data)
+    print(path.name,counts,len(data),'bytes')
+
+if __name__ == '__main__':
+    dest = Path(sys.argv[1])
+    dest.mkdir(exist_ok=True,parents=True)
+    for build,h,r in [(umbrella_pine,8.95,3.648873805999756),(acacia,6.26,4.18),
+                      (conifer,9.,2.),(palm,8.84,4.34)]:
+        write(dest/('tree_'+build.__name__+'.immtree'),build,h,r)

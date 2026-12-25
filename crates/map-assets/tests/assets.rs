@@ -92,6 +92,9 @@ fn the_trees_are_the_files_their_readme_records() {
     for (asset, ..) in tree_models() {
         assert_recorded(include_str!("../trees/README.md"), asset);
     }
+    for brush in tree_brushes() {
+        assert_recorded(include_str!("../trees/README.md"), brush);
+    }
     assert_recorded(include_str!("../trees/README.md"), &map_assets::TREE_ZONES);
 }
 
@@ -101,12 +104,39 @@ type LevelCounts = [(usize, usize); 2];
 /// vertices and indices.
 fn tree_models() -> [(&'static map_assets::Asset, &'static str, &'static str, LevelCounts); 5] {
     [
-        (&map_assets::TREE_MODEL, "8.08", "3.66", [(199, 1116), (79, 396)]),
-        (&map_assets::PALM_TREE_MODEL, "8.35", "3.25", [(519, 948), (211, 315)]),
-        (&map_assets::CONIFER_TREE_MODEL, "9.00", "2.00", [(108, 300), (36, 96)]),
-        (&map_assets::UMBRELLA_PINE_TREE_MODEL, "8.95", "3.65", [(90, 468), (24, 108)]),
-        (&map_assets::ACACIA_TREE_MODEL, "6.60", "3.55", [(94, 468), (24, 90)]),
+        (&map_assets::TREE_MODEL, "8.10", "3.65", [(103, 300), (56, 153)]),
+        (&map_assets::PALM_TREE_MODEL, "8.84", "4.34", [(112, 300), (60, 126)]),
+        (&map_assets::CONIFER_TREE_MODEL, "9.00", "2.00", [(105, 300), (36, 96)]),
+        (&map_assets::UMBRELLA_PINE_TREE_MODEL, "8.95", "3.65", [(103, 300), (41, 108)]),
+        (&map_assets::ACACIA_TREE_MODEL, "6.26", "4.18", [(94, 300), (50, 147)]),
     ]
+}
+
+fn tree_brushes() -> [&'static map_assets::Asset; 5] {
+    [&map_assets::TREE_BRUSH, &map_assets::PALM_TREE_BRUSH, &map_assets::CONIFER_TREE_BRUSH, &map_assets::UMBRELLA_PINE_TREE_BRUSH, &map_assets::ACACIA_TREE_BRUSH]
+}
+
+/// A brush is KTX 1: one channel of bytes (`GL_R8`), every mip down to a
+/// single texel, each row padded to four bytes.
+#[test]
+fn the_tree_brushes_have_the_format_their_readme_describes() {
+    for brush in tree_brushes() {
+        let bytes = brush.bytes;
+        assert_eq!(&bytes[..12], b"\xabKTX 11\xbb\r\n\x1a\n", "{}", brush.name);
+        let word = |index: usize| u32_at(bytes, 12 + 4 * index);
+        // The byte order, bytes, one of a texel, red, R8, red.
+        assert_eq!((word(0), word(1), word(2), word(3), word(4), word(5)), (0x0403_0201, 0x1401, 1, 0x1903, 0x8229, 0x1903), "{}", brush.name);
+        let (width, height, mips) = (word(6), word(7), word(11));
+        assert!(width.is_power_of_two() && height.is_power_of_two(), "{}", brush.name);
+        assert_eq!(mips, width.max(height).ilog2() as usize + 1, "{} holds every mip", brush.name);
+        let mut offset = 64 + word(12);
+        for mip in 0..mips {
+            let (mip_width, mip_height) = ((width >> mip).max(1), (height >> mip).max(1));
+            assert_eq!(u32_at(bytes, offset), mip_width.next_multiple_of(4) * mip_height, "{} mip {mip}", brush.name);
+            offset += 4 + u32_at(bytes, offset);
+        }
+        assert_eq!(offset, bytes.len(), "{}", brush.name);
+    }
 }
 
 fn u32_at(bytes: &[u8], offset: usize) -> usize {
@@ -126,7 +156,7 @@ fn the_tree_models_have_the_format_their_readme_describes() {
 fn assert_tree_model(asset: &map_assets::Asset, size: (&str, &str), expected_counts: &[(usize, usize)]) {
     let bytes = asset.bytes;
     assert_eq!(&bytes[..4], b"IMTR");
-    assert_eq!(u32_at(bytes, 4), 1, "format version");
+    assert_eq!(u32_at(bytes, 4), 2, "format version");
     let levels = u32_at(bytes, 8);
     let height = f32::from_le_bytes(bytes[12..16].try_into().expect("four bytes"));
     let radius = f32::from_le_bytes(bytes[16..20].try_into().expect("four bytes"));
