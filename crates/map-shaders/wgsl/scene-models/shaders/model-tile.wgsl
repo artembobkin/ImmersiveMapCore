@@ -199,10 +199,24 @@ fn modelTileLight(uv: vec2f, layer: u32) -> vec4f {
     return lightOfCode(u32(floor(alpha * 255.0 / 10.0)));
 }
 
-// No analytic lighting, matching the building extrusion and the scene
-// models: the texture's colour darkens only where the shadow map says the
-// sun is occluded. The channel values are sampled raw, with no sRGB decode,
-// as every model texture is.
+// How bright a face is by how it is turned, before any shadow: an even light
+// from all around, more on what faces the sun and a little more on what
+// faces up, so a roof, a wall in the sun and a wall beside it are three
+// tones and a round form reads as round. The numbers are the ones the
+// models are made under, the light of the landmarks editor's own viewer,
+// whose palettes are tuned to it. A roof under the default sun comes out
+// at about 1, as the roof of the map's own building beside it does.
+const kModelLightAmbient: f32 = 0.74;
+const kModelLightSun: f32 = 0.26;
+const kModelLightUp: f32 = 0.05;
+
+fn modelTileFaceLight(normal: vec3f, lightDirection: vec3f) -> f32 {
+    return kModelLightAmbient + kModelLightSun * max(dot(normal, lightDirection), 0.0) + kModelLightUp * normal.z;
+}
+
+// The colour takes the face's light, and darkens where the shadow map says
+// the sun is occluded. The channel values are sampled raw, with no sRGB
+// decode, as every model texture is.
 //
 // Toward the night the walls darken by the frame's factor, and a texel whose
 // light burns shows the light in its place, darkened by neither the shadow
@@ -212,8 +226,10 @@ fn modelTileFragment(in: ModelTileFragmentIn) -> @location(0) vec4f {
     // Sampled before the discard, in uniform control flow.
     let base = textureSample(baseColorTextures, baseColorSampler, in.uv, in.layer);
     if (kModelTileClipsBelowGround && in.worldPosition.z < 0.0) { discard; } // no-clip-distances
-    let shadowFactor = sampleShadowFactor(shadow, shadowMap, shadowSampler, in.worldPosition, normalize(in.worldNormal));
-    var color = base.rgb * shadowColorMultiplier(shadow, shadowFactor) * modelTileLighting.wall.xyz;
+    let normal = normalize(in.worldNormal);
+    let shadowFactor = sampleShadowFactor(shadow, shadowMap, shadowSampler, in.worldPosition, normal);
+    let faceLight = modelTileFaceLight(normal, shadow.lightDirection.xyz);
+    var color = base.rgb * faceLight * shadowColorMultiplier(shadow, shadowFactor) * modelTileLighting.wall.xyz;
     if (modelTileLighting.wall.w > 0.0) {
         let light = modelTileLight(in.lightUV, in.layer);
         if (light.w > 0.0) {
@@ -227,8 +243,10 @@ fn modelTileFragment(in: ModelTileFragmentIn) -> @location(0) vec4f {
 @fragment
 fn compactModelTileFragment(in: CompactModelTileFragmentIn) -> @location(0) vec4f {
     if (kModelTileClipsBelowGround && in.worldPosition.z < 0.0) { discard; } // no-clip-distances
-    let shadowFactor = sampleShadowFactor(shadow, shadowMap, shadowSampler, in.worldPosition, normalize(in.worldNormal));
-    var color = in.color * shadowColorMultiplier(shadow, shadowFactor) * modelTileLighting.wall.xyz;
+    let normal = normalize(in.worldNormal);
+    let shadowFactor = sampleShadowFactor(shadow, shadowMap, shadowSampler, in.worldPosition, normal);
+    let faceLight = modelTileFaceLight(normal, shadow.lightDirection.xyz);
+    var color = in.color * faceLight * shadowColorMultiplier(shadow, shadowFactor) * modelTileLighting.wall.xyz;
     if (modelTileLighting.wall.w > 0.0) {
         let light = lightOfCode(in.light);
         if (light.w > 0.0) {
