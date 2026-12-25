@@ -151,9 +151,8 @@ struct CompactModelTileVertexOut {
     // Where on a wall with drawn windows the fragment is: x in bays, y in
     // storeys.
     @location(4) cell: vec2f,
-    // The window in the low byte and its glass's red, green and blue in the
-    // next three, the low byte 0 for a face with no windows. The corners of
-    // a triangle are of one window.
+    // The window in the low byte and its glass's RGB in the next three.
+    // 0 is ordinary paint. A zero-width special case carries wall lighting.
     @location(5) @interpolate(flat) window: u32,
     @builtin(clip_distances) groundClip: array<f32, 1>, // clip-distances
 }
@@ -277,6 +276,20 @@ const kDrawnWindowOfficeShare: f32 = 0.5;
 // An office's lights are on by the room, which is a few windows of a storey
 // side by side: runs of one to this many.
 const kDrawnWindowOfficeRun: f32 = 4.0;
+// Flush glass and measured curtain frames: 14 or 15 sixteenths wide, 9/10 high.
+fn isCurtainWindow(window: u32) -> bool {
+    return (window & 254u) == 126u;
+}
+
+// The generator's b.uplight. The window encoder always gives real panes
+// a positive width. On this solid face RGB is the strength-scaled tint and
+// the vertical coordinate is in 64ths of the wash height (cells use 256).
+const kUplight: u32 = 16u;
+
+fn wallUplight(base: vec3f, tint: vec3f, height: f32, dark: f32) -> vec3f {
+    let fade = saturate(1.0 - height * 4.0);
+    return base + (vec3f(1.0) - base) * tint * smoothstep(0.025, 0.7, dark) * fade * fade;
+}
 // By day one window is a little lighter or darker than the next, by this
 // much either way: a wall of glass is no flat paint.
 const kDrawnWindowTone: f32 = 0.09;
@@ -295,6 +308,13 @@ const kDrawnWindowFadeEndPixels: f32 = 3.5;
 
 fn drawnWindowGlass(window: u32) -> vec3f {
     return vec3f(f32((window >> 8u) & 255u), f32((window >> 16u) & 255u), f32(window >> 24u)) / 255.0;
+}
+
+// Resolve the style's own-colour flag before averaging adjacent office lights.
+fn officeLamp(code: u32, window: u32) -> vec4f {
+    let lamp = lightOfCode(code);
+    if (lamp.w > 1.5) { return vec4f(drawnWindowGlass(window) * lamp.rgb, 1.0); }
+    return lamp;
 }
 
 // Two numbers from 0 to 1 a window, the same at every zoom and from every side.
@@ -320,16 +340,69 @@ fn drawnWindowLight(first: u32, cell: vec2f, window: u32) -> vec4f {
         share = kDrawnWindowOfficeShare;
     }
     var room = floor(cell);
+    let curtain = first == kDrawnWindowOfficeFirst && isCurtainWindow(window);
     if (first == kDrawnWindowOfficeFirst) {
         // The storey's rooms: each as many windows wide as the storey's own
         // number says, begun where it says.
         let storey = drawnWindowHash(vec2f(-7.0, room.y), window);
-        let run = 1.0 + floor(storey.x * kDrawnWindowOfficeRun * 0.999);
+        let run = select(1.0, 2.0, curtain) + floor(storey.x * kDrawnWindowOfficeRun * 0.999);
+        if (curtain) { share *= 0.45 + 1.1 * storey.y; }
         room.x = floor((room.x + floor(storey.y * run)) / run);
     }
     let hash = drawnWindowHash(room, window);
     if (hash.x >= share) { return vec4f(0.0); }
-    return lightOfCode(first + min(u32(hash.y * f32(count)), count - 1u));
+    if (curtain) {
+        // Busy and quiet floors. Two of five offices use the overnight
+        // lamp, the others follow the style's three evening switches.
+        let code = first + min(u32(hash.y * 5.0), count - 1u);
+        let lamp = officeLamp(code, window);
+        if (lamp.w == 0.0) { return lamp; }
+        let tint = drawnWindowHash(room + vec2f(41.0, 11.0), window);
+        let cool = mix(vec3f(0.47, 0.85, 1.26), vec3f(0.99, 1.07, 1.2), smoothstep(0.12, 0.78, tint.x));
+        let tone = select(cool, vec3f(1.10, 1.0, 0.82), tint.x > 0.85);
+        return vec4f(lamp.rgb * tone * (0.92 + 0.82 * tint.y), 1.0);
+    }
+    let code = first + min(u32(hash.y * f32(count)), count - 1u);
+    if (first == kDrawnWindowOfficeFirst) { return officeLamp(code, window); }
+    return lightOfCode(code);
+}
+
+// Area of a periodic row of panes from zero to x, independently per axis.
+// A narrow bay may be subpixel while the next storey is still many pixels away.
+fn paneArea(x: vec2f, size: vec2f) -> vec2f {
+    return floor(x) * size + clamp(fract(x) - 0.5 * (1.0 - size), vec2f(0.0), size);
+}
+
+// A box filter over the adjacent rooms. Interpolate their emitted light,
+// never their lamp codes. A full-size pane usually needs just one lookup.
+fn officeLight(cell: vec2f, window: u32, footprint: vec2f) -> vec4f {
+    let local = fract(cell) - 0.5;
+    let pixel = clamp(footprint, vec2f(0.0001), vec2f(1.0));
+    let next = sign(local);
+    let overlap = saturate(0.5 - (0.5 - abs(local)) / pixel);
+    var light = drawnWindowLight(kDrawnWindowOfficeFirst, cell, window);
+    if (overlap.x > 0.0) {
+        light = mix(light, drawnWindowLight(kDrawnWindowOfficeFirst, cell + vec2f(next.x, 0.0), window), overlap.x);
+    }
+    if (overlap.y > 0.0) {
+        var other = drawnWindowLight(kDrawnWindowOfficeFirst, cell + vec2f(0.0, next.y), window);
+        if (overlap.x > 0.0) {
+            other = mix(other, drawnWindowLight(kDrawnWindowOfficeFirst, cell + next, window), overlap.x);
+        }
+        light = mix(light, other, overlap.y);
+    }
+    // Once whole floors fall within one pixel, converge to the mean of
+    // the active lamps. A disabled lamp contributes neither light nor alpha.
+    let far = smoothstep(0.7, 2.5, max(footprint.x * 0.32, footprint.y));
+    if (far > 0.0) {
+        let first = kDrawnWindowOfficeFirst;
+        let others = officeLamp(first, window) + officeLamp(first + 1u, window) + officeLamp(first + 2u, window);
+        let overnight = officeLamp(first + 3u, window);
+        let warm = (others + overnight) * (kDrawnWindowOfficeShare / 4.0);
+        let cool = (others + 2.0 * overnight) * (kDrawnWindowOfficeShare / 5.0) * vec4f(1.0, 1.26, 1.48, 1.0);
+        light = mix(light, select(warm, cool, isCurtainWindow(window)), far);
+    }
+    return light;
 }
 
 // How much of the pixel is glass, 0 to 1, and in y how far up the window the
@@ -341,6 +414,15 @@ fn drawnWindowCoverage(cell: vec2f, window: u32, cellWidth: vec2f, aspect: f32) 
     let tall = (2.0 + f32((window >> 4u) & 7u)) / 10.0;
     let local = fract(cell) - 0.5;
     let width = max(cellWidth, vec2f(1.0e-5));
+    // A non-arched pane is a rectangle, including a thick masonry frame.
+    // A foreshortened bay must not erase the floors along the other axis.
+    if ((window & 128u) == 0u) {
+        let size = vec2f(wide, tall);
+        let p = local + 0.5;
+        let area = saturate((paneArea(p + 0.5 * width, size) - paneArea(p - 0.5 * width, size)) / width);
+        let detail = 1.0 - smoothstep(0.25, 1.0, max(width.x, width.y));
+        return vec3f(area.x * area.y, saturate(local.y / tall + 0.5), detail);
+    }
     // The distance to the window's edge in pixels, inside above zero.
     let inside = (vec2f(wide, tall) * 0.5 - abs(local)) / width;
     var edge = min(inside.x, inside.y);
@@ -348,7 +430,7 @@ fn drawnWindowCoverage(cell: vec2f, window: u32, cellWidth: vec2f, aspect: f32) 
     // measure, where a bay and a storey are not of one size.
     let halfWide = wide * 0.5 * aspect;
     let headFrom = tall * 0.5 - halfWide;
-    if ((window & 128u) != 0u && headFrom > -tall * 0.5 && local.y > headFrom) {
+    if (headFrom > -tall * 0.5 && local.y > headFrom) {
         let fromCentre = length(vec2f(local.x * aspect, local.y - headFrom));
         edge = min(edge, (halfWide - fromCentre) / max(width.y, width.x * aspect));
     }
@@ -390,7 +472,8 @@ fn compactModelTileFragment(in: CompactModelTileFragmentIn) -> @location(0) vec4
     let shadowFactor = sampleShadowFactor(shadow, shadowMap, shadowSampler, in.worldPosition, normal);
     let faceLight = modelTileFaceLight(normal, shadow.lightDirection.xyz);
     let lit = faceLight * shadowColorMultiplier(shadow, shadowFactor) * modelTileLighting.wall.xyz;
-    let drawsWindows = (in.window & 255u) != 0u;
+    let shape = in.window & 255u;
+    let drawsWindows = (shape & 15u) != 0u;
     var base = in.color;
     var glassShare = 0.0;
     if (drawsWindows) {
@@ -398,20 +481,27 @@ fn compactModelTileFragment(in: CompactModelTileFragmentIn) -> @location(0) vec4
         glassShare = cover.x;
         // Its own tone, told only where the windows are told apart.
         let tone = 1.0 + kDrawnWindowTone * (drawnWindowHash(in.cell, in.window).y * 2.0 - 1.0) * cover.z;
-        let glass = drawnWindowGlass(in.window) * tone * (1.0 - kDrawnWindowHeadShade * smoothstep(0.55, 1.0, cover.y));
+        let glass = drawnWindowGlass(in.window) * tone * (1.0 - kDrawnWindowHeadShade * smoothstep(0.55, 1.0, cover.y) * cover.z);
         base = mix(in.color, glass, glassShare);
     }
     var color = base * lit;
     if (modelTileLighting.wall.w > 0.0) {
-        if (drawsWindows) {
+        let dark = saturate(1.0 - max(modelTileLighting.wall.x, max(modelTileLighting.wall.y, modelTileLighting.wall.z)));
+        if (shape == kUplight) {
+            color = wallUplight(color, drawnWindowGlass(in.window), in.cell.y, dark);
+        } else if (drawsWindows) {
             // The wall does not burn: its windows do, each by its own light,
             // and the others keep a little of the night sky.
-            let light = drawnWindowLight(in.light, in.cell, in.window);
-            let dark = saturate(1.0 - max(modelTileLighting.wall.x, max(modelTileLighting.wall.y, modelTileLighting.wall.z)));
             color += (drawnWindowGlass(in.window) * kDrawnWindowNightGlass + kDrawnWindowNightSky) * glassShare * dark;
-            if (light.w > 0.0) {
-                let burning = select(light.xyz, drawnWindowGlass(in.window) * light.xyz, light.w > 1.5);
-                color = mix(color, burning, glassShare);
+            if (in.light == kDrawnWindowOfficeFirst) {
+                let glow = officeLight(in.cell, in.window, abs(cellDx) + abs(cellDy));
+                color += (glow.rgb - color * glow.a) * glassShare;
+            } else {
+                let light = drawnWindowLight(in.light, in.cell, in.window);
+                if (light.w > 0.0) {
+                    let burning = select(light.xyz, drawnWindowGlass(in.window) * light.xyz, light.w > 1.5);
+                    color = mix(color, burning, glassShare);
+                }
             }
         } else {
             let light = lightOfCode(in.light);
