@@ -27,7 +27,7 @@ mod vertex;
 pub mod writer;
 
 pub use byte_writer::ByteWriter;
-pub use compact::{CompactModel, CompactTile, CompactVertex};
+pub use compact::{CompactModel, CompactShadow, CompactTile, CompactVertex};
 pub use contents::{ModelTileContents, ReplacedBuilding};
 pub use element::ModelTileElement;
 pub use error::ModelTileFormatError;

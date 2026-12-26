@@ -40,14 +40,17 @@
 //!     48  u32      vertex count, 65535 at most
 //!     52  u32      index count, a multiple of three
 //!     56  u16      byte count of the id
-//!     58  u16      colour count, 256 at most, in the low fifteen bits. The
-//!                  top bit says the vertices have the windows' columns
+//!     58  u16      colour count, 256 at most, in the low fourteen bits. The
+//!                  top bit says the vertices have the windows' columns, the
+//!                  next (0x4000) that the model casts a shadow of its own
+//!                  and the piece ends with its shadow mesh
 //!     60  u32      replaced building count
 //!     64           the id, UTF-8
 //!                  the replaced buildings: u64 element, u32 map tile zoom
 //!                  the colours: u8 x 3 each, red, green, blue
 //!                  the vertices' columns
 //!                  the indices' columns
+//!                  the shadow mesh, in a piece that says it has one
 //! ```
 //!
 //! A replaced building's element is as in version 6.
@@ -104,6 +107,25 @@
 //! light different windows. The light of such a face is its windows', the
 //! row they burn by: the wall itself never burns, and the face's colour is
 //! the wall's between the windows.
+//!
+//! A model that stands in for no building casts a shadow of its own: no box
+//! of a building is there to cast it. Such a piece says so in the bit 0x4000
+//! of its colour count, and after its indices comes the mesh it casts by,
+//! positions alone:
+//!
+//! ```text
+//!     0   u32      shadow vertex count, 65535 at most
+//!     4   u32      shadow index count, a multiple of three
+//!     8            the shadow vertices' columns: u16 position x, y and z,
+//!                  across the model's box and written as the positions above
+//!                  the shadow indices' columns, written as the indices above
+//! ```
+//!
+//! The model's box holds the shadow mesh too. Both counts 0 say the model
+//! casts by the mesh it is drawn by: a model's coarsest mesh is written so,
+//! and its finer ones carry the coarsest as their shadow mesh, so a shadow
+//! costs the fewest triangles the model has at every zoom. A model with no
+//! such bit casts nothing itself: the buildings it stands in for do.
 
 use crate::error::malformed;
 use crate::{ByteWriter, ModelTileContents, ModelTileElement, ModelTileFormatError, ReplacedBuilding};
@@ -132,6 +154,16 @@ pub struct CompactVertex {
     pub glass: [u8; 3],
 }
 
+/// The mesh a model casts its shadow by (`CompactModel::shadow`).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct CompactShadow {
+    /// In tile space. With no position and no index the model casts by the
+    /// mesh it is drawn by.
+    pub positions: Vec<[f32; 3]>,
+    /// A triangle list. Corners that come out the same are made one vertex.
+    pub indices: Vec<u32>,
+}
+
 /// A model to be written: what a baker hands over.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CompactModel {
@@ -144,6 +176,9 @@ pub struct CompactModel {
     pub vertices: Vec<CompactVertex>,
     /// A triangle list. Corners that come out the same are made one vertex.
     pub indices: Vec<u32>,
+    /// The mesh the model casts a shadow of its own by: for a model that
+    /// stands in for no building. `None` casts none.
+    pub shadow: Option<CompactShadow>,
 }
 
 /// A model of a decoded tile: its description and its part of the tile's
@@ -160,6 +195,10 @@ pub struct DecodedModel {
     pub vertex_count: usize,
     pub first_index: usize,
     pub index_count: usize,
+    /// The model's part of the tile's shadow indices: none for a model that
+    /// casts no shadow of its own.
+    pub first_shadow_index: usize,
+    pub shadow_index_count: usize,
     /// In tile space.
     pub bounds_minimum: [f32; 3],
     pub bounds_maximum: [f32; 3],
@@ -191,6 +230,14 @@ pub struct CompactTile {
     pub vertices: Vec<u8>,
     /// A model's indices count from its first vertex.
     pub indices: Vec<u16>,
+    /// The vertices of the meshes the tile's models cast their own shadows
+    /// by, `SHADOW_VERTEX_STRIDE` bytes each: the position as a vertex has
+    /// it, u16 x 3 across the tile's box, and two bytes of zero. A model that
+    /// casts by the mesh it is drawn by has that mesh's positions here.
+    pub shadow_vertices: Vec<u8>,
+    /// The shadow meshes' indices, a triangle list counted from the tile's
+    /// first shadow vertex, so the models' shadows draw in one call.
+    pub shadow_indices: Vec<u32>,
 }
 
 impl CompactTile {
@@ -205,6 +252,14 @@ impl CompactTile {
     pub const PACKED_WINDOWED_VERTEX_BYTE_COUNT: usize = 19;
     /// The bit of a piece's colour count that says it has them.
     pub const WINDOWS_FLAG: u16 = 0x8000;
+    /// The bit of a piece's colour count that says the model casts a shadow
+    /// of its own, and the piece ends with its shadow mesh.
+    pub const SHADOW_FLAG: u16 = 0x4000;
+    /// The bytes of a shadow mesh before its columns.
+    pub const SHADOW_HEADER_BYTE_COUNT: usize = 8;
+    pub const PACKED_SHADOW_VERTEX_BYTE_COUNT: usize = 6;
+    /// The bytes of a decoded shadow vertex.
+    pub const SHADOW_VERTEX_STRIDE: usize = 8;
     pub const PACKED_INDEX_BYTE_COUNT: usize = 2;
     /// The bytes of a decoded vertex.
     pub const VERTEX_STRIDE: usize = 20;
@@ -254,12 +309,36 @@ impl CompactTile {
         let mut vertices = vec![0; vertex_count * Self::VERTEX_STRIDE];
         let mut indices = Vec::with_capacity(index_count);
         let mut models = Vec::with_capacity(read.len());
+        let mut shadow_vertices = Vec::new();
+        let mut shadow_indices = Vec::new();
         let mut first_vertex = 0;
         for piece in read {
             let first_index = indices.len();
             let end = first_vertex + piece.vertex_count;
             piece.vertices(minimum, maximum, &mut vertices[first_vertex * Self::VERTEX_STRIDE..end * Self::VERTEX_STRIDE])?;
             piece.indices(&mut indices)?;
+            let first_shadow_index = shadow_indices.len();
+            match &piece.shadow {
+                None => {}
+                // The mesh the model is drawn by: its positions, as decoded.
+                Some(shadow) if shadow.index_count == 0 => {
+                    let first = (shadow_vertices.len() / Self::SHADOW_VERTEX_STRIDE) as u32;
+                    for vertex in vertices[first_vertex * Self::VERTEX_STRIDE..end * Self::VERTEX_STRIDE].as_chunks::<{ Self::VERTEX_STRIDE }>().0 {
+                        shadow_vertices.extend_from_slice(&vertex[..6]);
+                        shadow_vertices.extend_from_slice(&[0, 0]);
+                    }
+                    shadow_indices.extend(indices[first_index..].iter().map(|index| first + u32::from(*index)));
+                }
+                Some(shadow) => {
+                    let first = shadow_vertices.len() / Self::SHADOW_VERTEX_STRIDE;
+                    shadow_vertices.resize((first + shadow.vertex_count) * Self::SHADOW_VERTEX_STRIDE, 0);
+                    let out = shadow_vertices[first * Self::SHADOW_VERTEX_STRIDE..].as_chunks_mut::<{ Self::SHADOW_VERTEX_STRIDE }>().0;
+                    positions(shadow.vertex_columns, shadow.vertex_count, piece.minimum, piece.maximum, minimum, maximum, out);
+                    let mut own = Vec::with_capacity(shadow.index_count);
+                    read_indices(piece.id, shadow.index_columns, shadow.index_count, shadow.vertex_count, &mut own)?;
+                    shadow_indices.extend(own.into_iter().map(|index| first as u32 + u32::from(index)));
+                }
+            }
             models.push(DecodedModel {
                 id: piece.id.to_owned(),
                 latitude: piece.latitude,
@@ -270,12 +349,14 @@ impl CompactTile {
                 vertex_count: piece.vertex_count,
                 first_index,
                 index_count: piece.index_count,
+                first_shadow_index,
+                shadow_index_count: shadow_indices.len() - first_shadow_index,
                 bounds_minimum: piece.minimum,
                 bounds_maximum: piece.maximum,
             });
             first_vertex = end;
         }
-        Ok(CompactTile { zoom, x, y, models, bounds_minimum: minimum, bounds_maximum: maximum, vertices, indices })
+        Ok(CompactTile { zoom, x, y, models, bounds_minimum: minimum, bounds_maximum: maximum, vertices, indices, shadow_vertices, shadow_indices })
     }
 
     /// A stored position into tile space, column-major
@@ -382,7 +463,17 @@ impl CompactModel {
                 maximum[axis] = maximum[axis].max(vertex.position[axis]);
             }
         }
-        if self.vertices.is_empty() {
+        // The model's box holds the mesh it casts by too.
+        for position in self.shadow.iter().flat_map(|shadow| &shadow.positions) {
+            if !position.iter().all(|v| v.is_finite()) {
+                return refuse("a shadow vertex is not a number");
+            }
+            for axis in 0..3 {
+                minimum[axis] = minimum[axis].min(position[axis]);
+                maximum[axis] = maximum[axis].max(position[axis]);
+            }
+        }
+        if minimum[0] > maximum[0] {
             (minimum, maximum) = ([0.0; 3], [0.0; 3]);
         }
 
@@ -415,7 +506,8 @@ impl CompactModel {
         writer.u32(order.len() as u32);
         writer.u32(steps.len() as u32);
         writer.bytes(&(self.id.len() as u16).to_le_bytes());
-        writer.bytes(&(self.colours.len() as u16 | if windowed { CompactTile::WINDOWS_FLAG } else { 0 }).to_le_bytes());
+        let flags = if windowed { CompactTile::WINDOWS_FLAG } else { 0 } | if self.shadow.is_some() { CompactTile::SHADOW_FLAG } else { 0 };
+        writer.bytes(&(self.colours.len() as u16 | flags).to_le_bytes());
         writer.u32(self.replaced_buildings.len() as u32);
         writer.bytes(self.id.as_bytes());
         for replaced in &self.replaced_buildings {
@@ -448,6 +540,37 @@ impl CompactModel {
         }
         let steps: Vec<u16> = steps.into_iter().map(|step| step as u16).collect();
         write_planes(&mut writer, &steps);
+        if let Some(shadow) = &self.shadow {
+            if !shadow.indices.len().is_multiple_of(3) {
+                return refuse("its shadow indices are not whole triangles");
+            }
+            let mut order: Vec<[u16; 3]> = Vec::new();
+            let mut known = std::collections::HashMap::new();
+            let mut steps = Vec::with_capacity(shadow.indices.len());
+            for index in &shadow.indices {
+                let Some(position) = shadow.positions.get(*index as usize) else {
+                    return refuse("a shadow index names a vertex there is not");
+                };
+                let packed = packed_position(*position, minimum, maximum);
+                let next = order.len();
+                let place = *known.entry(packed).or_insert_with(|| {
+                    order.push(packed);
+                    next
+                });
+                steps.push((next - place) as u16);
+            }
+            if order.len() > CompactTile::MOST_VERTICES {
+                return refuse(&format!("{} shadow vertices, and {} is the most", order.len(), CompactTile::MOST_VERTICES));
+            }
+            writer.u32(order.len() as u32);
+            writer.u32(steps.len() as u32);
+            for axis in 0..3 {
+                let mut last = 0;
+                let column: Vec<u16> = order.iter().map(|v| zigzag16(v[axis].wrapping_sub(std::mem::replace(&mut last, v[axis])))).collect();
+                write_planes(&mut writer, &column);
+            }
+            write_planes(&mut writer, &steps);
+        }
         let body = writer.into_data();
         let mut piece = Vec::with_capacity(body.len() + 4);
         piece.extend_from_slice(&(body.len() as u32 + 4).to_le_bytes());
@@ -468,16 +591,21 @@ struct Packed {
 
 impl Packed {
     fn new(vertex: &CompactVertex, minimum: [f32; 3], maximum: [f32; 3]) -> Packed {
-        let position = std::array::from_fn(|axis| {
-            let size = f64::from(maximum[axis]) - f64::from(minimum[axis]);
-            if size <= 0.0 { 0 } else { ((f64::from(vertex.position[axis]) - f64::from(minimum[axis])) / size * 65_535.0).round() as u16 }
-        });
+        let position = packed_position(vertex.position, minimum, maximum);
         let [x, y] = octahedral(vertex.normal);
         // A face with no windows keeps nothing of them, so two corners that
         // differ only there are one vertex.
         let (wall, [red, green, blue]) = if vertex.window == 0 { ([0; 2], [0; 3]) } else { (vertex.wall, vertex.glass) };
         Packed { position, bytes: [x as u8, y as u8, vertex.colour, vertex.shade, vertex.light, vertex.window, red, green, blue], wall }
     }
+}
+
+/// A position in tile space as a piece keeps it: a share of the model's box.
+fn packed_position(position: [f32; 3], minimum: [f32; 3], maximum: [f32; 3]) -> [u16; 3] {
+    std::array::from_fn(|axis| {
+        let size = f64::from(maximum[axis]) - f64::from(minimum[axis]);
+        if size <= 0.0 { 0 } else { ((f64::from(position[axis]) - f64::from(minimum[axis])) / size * 65_535.0).round() as u16 }
+    })
 }
 
 /// A unit vector as two signed normalized bytes: its place on the octahedron
@@ -541,6 +669,52 @@ struct Piece<'a> {
     windowed: bool,
     vertex_columns: &'a [u8],
     index_columns: &'a [u8],
+    /// The mesh the model casts its own shadow by, if it casts one.
+    shadow: Option<ShadowPiece<'a>>,
+}
+
+/// A piece's shadow mesh, its columns still as written. No vertex and no
+/// index says the model casts by the mesh it is drawn by.
+struct ShadowPiece<'a> {
+    vertex_count: usize,
+    index_count: usize,
+    vertex_columns: &'a [u8],
+    index_columns: &'a [u8],
+}
+
+/// The positions of `count` vertices out of their six columns, shares of a
+/// model's box, into the first six bytes of each of `out` as shares of the
+/// tile's.
+fn positions<const N: usize>(columns: &[u8], count: usize, minimum: [f32; 3], maximum: [f32; 3], tile_minimum: [f32; 3], tile_maximum: [f32; 3], out: &mut [[u8; N]]) {
+    let column = |k: usize| &columns[k * count..(k + 1) * count];
+    for axis in 0..3 {
+        let tile_size = f64::from(tile_maximum[axis]) - f64::from(tile_minimum[axis]);
+        let size = f64::from(maximum[axis]) - f64::from(minimum[axis]);
+        let (start, step) = if tile_size > 0.0 { ((f64::from(minimum[axis]) - f64::from(tile_minimum[axis])) / tile_size * 65_535.0, size / tile_size) } else { (0.0, 0.0) };
+        let (low, high) = (column(axis * 2), column(axis * 2 + 1));
+        let mut value = 0u16;
+        for ((vertex, low), high) in out.iter_mut().zip(low).zip(high) {
+            value = value.wrapping_add(unzigzag16(u16::from_le_bytes([*low, *high])));
+            // Both terms are not negative, so adding a half and cutting rounds.
+            let place = (start + f64::from(value) * step + 0.5) as u16;
+            vertex[axis * 2..axis * 2 + 2].copy_from_slice(&place.to_le_bytes());
+        }
+    }
+}
+
+/// The indices out of their columns, counted from their mesh's first vertex, added to `out`.
+fn read_indices(id: &str, columns: &[u8], index_count: usize, vertex_count: usize, out: &mut Vec<u16>) -> Result<(), ModelTileFormatError> {
+    let (low, high) = columns.split_at(index_count);
+    let mut next = 0usize;
+    for (low, high) in low.iter().zip(high) {
+        let step = usize::from(u16::from_le_bytes([*low, *high]));
+        if step > next || (step == 0 && next >= vertex_count) {
+            return Err(malformed(format!("model {id}: an index names a vertex there is not")));
+        }
+        out.push((next - step) as u16);
+        next += usize::from(step == 0);
+    }
+    Ok(())
 }
 
 impl<'a> Piece<'a> {
@@ -552,7 +726,8 @@ impl<'a> Piece<'a> {
         let (vertex_count, index_count) = (reader.u32()? as usize, reader.u32()? as usize);
         let (id_length, colour_field) = (usize::from(reader.u16()?), reader.u16()?);
         let windowed = colour_field & CompactTile::WINDOWS_FLAG != 0;
-        let colour_count = usize::from(colour_field & !CompactTile::WINDOWS_FLAG);
+        let casts = colour_field & CompactTile::SHADOW_FLAG != 0;
+        let colour_count = usize::from(colour_field & !(CompactTile::WINDOWS_FLAG | CompactTile::SHADOW_FLAG));
         let replaced_count = reader.u32()? as usize;
         let id = std::str::from_utf8(reader.bytes(id_length)?).map_err(|_| malformed("a model's id is not text"))?;
         let wrong = |reason: &str| malformed(format!("model {id}: {reason}"));
@@ -584,10 +759,21 @@ impl<'a> Piece<'a> {
         let colours = reader.many(colour_count, 3)?.as_chunks::<3>().0;
         let vertex_columns = reader.many(vertex_count, if windowed { CompactTile::PACKED_WINDOWED_VERTEX_BYTE_COUNT } else { CompactTile::PACKED_VERTEX_BYTE_COUNT })?;
         let index_columns = reader.many(index_count, CompactTile::PACKED_INDEX_BYTE_COUNT)?;
+        let shadow = if casts {
+            let (vertex_count, index_count) = (reader.u32()? as usize, reader.u32()? as usize);
+            if vertex_count > CompactTile::MOST_VERTICES || !index_count.is_multiple_of(3) {
+                return Err(wrong("its shadow's counts are not a mesh's"));
+            }
+            let vertex_columns = reader.many(vertex_count, CompactTile::PACKED_SHADOW_VERTEX_BYTE_COUNT)?;
+            let index_columns = reader.many(index_count, CompactTile::PACKED_INDEX_BYTE_COUNT)?;
+            Some(ShadowPiece { vertex_count, index_count, vertex_columns, index_columns })
+        } else {
+            None
+        };
         if !reader.data.is_empty() {
             return Err(wrong("bytes follow its indices"));
         }
-        Ok(Piece { id, latitude, longitude, altitude_meters, minimum, maximum, vertex_count, index_count, replaced, colours, windowed, vertex_columns, index_columns })
+        Ok(Piece { id, latitude, longitude, altitude_meters, minimum, maximum, vertex_count, index_count, replaced, colours, windowed, vertex_columns, index_columns, shadow })
     }
 
     /// The vertices as the GPU draws them, their positions shares of the
@@ -599,23 +785,7 @@ impl<'a> Piece<'a> {
         }
         let out = out.as_chunks_mut::<{ CompactTile::VERTEX_STRIDE }>().0;
         let column = |k: usize| &self.vertex_columns[k * count..(k + 1) * count];
-        for axis in 0..3 {
-            let tile_size = f64::from(tile_maximum[axis]) - f64::from(tile_minimum[axis]);
-            let size = f64::from(self.maximum[axis]) - f64::from(self.minimum[axis]);
-            let (start, step) = if tile_size > 0.0 {
-                ((f64::from(self.minimum[axis]) - f64::from(tile_minimum[axis])) / tile_size * 65_535.0, size / tile_size)
-            } else {
-                (0.0, 0.0)
-            };
-            let (low, high) = (column(axis * 2), column(axis * 2 + 1));
-            let mut value = 0u16;
-            for ((vertex, low), high) in out.iter_mut().zip(low).zip(high) {
-                value = value.wrapping_add(unzigzag16(u16::from_le_bytes([*low, *high])));
-                // Both terms are not negative, so adding a half and cutting rounds.
-                let place = (start + f64::from(value) * step + 0.5) as u16;
-                vertex[axis * 2..axis * 2 + 2].copy_from_slice(&place.to_le_bytes());
-            }
-        }
+        positions(self.vertex_columns, count, self.minimum, self.maximum, tile_minimum, tile_maximum, out);
         for k in 0..2 {
             let mut value = 0u8;
             for (vertex, coded) in out.iter_mut().zip(column(6 + k)) {
@@ -662,17 +832,7 @@ impl<'a> Piece<'a> {
 
     /// The indices, counted from the model's first vertex, added to `out`.
     fn indices(&self, out: &mut Vec<u16>) -> Result<(), ModelTileFormatError> {
-        let (low, high) = self.index_columns.split_at(self.index_count);
-        let mut next = 0usize;
-        for (low, high) in low.iter().zip(high) {
-            let step = usize::from(u16::from_le_bytes([*low, *high]));
-            if step > next || (step == 0 && next >= self.vertex_count) {
-                return Err(malformed(format!("model {}: an index names a vertex there is not", self.id)));
-            }
-            out.push((next - step) as u16);
-            next += usize::from(step == 0);
-        }
-        Ok(())
+        read_indices(self.id, self.index_columns, self.index_count, self.vertex_count, out)
     }
 }
 

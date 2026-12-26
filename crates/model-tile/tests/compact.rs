@@ -5,7 +5,7 @@
 //! models' pieces, and bytes that are not a tile are refused, never drawn.
 
 use model_tile::compact::{assemble, from_octahedral, octahedral, pieces};
-use model_tile::{CompactModel, CompactTile, CompactVertex, ModelTileElement, ModelTileFormatError, ReplacedBuilding, format_version};
+use model_tile::{CompactModel, CompactShadow, CompactTile, CompactVertex, ModelTileElement, ModelTileFormatError, ReplacedBuilding, format_version};
 
 /// A box's corner cut into triangles that share corners, two colours, one light.
 fn model(id: &str, at: f32) -> CompactModel {
@@ -29,6 +29,81 @@ fn model(id: &str, at: f32) -> CompactModel {
             vertex(10.0, 5.0, 20.0, 1, 255, 3),
         ],
         indices: vec![0, 1, 2, 4, 2, 3, 7, 6, 5],
+        shadow: None,
+    }
+}
+
+/// A place of the tile's shadow vertices, in tile space.
+fn shadow_position(tile: &CompactTile, vertex: usize) -> [f32; 3] {
+    let at = vertex * CompactTile::SHADOW_VERTEX_STRIDE;
+    std::array::from_fn(|axis| {
+        let stored = u16::from_le_bytes([tile.shadow_vertices[at + axis * 2], tile.shadow_vertices[at + axis * 2 + 1]]);
+        tile.bounds_minimum[axis] + f32::from(stored) / 65_535.0 * (tile.bounds_maximum[axis] - tile.bounds_minimum[axis])
+    })
+}
+
+/// A model that stands in for no building, with `shadow` to cast by.
+fn object(id: &str, at: f32, shadow: CompactShadow) -> CompactModel {
+    CompactModel { replaced_buildings: Vec::new(), shadow: Some(shadow), ..model(id, at) }
+}
+
+#[test]
+fn a_model_with_no_shadow_of_its_own_casts_none() {
+    let read = CompactTile::decode(&tile(&[model("west", 0.0)])).unwrap();
+    assert_eq!((read.models[0].first_shadow_index, read.models[0].shadow_index_count), (0, 0));
+    assert!(read.shadow_vertices.is_empty() && read.shadow_indices.is_empty());
+}
+
+#[test]
+fn a_model_casts_by_the_shadow_mesh_it_carries() {
+    // A triangle reaching out of the drawn mesh: the model's box holds it.
+    let shadow = CompactShadow { positions: vec![[200.0, 0.0, 0.0], [230.0, 0.0, 0.0], [230.0, 0.0, 40.0], [200.0, 0.0, 0.0]], indices: vec![0, 1, 2, 3, 2, 1] };
+    let bytes = tile(&[model("house", 0.0), object("bridge", 200.0, shadow.clone()), object("pier", 400.0, shadow.clone())]);
+    let read = CompactTile::decode(&bytes).unwrap();
+    assert_eq!(read.bounds_maximum, [410.0, 5.0, 40.0]);
+    assert_eq!(read.models[1].bounds_maximum, [230.0, 5.0, 40.0]);
+    assert!(read.models[1].replaced_buildings.is_empty());
+    // The house casts nothing itself, and the two objects their three corners each.
+    assert_eq!(read.models.iter().map(|m| (m.first_shadow_index, m.shadow_index_count)).collect::<Vec<_>>(), [(0, 0), (0, 6), (6, 6)]);
+    assert_eq!(read.shadow_vertices.len(), 6 * CompactTile::SHADOW_VERTEX_STRIDE);
+    assert_eq!(read.shadow_indices, [0, 1, 2, 0, 2, 1, 3, 4, 5, 3, 5, 4]);
+    for (i, index) in shadow.indices.iter().enumerate() {
+        let vertex = read.shadow_indices[read.models[1].first_shadow_index + i] as usize;
+        for (a, b) in shadow_position(&read, vertex).into_iter().zip(shadow.positions[*index as usize]) {
+            assert!((a - b).abs() < 0.01, "{a} and {b}");
+        }
+    }
+    // What is drawn is as it was.
+    assert_eq!(read.models.iter().map(|m| (m.first_vertex, m.vertex_count, m.first_index, m.index_count)).collect::<Vec<_>>(), [(0, 7, 0, 9), (7, 7, 9, 9), (14, 7, 18, 9)]);
+}
+
+#[test]
+fn a_model_with_an_empty_shadow_mesh_casts_by_the_mesh_it_is_drawn_by() {
+    let bytes = tile(&[model("house", 0.0), object("statue", 100.0, CompactShadow::default())]);
+    let read = CompactTile::decode(&bytes).unwrap();
+    let statue = &read.models[1];
+    assert_eq!((statue.first_shadow_index, statue.shadow_index_count), (0, 9));
+    assert_eq!(read.shadow_vertices.len(), 7 * CompactTile::SHADOW_VERTEX_STRIDE);
+    for i in 0..9 {
+        let drawn = position(&read, statue.first_vertex + usize::from(read.indices[statue.first_index + i]));
+        assert_eq!(shadow_position(&read, read.shadow_indices[i] as usize), drawn);
+    }
+}
+
+#[test]
+fn a_shadow_mesh_that_is_not_one_is_refused() {
+    let refused = |shadow: CompactShadow| object("bad", 0.0, shadow).piece().is_err();
+    assert!(refused(CompactShadow { positions: vec![[0.0; 3]; 3], indices: vec![0, 1] }));
+    assert!(refused(CompactShadow { positions: vec![[0.0; 3]; 3], indices: vec![0, 1, 3] }));
+    assert!(refused(CompactShadow { positions: vec![[f32::NAN, 0.0, 0.0]; 3], indices: vec![0, 1, 2] }));
+    // A piece cut short inside its shadow mesh, and one with bytes after it.
+    let piece = object("cut", 0.0, CompactShadow { positions: vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]], indices: vec![0, 1, 2] }).piece().unwrap();
+    for change in [-1i32, 1] {
+        let mut bytes = piece.clone();
+        bytes.resize((piece.len() as i32 + change) as usize, 0);
+        let length = bytes.len() as u32;
+        bytes[..4].copy_from_slice(&length.to_le_bytes());
+        assert!(CompactTile::decode(&assemble(14, 0, 0, [bytes.as_slice()])).is_err());
     }
 }
 
