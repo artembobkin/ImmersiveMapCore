@@ -81,7 +81,7 @@ fn the_example_file_is_what_this_crate_writes() {
 fn a_file_that_leaves_a_setting_out_is_refused() {
     match read(&write(&StyleFile::new("0.5.0"))) {
         Err(ReadError::Invalid(problems)) => {
-            assert_eq!(problems.len(), 16, "{problems:?}");
+            assert_eq!(problems.len(), 17, "{problems:?}");
             assert_eq!(problems[0].to_string(), "renderLoop: missing: a file holds every setting");
         }
         other => panic!("expected a refusal, got {other:?}"),
