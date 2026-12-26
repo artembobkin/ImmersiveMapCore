@@ -82,6 +82,30 @@ pub struct PreparedRoadTile {
     /// cast, counted from the first vertex.
     pub shadow_vertices: Vec<u8>,
     pub shadow_indices: Vec<u32>,
+    /// The ids of the tile's objects that stand in for buildings
+    /// (`STAND_IN_PREFIX`), each once, in the tile's order.
+    pub stand_in_ids: Vec<String>,
+}
+
+/// An object whose id starts so stands in for buildings: a building that
+/// names the id as its model is not drawn while the object's tile is, as a
+/// building a model of a model tile stands in for is not.
+pub const STAND_IN_PREFIX: &str = "road:";
+
+/// A string as JSON writes one.
+fn json_string(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('"');
+    for character in text.chars() {
+        match character {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            character if (character as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", character as u32)),
+            character => out.push(character),
+        }
+    }
+    out.push('"');
+    out
 }
 
 impl PreparedRoadTile {
@@ -92,7 +116,7 @@ impl PreparedRoadTile {
     /// What a host reads of the tile beside its blocks, as JSON.
     pub fn meta(&self) -> String {
         format!(
-            r#"{{"zoom":{},"x":{},"y":{},"baseHeight":{},"topHeight":{},"objectCount":{},"vertexCount":{},"indexCount":{},"paintRecordCount":{},"shadowVertexCount":{},"shadowIndexCount":{}}}"#,
+            r#"{{"zoom":{},"x":{},"y":{},"baseHeight":{},"topHeight":{},"objectCount":{},"vertexCount":{},"indexCount":{},"paintRecordCount":{},"shadowVertexCount":{},"shadowIndexCount":{},"standInIds":[{}]}}"#,
             self.zoom,
             self.x,
             self.y,
@@ -104,6 +128,7 @@ impl PreparedRoadTile {
             self.paint.len() / 4,
             self.shadow_vertices.len() / RoadTile::SHADOW_VERTEX_STRIDE,
             self.shadow_indices.len(),
+            self.stand_in_ids.iter().map(|id| json_string(id)).collect::<Vec<_>>().join(","),
         )
     }
 }
@@ -186,6 +211,13 @@ pub fn lay_out(tile: &RoadTile) -> PreparedRoadTile {
         }
     }
 
+    let mut stand_in_ids: Vec<String> = Vec::new();
+    for object in &tile.objects {
+        if object.id.starts_with(STAND_IN_PREFIX) && !stand_in_ids.contains(&object.id) {
+            stand_in_ids.push(object.id.clone());
+        }
+    }
+
     PreparedRoadTile {
         zoom: tile.zoom,
         x: tile.x,
@@ -198,5 +230,6 @@ pub fn lay_out(tile: &RoadTile) -> PreparedRoadTile {
         paint,
         shadow_vertices: if shadow_indices.is_empty() { Vec::new() } else { tile.shadow_vertices.clone() },
         shadow_indices,
+        stand_in_ids,
     }
 }
