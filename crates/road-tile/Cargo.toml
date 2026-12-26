@@ -1,0 +1,11 @@
+[package]
+name = "road-tile"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+description = "The road tile format of ImmersiveMap (IMRD, version 1): its reader, its writer, and the control scene the engines are held to."
+
+[dependencies]
+
+[dev-dependencies]
+pmtiles = { path = "../pmtiles" }
