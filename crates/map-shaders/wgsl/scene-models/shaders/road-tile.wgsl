@@ -54,6 +54,8 @@ const kRoadKindDeck: f32 = 0.0;
 const kRoadTakesShadows: u32 = 2u;
 const kRoadMarkStopLine: u32 = 0u;
 const kRoadMarkCrossing: u32 = 1u;
+const kRoadMarkArrow: u32 = 3u;
+const kRoadMarkText: u32 = 4u;
 
 struct RoadTileVertexIn {
     // The place, the height and the object, four unsigned shorts.
@@ -157,14 +159,72 @@ fn roadLineCover(first: u32, uv: vec2f, pixel: vec2f) -> vec2f {
     return vec2f(more.y, along * across * dash);
 }
 
-// A figure painted once: a stop line fills its rectangle and a crossing
-// paints half of every step across it. The others are not drawn yet.
+// Whether a place of an arrow's box is paint: `along` from its tail to its
+// tip and `across` to the right of its middle, in metres from the middle.
+// A shaft 16 cm wide, a head at the tip for the way ahead, and a stub with
+// a head of its own to each side the arrow turns to.
+fn roadArrowPaint(along: f32, across: f32, size: vec2f, ways: u32) -> bool {
+    let quarterLength = 0.25 * size.y;
+    let quarterWidth = 0.25 * size.x;
+    let ahead = (ways & 1u) != 0u;
+    if (abs(across) < 0.08 && (along < quarterLength || ahead)) { return true; }
+    if (ahead) {
+        let t = (along - quarterLength) / quarterLength;
+        if (t >= 0.0 && t <= 1.0 && abs(across) <= 0.25 * (1.0 - t)) { return true; }
+    }
+    for (var side = 0u; side < 2u; side++) {
+        // Left is the second bit and right the third.
+        if ((ways & (2u << side)) == 0u) { continue; }
+        let out = across * select(-1.0, 1.0, side == 1u);
+        if (abs(along) < 0.08 && out > 0.0 && out < quarterWidth) { return true; }
+        let t = (out - quarterWidth) / quarterWidth;
+        if (t >= 0.0 && t <= 1.0 && abs(along) <= 0.25 * (1.0 - t)) { return true; }
+    }
+    return false;
+}
+
+// The letters of the texts a road carries, five dots wide and seven tall,
+// a row a number with its left dot the highest bit: B U S O N L Y.
+const kRoadLetterRows = array<u32, 49>(
+    30u, 17u, 17u, 30u, 17u, 17u, 30u,
+    17u, 17u, 17u, 17u, 17u, 17u, 14u,
+    15u, 16u, 16u, 14u, 1u, 1u, 30u,
+    14u, 17u, 17u, 17u, 17u, 17u, 14u,
+    17u, 25u, 25u, 21u, 19u, 19u, 17u,
+    16u, 16u, 16u, 16u, 16u, 16u, 31u,
+    17u, 17u, 10u, 4u, 4u, 4u, 4u,
+);
+
+// Whether a place of a text's box is paint. The text is BUS ONLY: two
+// words one after the other along the road, the first met the first read,
+// their letters standing with their tops ahead.
+fn roadTextPaint(along: f32, across: f32, size: vec2f) -> bool {
+    var rows = kRoadLetterRows;
+    let second = along > 0.0;
+    // A word takes 45 hundredths of the box's length, a tenth left between the two.
+    let up = (select(along + 0.5 * size.y, along - 0.05 * size.y, second)) / (0.45 * size.y);
+    if (up < 0.0 || up >= 1.0) { return false; }
+    let letters = select(3u, 4u, second);
+    // A letter is five dots and a dot after it: the longer word fills the width.
+    let dot = size.x / 23.0;
+    let columns = letters * 6u - 1u;
+    let right = across + 0.5 * f32(columns) * dot;
+    if (right < 0.0) { return false; }
+    let column = u32(right / dot);
+    if (column >= columns || column % 6u == 5u) { return false; }
+    let letter = select(0u, 3u, second) + column / 6u;
+    let row = 6u - min(u32(up * 7.0), 6u);
+    return ((rows[letter * 7u + row] >> (4u - column % 6u)) & 1u) != 0u;
+}
+
+// A figure painted once: a stop line fills its rectangle, a crossing
+// paints half of every step across it, and an arrow and a text are drawn
+// dot by dot.
 fn roadMarkCover(first: u32, uv: vec2f, pixel: vec2f) -> vec2f {
     let place = roadPaint[first];
     let size = roadPaint[first + 1u];
     let code = u32(size.w);
     let kind = code & 15u;
-    if (kind != kRoadMarkStopLine && kind != kRoadMarkCrossing) { return vec2f(0.0); }
     let d = uv - place.xy;
     // Along the figure and across it: the turn is from v to the right.
     let along = d.y * place.w + d.x * place.z;
@@ -172,8 +232,26 @@ fn roadMarkCover(first: u32, uv: vec2f, pixel: vec2f) -> vec2f {
     let alongPixel = abs(pixel.y * place.w) + abs(pixel.x * place.z);
     let acrossPixel = abs(pixel.x * place.w) + abs(pixel.y * place.z);
     var cover = roadSpanCover(along, alongPixel, -0.5 * size.y, 0.5 * size.y) * roadSpanCover(across, acrossPixel, -0.5 * size.x, 0.5 * size.x);
+    if (cover <= 0.0) { return vec2f(0.0); }
     if (kind == kRoadMarkCrossing && size.z > 0.0) {
         cover *= roadDashCover(across + 0.5 * size.x, acrossPixel, 0.5 * size.z, size.z);
+    } else if (kind == kRoadMarkArrow || kind == kRoadMarkText) {
+        // A figure with no span to measure: four places of the pixel, the share of them that are paint.
+        let detail = (code >> 4u) & 255u;
+        var painted = 0.0;
+        for (var tap = 0u; tap < 4u; tap++) {
+            let a = along + alongPixel * select(-0.25, 0.25, (tap & 1u) == 1u);
+            let b = across + acrossPixel * select(-0.25, 0.25, (tap & 2u) == 2u);
+            if (abs(a) > 0.5 * size.y || abs(b) > 0.5 * size.x) { continue; }
+            if (kind == kRoadMarkArrow) {
+                if (roadArrowPaint(a, b, size.xy, detail)) { painted += 0.25; }
+            } else if (detail == 0u && roadTextPaint(a, b, size.xy)) {
+                painted += 0.25;
+            }
+        }
+        cover = painted;
+    } else if (kind != kRoadMarkStopLine && kind != kRoadMarkCrossing) {
+        return vec2f(0.0);
     }
     return vec2f(f32(code >> 12u), cover);
 }

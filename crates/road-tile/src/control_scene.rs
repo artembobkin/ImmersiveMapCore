@@ -117,6 +117,11 @@ pub fn control_scene(zoom: u32, x: u32, y: u32) -> Result<ControlScene, RoadTile
     let street_marks = vec![
         RoadMark { kind: MarkKind::StopLine, detail: 0, colour: 0, u: 1.75, v: 150.0, turn: 0.0, width: 3.3, length: 0.5, step: 0.0 },
         RoadMark { kind: MarkKind::Crossing, detail: 0, colour: 0, u: 0.0, v: 155.0, turn: 0.0, width: 6.6, length: 3.0, step: 1.0 },
+        // Before the stop line, an arrow ahead and to the right and one ahead and to the left.
+        RoadMark { kind: MarkKind::Arrow, detail: 1 | 4, colour: 0, u: 1.75, v: 142.0, turn: 0.0, width: 2.4, length: 6.0, step: 0.0 },
+        RoadMark { kind: MarkKind::Arrow, detail: 1 | 2, colour: 0, u: 1.75, v: 130.0, turn: 0.0, width: 2.4, length: 6.0, step: 0.0 },
+        // In the lane that comes the other way, BUS ONLY read from that way.
+        RoadMark { kind: MarkKind::Text, detail: 0, colour: 0, u: -1.75, v: 136.0, turn: std::f32::consts::PI, width: 2.4, length: 8.0, step: 0.0 },
     ];
     // A wedge between the lanes, from 5 m before the edge to 5 m past it.
     let street_hatches = vec![RoadHatch { colour: 0, stripe: 0.3, gap: 0.6, turn: std::f32::consts::FRAC_PI_4, ring: vec![[95.0, 0.0], [105.0, -1.0], [105.0, 1.0]] }];

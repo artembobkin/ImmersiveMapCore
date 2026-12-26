@@ -106,7 +106,7 @@ fn a_road_is_objects_of_one_id_in_every_tile_it_lies_in() {
         assert!(tile.lines[flyover.first_line..flyover.first_line + flyover.line_count].iter().any(|line| line.style == DOUBLE_YELLOW));
         let street = tile.objects.iter().find(|object| object.id == "street").expect("the street");
         // The marks and the hatch that lie over the edge are in both tiles.
-        assert!(!street.casts_shadow && street.level == 0 && street.mark_count == 2 && street.hatch_count == 1);
+        assert!(!street.casts_shadow && street.level == 0 && street.mark_count == 5 && street.hatch_count == 1);
     }
 }
 
