@@ -137,7 +137,7 @@
 //! ```text
 //!     0   u8       kind: 0 stop line, 1 crossing, 3 arrow, 4 text
 //!     1   u8       detail: for an arrow 1 ahead, 2 left, 4 right, added;
-//!                  for a text which one
+//!                  for a text which one: 0 BUS ONLY
 //!     2   u8       colour, as a style's
 //!     3   u8       zero
 //!     4   f32 x 2  u and v of the rectangle's middle

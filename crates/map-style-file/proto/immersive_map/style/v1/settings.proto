@@ -67,6 +67,11 @@ message Settings {
   // from the map's own tiles, and how they load. With no source named the
   // map draws no building there. See `BuildingTilesSettings`.
   optional BuildingTilesSettings building_tiles = 16;
+  // The tiles the map's roads come from as meshes, with their markings, and
+  // how they load and draw. No source in the day's file: the map then draws
+  // its roads flat, as it does without this group. See
+  // `RoadArchiveSettings`.
+  optional RoadArchiveSettings road_archive = 17;
 }
 
 message RenderLoopSettings {
@@ -2823,4 +2828,97 @@ enum LabelGlyphs {
   LABEL_GLYPHS_UNSPECIFIED = 0;
   LABEL_GLYPHS_SYSTEM = 1 [(literal) = "system"];
   LABEL_GLYPHS_BAKED = 2 [(literal) = "baked"];
+}
+
+// The roads as meshes: the decks of the streets and the bridges with what
+// holds them up, lit and shadowed with the buildings and the models, and
+// the markings painted on the decks. They come from tiles of their own
+// (road tiles, the core's `road-tile`), asked for apart from the map's.
+//
+// There are road tiles at zooms 14 to 16, lighter in the coarser ones, and
+// they follow the map's rings as the models do. A road tile holds every
+// road of its square, so while one is drawn the map draws no flat road of
+// its own inside that square, and draws them again in the frame the tile
+// is gone. Where there is no road tile, and with no source named, the map's
+// own flat roads draw as ever. The roads draw on the flat map only.
+message RoadArchiveSettings {
+  // The tiles as one PMTiles v3 archive, over HTTP(S) range requests. A
+  // query string is sent as written, so a key can live there. Null, for
+  // none, as in the day's file.
+  oneof archive_url {
+    option (nullable) = true;
+    option (key) = "archiveURL";
+    google.protobuf.NullValue archive_url_null = 1;
+    string archive_url_value = 2;
+  }
+  // The tiles by address: a URL over HTTP(S) with `{z}`, `{x}` and `{y}` in
+  // it, in the XYZ scheme, asked for at zooms 14 to 16. Null, for none.
+  // Read unless `archiveURL` names an archive. HTTP 204 is a tile with no
+  // roads.
+  oneof tile_url_template {
+    option (nullable) = true;
+    option (key) = "tileURLTemplate";
+    google.protobuf.NullValue tile_url_template_null = 3;
+    string tile_url_template_value = 4;
+  }
+  // HTTP header fields added to every request, for credentials that travel as headers.
+  optional StringMap request_headers = 5;
+  // The GPU memory the loaded road tiles may hold. The tiles in view stay
+  // whatever they cost, and the ones left behind go, the longest unused
+  // first, once the total passes this budget.
+  optional double memory_budget_in_bytes = 6 [(range) = { min: 0 }];
+  // The byte quota of the road tiles kept on disk, where a tile seen before comes back from without the network.
+  optional double disk_cache_size_in_bytes = 7 [(range) = { min: 0 }];
+  // Whether the roads draw. Off, no road tile is asked for or drawn and the
+  // map's own flat roads draw, the source staying named. Applies live.
+  optional bool is_enabled = 8;
+  // The camera zoom the roads draw from. There are no road tiles under zoom
+  // 14. Applies live.
+  optional double minimum_zoom = 9 [(range) = { min: 0, max: 24 }];
+  // How many zooms coarser the roads' tiles are for each doubling of their
+  // distance from the camera's eye, as the models'
+  // (`ModelArchiveSettings.distanceZoomDrop`). The coarsest is zoom 14.
+  // Applies live.
+  optional double distance_zoom_drop = 10 [(range) = { min: 0, max: 8 }];
+  // The colour of each material a road tile names. Applies live.
+  optional RoadMaterialColors materials = 11;
+  // The colour of each paint a marking names. Applies live.
+  optional RoadPaintColors paints = 12;
+}
+
+// What the surfaces of a road tile are made of, each by the code a tile
+// names it by, and its colour by day: the night darkens them with the
+// models' walls.
+message RoadMaterialColors {
+  // Code 0: the deck of a road.
+  optional Rgb asphalt = 1;
+  // Code 1: a deck of bare concrete.
+  optional Rgb concrete_deck = 2;
+  // Code 2: a deck of boards, a promenade's.
+  optional Rgb boards = 3;
+  // Code 3: a cycle lane.
+  optional Rgb cycle_lane = 4;
+  // Code 4: the body of a bridge, its underside and its sides.
+  optional Rgb body = 5;
+  // Code 5: a rail or a barrier.
+  optional Rgb rail = 6;
+  // Code 6: a pier.
+  optional Rgb pier = 7;
+  // Code 7: steel, a truss or a girder.
+  optional Rgb steel = 8;
+  // Code 8: stone, a tower or an abutment.
+  optional Rgb stone = 9;
+  // Code 9: a cable.
+  optional Rgb cable = 10;
+  // Code 10: a road under the ground, drawn as a pale deck on it.
+  optional Rgb tunnel = 11;
+}
+
+// The paints of the markings, each by the code a line, a mark or a hatch
+// names it by.
+message RoadPaintColors {
+  // Code 0.
+  optional Rgb white = 1;
+  // Code 1.
+  optional Rgb yellow = 2;
 }

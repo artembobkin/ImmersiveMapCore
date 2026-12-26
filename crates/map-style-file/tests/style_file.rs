@@ -251,7 +251,8 @@ fn the_schema_table_has_every_group_with_keys_and_ranges() {
             "controls",
             "modelArchive",
             "tileGrid",
-            "buildingTiles"
+            "buildingTiles",
+            "roadArchive"
         ]
     );
     let network = table["messages"]["NetworkSettings"]["fields"]

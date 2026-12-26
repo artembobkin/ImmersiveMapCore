@@ -20,6 +20,10 @@ override kTileRoadRibbons: bool = false;
 /// The road ribbons that are not opaque this frame: blended, the gaps of a
 /// dashed style discarded.
 override kTileRoadBlended: bool = false;
+/// The roads of a frame that draws road tiles (road-tile.wgsl): a road is
+/// not drawn inside the squares the draw names (TileDraw.hiddenRoadCells),
+/// where a road tile draws every road as a mesh.
+override kTileRoadsHidden: bool = false;
 /// The flattened ground raised by a heightmap (GroundReliefStore): the
 /// vertex rises by the terrain's height under it, read from the relief's
 /// texture (ground-relief.wgsl). The fills on the relief shade their slopes
@@ -38,8 +42,11 @@ struct TileDraw {
     model: mat4x4f,
     depthOffset: f32,
     depthRankStep: f32,
-    // Unread: the slot the other tile shaders' draws keep their alpha scale in.
-    reserved: f32,
+    // The slot the other tile shaders' draws keep their alpha scale in. For
+    // the roads (kTileRoadsHidden) the cells of the tile no road is drawn in,
+    // a whole number: the tile is four cells by four, and the cell `x` from
+    // the west and `y` from the north is the bit `y * 4 + x`.
+    hiddenRoadCells: f32,
     // Tile units per layout point at the source tile's nominal display scale:
     // the dash pattern stays anchored to the geometry (the Swift LineDashUniform).
     dashUnitsPerPoint: f32,
@@ -329,6 +336,14 @@ fn tileRoadFragmentColor(in: VertexOut) -> vec4f {
         }
     } else {
         color.a = 1.0;
+    }
+    if (kTileRoadsHidden) {
+        // After every derivative above. A road past its tile's square is of
+        // the cell at the edge.
+        let cell = vec2u(clamp(in.tilePosition / kTileExtent * 4.0, vec2f(0.0), vec2f(3.0)));
+        if (((u32(draw.hiddenRoadCells) >> (cell.y * 4u + cell.x)) & 1u) != 0u) {
+            discard;
+        }
     }
     let shaded = color.rgb * tileShadowMultiplier(in);
     return vec4f(applyGroundFog(shaded, in.worldPos, groundFog), color.a);
