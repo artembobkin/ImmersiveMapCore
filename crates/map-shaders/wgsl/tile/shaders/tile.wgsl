@@ -339,9 +339,10 @@ fn tileRoadFragmentColor(in: VertexOut) -> vec4f {
     }
     if (kTileRoadsHidden) {
         // After every derivative above. A road past its tile's square is of
-        // the cell at the edge.
+        // the cell at the edge. The tile's own y runs north from its south
+        // edge, and the cells are counted from the north.
         let cell = vec2u(clamp(in.tilePosition / kTileExtent * 4.0, vec2f(0.0), vec2f(3.0)));
-        if (((u32(draw.hiddenRoadCells) >> (cell.y * 4u + cell.x)) & 1u) != 0u) {
+        if (((u32(draw.hiddenRoadCells) >> ((3u - cell.y) * 4u + cell.x)) & 1u) != 0u) {
             discard;
         }
     }
