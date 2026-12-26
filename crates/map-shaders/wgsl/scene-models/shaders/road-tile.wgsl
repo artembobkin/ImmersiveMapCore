@@ -167,7 +167,8 @@ fn roadArrowPaint(along: f32, across: f32, size: vec2f, ways: u32) -> bool {
     let quarterLength = 0.25 * size.y;
     let quarterWidth = 0.25 * size.x;
     let ahead = (ways & 1u) != 0u;
-    if (abs(across) < 0.08 && (along < quarterLength || ahead)) { return true; }
+    // With no way ahead the shaft ends at the turn.
+    if (abs(across) < 0.08 && (along < 0.08 || ahead)) { return true; }
     if (ahead) {
         let t = (along - quarterLength) / quarterLength;
         if (t >= 0.0 && t <= 1.0 && abs(across) <= 0.25 * (1.0 - t)) { return true; }
