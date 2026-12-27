@@ -59,19 +59,18 @@ struct Shadow {
 }
 
 // What a wall keeps of its light toward the ground, where the street's other
-// walls hide the sky from it: a short band at its foot and a much longer
-// falloff up the street. Only walls lose skylight: a low roof or the level
-// part of a plaza is not a wall at street level. The buildings and the
-// models of the model tiles shade by it alike.
-const kWallFootShade: f32 = 0.13;
-const kWallFootMeters: f32 = 6.0;
-const kWallStreetShade: f32 = 0.25;
-const kWallStreetMeters: f32 = 45.0;
+// walls hide the sky from it: a band at its foot that halves every
+// `kWallFootMeters`, so a house of two storeys is lit to the full at its
+// eaves and no building is darker as a whole for being low. Only walls lose
+// skylight: a low roof or the level part of a plaza is not a wall at street
+// level. The buildings and the models of the model tiles shade by it alike.
+const kWallFootShade: f32 = 0.18;
+const kWallFootMeters: f32 = 2.5;
 
 fn wallBaseShade(normal: vec3f, heightMeters: f32) -> f32 {
     let wall = saturate(1.0 - normal.z * normal.z);
     let h = max(heightMeters, 0.0);
-    let obscured = kWallFootShade * exp2(-h / kWallFootMeters) + kWallStreetShade * exp2(-h / kWallStreetMeters);
+    let obscured = kWallFootShade * exp2(-h / kWallFootMeters);
     return 1.0 - wall * obscured;
 }
 
