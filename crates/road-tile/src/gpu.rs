@@ -156,8 +156,8 @@ pub struct PreparedRoadSquare {
     pub cells: u16,
 }
 
-/// Decodes and checks what was fetched for z/x/y, a tile bare or in pieces,
-/// and lays every piece out. One piece that is not a readable tile of z/x/y
+/// Decodes and checks what was fetched for z/x/y, a tile in pieces or the
+/// bare one of the deepest zoom (`pieces::split`), and lays every piece out. One piece that is not a readable tile of z/x/y
 /// refuses the whole answer.
 pub fn prepare_square(bytes: &[u8], z: u32, x: u32, y: u32) -> Result<PreparedRoadSquare, RoadTileError> {
     let pieces = crate::pieces::split(bytes, z)?;

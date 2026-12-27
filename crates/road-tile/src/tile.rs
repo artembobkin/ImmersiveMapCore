@@ -175,9 +175,10 @@
 //! there is no tile. The format is the same one, and the tile's zoom alone
 //! says which of the two it is.
 //!
-//! A tile coarser than `DEEPEST_ZOOM` may come in pieces, each a tile of the
-//! square by a maker of its own, and then the flat map draws no road in the
-//! cells the pieces cover, not in the whole square (`pieces`).
+//! A tile coarser than `DEEPEST_ZOOM` always comes in pieces, each a tile of
+//! the square by a maker of its own, and the flat map draws no road in the
+//! cells the pieces cover, not in the whole square (`pieces`). A tile of
+//! `DEEPEST_ZOOM` always comes bare.
 //!
 //! # Shadows
 //!

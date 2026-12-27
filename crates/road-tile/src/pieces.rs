@@ -32,8 +32,9 @@
 //! draws them in the others. A tile under `EVERY_ROAD_ZOOM` holds bridges
 //! alone and covers no cell, whatever its pieces say.
 //!
-//! A tile sent bare, with no pieces around it, is one piece that covers
-//! every cell of its square.
+//! A tile coarser than `DEEPEST_ZOOM` always travels in pieces, were it one
+//! piece by one maker, and a tile of `DEEPEST_ZOOM` always bare, as one
+//! piece that is its one cell. The other way round an answer is refused.
 //!
 //! The pieces of a square are apart: an id in one names nothing in another,
 //! and each has its base height, its styles and its shadows.
@@ -70,10 +71,13 @@ pub fn covered_cells(zoom: u32, pieces: &[Piece<'_>]) -> u16 {
     pieces.iter().fold(0, |cells, piece| cells | piece.cells) & every_cell(zoom)
 }
 
-/// The pieces of an answer for a tile of `zoom`: the ones it lists, or the
-/// one a bare tile is.
+/// The pieces of an answer for a tile of `zoom`: the ones it lists under
+/// `DEEPEST_ZOOM`, and the one a bare tile is from it on.
 pub fn split(data: &[u8], zoom: u32) -> Result<Vec<Piece<'_>>, RoadTileError> {
-    if data.starts_with(&RoadTile::MAGIC) {
+    if zoom >= DEEPEST_ZOOM {
+        if !data.starts_with(&RoadTile::MAGIC) {
+            return Err(RoadTileError::BadMagic);
+        }
         return Ok(vec![Piece { cells: every_cell(zoom), tile: data }]);
     }
     let Some(header) = data.first_chunk::<HEADER_BYTE_COUNT>() else {
@@ -151,9 +155,10 @@ mod tests {
         // A tile a zoom coarser than the deepest has four cells, and one of the bridges none.
         assert_eq!(covered_cells(15, &pieces), 0b0011);
         assert_eq!(covered_cells(13, &pieces), 0);
-        // A bare tile covers its square.
-        assert_eq!(split(&west, 14).unwrap(), [Piece { cells: 0xffff, tile: &west }]);
-        assert_eq!(split(&west, 13).unwrap(), [Piece { cells: 0, tile: &west }]);
+        // A tile of the deepest zoom is bare, its one cell, and a coarser one never is.
+        assert_eq!(split(&west, 16).unwrap(), [Piece { cells: 1, tile: &west }]);
+        assert_eq!(split(&west, 14), Err(RoadTileError::BadMagic));
+        assert_eq!(split(&joined, 16), Err(RoadTileError::BadMagic));
     }
 
     #[test]
