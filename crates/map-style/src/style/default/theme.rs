@@ -655,6 +655,12 @@ pub struct FeatureStyles {
     /// A zoom left out keeps the sharp boxes, and so does a detail of 0.
     /// Baked into the prepared tiles, so a change re-parses them.
     pub building_edge_detail_by_tile_zoom: BTreeMap<i32, i32>,
+    /// Whether each plain extruded building takes one of eight tones by its
+    /// own identity (`ExtrusionStyle::varies_by_building`), which the
+    /// frame's city lighting draws. Off, the tiles are as they are without
+    /// it. Baked into the prepared tiles, so a change re-parses them.
+    #[serde(default)]
+    pub building_tones: bool,
 }
 
 impl ProtomapsBasemapTheme {
@@ -770,6 +776,7 @@ impl ProtomapsBasemapTheme {
         let details = &self.features.building_edge_detail_by_tile_zoom;
         out.push(details.len() as f32);
         out.extend(details.iter().flat_map(|(&zoom, &detail)| [zoom as f32, detail as f32]));
+        out.push(if self.features.building_tones { 1.0 } else { 0.0 });
         let labels = &self.labels;
         for appearance in
             [&labels.city, &labels.town, &labels.district, &labels.country, &labels.region, &labels.poi, &labels.water, &labels.road]

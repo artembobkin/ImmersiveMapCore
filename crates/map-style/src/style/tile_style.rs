@@ -15,7 +15,8 @@ pub struct TilePolygonStyle {
     /// The colour's place in the frame's palette (`ColorId`), which the
     /// shaders read the colour of this frame from.
     pub palette_index: u32,
-    /// `OPAQUE_FLAG`, as the palette stated it when the tile was prepared.
+    /// `OPAQUE_FLAG`, as the palette stated it when the tile was prepared,
+    /// `WATER_FLAG` for a water fill and, in bits 8 to 15, a building's tone.
     /// A palette that changes it prepares the tiles again
     /// (`Palette::layout_fingerprint`).
     pub flags: u32,
@@ -23,6 +24,10 @@ pub struct TilePolygonStyle {
 
 impl TilePolygonStyle {
     pub const OPAQUE_FLAG: u32 = 1;
+    pub const WATER_FLAG: u32 = 2;
+    /// One of eight tones for a plain extrusion. Zero keeps the style's colour.
+    pub const BUILDING_TONE_SHIFT: u32 = 8;
+    pub const BUILDING_TONE_COUNT: u8 = 8;
     /// The bytes of one entry.
     pub const BYTES: usize = 8;
 

@@ -298,16 +298,16 @@ impl ProtomapsBasemapDefaultMapStyle {
                 ..self.fill(11, BasemapColor::Wood)
             }),
             // One green for all urban greenery, so no two-tone seam where a
-            // park meets the pitch inside it. The parks grow the scattered
-            // trees of a park, the open grass of the next case none, and
-            // keeps the park's trees off itself: a pitch in a park is a
-            // pitch.
+            // park meets the pitch inside it. The parks grow the trees of a
+            // park, the open grass of the next case none, and keeps the
+            // park's trees off itself: a pitch in a park is a pitch.
             Some(
                 "park" | "garden" | "recreation_ground" | "cemetery" | "zoo" | "national_park" | "nature_reserve"
                 | "scrub" | "heath" | "village_green" | "camp_site" | "picnic_site",
             ) => FeatureStyle::Fill(FillStyle {
                 zoom_fade: fade,
                 trees: trees.park,
+                is_park: true,
                 ..self.fill(12, BasemapColor::Grass)
             }),
             Some("grass" | "meadow" | "golf_course" | "pitch" | "playground" | "dog_park" | "grassland") => {

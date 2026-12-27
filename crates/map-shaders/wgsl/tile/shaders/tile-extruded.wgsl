@@ -39,8 +39,10 @@ struct BuildingDraw {
     model: mat4x4f,
     metersToWorldZ: f32,
     modelZScale: f32,
-    padding1: f32,
-    padding2: f32,
+    // The places in the height colours a metre of the building's finished
+    // height spans (tile-extruded-look.wgsl), zero without them.
+    heightColorScale: f32,
+    padding: f32,
 }
 
 @group(1) @binding(0) var<storage, read> draws: array<BuildingDraw>;
@@ -95,8 +97,7 @@ struct ExtrudedVertexOut {
     @location(5) rise: f32,
 }
 
-@vertex
-fn tileExtrudedVertex(in: ExtrudedVertexIn, @builtin(instance_index) drawIndex: u32) -> ExtrudedVertexOut {
+fn extrudedVertexOut(in: ExtrudedVertexIn, drawIndex: u32) -> ExtrudedVertexOut {
     let draw = draws[drawIndex];
     var localPosition = vec3f(in.position.xyz) * kExtrudedPositionInverseScale;
     localPosition.z += buildingLiftLocalZ(in.buildingOrdinal, draw.modelZScale);
@@ -113,6 +114,11 @@ fn tileExtrudedVertex(in: ExtrudedVertexIn, @builtin(instance_index) drawIndex: 
     return out;
 }
 
+@vertex
+fn tileExtrudedVertex(in: ExtrudedVertexIn, @builtin(instance_index) drawIndex: u32) -> ExtrudedVertexOut {
+    return extrudedVertexOut(in, drawIndex);
+}
+
 // Depth cues without a lighting model: roofs keep the base colour, walls
 // darken a step, the sun-facing side of a wall lighter than the far side,
 // so roof, lit wall, side wall and shaded wall are four distinct tones, and
@@ -121,14 +127,19 @@ fn tileExtrudedVertex(in: ExtrudedVertexIn, @builtin(instance_index) drawIndex: 
 const kWallShadeBase: f32 = 0.90;
 const kWallShadeSunSwing: f32 = 0.07;
 
-fn extrudedDepthCueShade(worldNormal: vec3f, heightMeters: f32, buildingMeters: f32, lightDirection: vec3f) -> f32 {
-    let upness = saturate(worldNormal.z);
-    var sunSide = 0.0;
+// How far a face is turned toward the sun's side, -1 to 1, 0 for a roof.
+fn extrudedSunSide(worldNormal: vec3f, lightDirection: vec3f) -> f32 {
     let normalLength = length(worldNormal.xy);
     let sunLength = length(lightDirection.xy);
     if (normalLength > 1.0e-3 && sunLength > 1.0e-3) {
-        sunSide = dot(worldNormal.xy / normalLength, lightDirection.xy / sunLength);
+        return dot(worldNormal.xy / normalLength, lightDirection.xy / sunLength);
     }
+    return 0.0;
+}
+
+fn extrudedDepthCueShade(worldNormal: vec3f, heightMeters: f32, buildingMeters: f32, lightDirection: vec3f) -> f32 {
+    let upness = saturate(worldNormal.z);
+    let sunSide = extrudedSunSide(worldNormal, lightDirection);
     let wallShade = kWallShadeBase + kWallShadeSunSwing * sunSide;
     let orientationShade = mix(wallShade, 1.0, upness);
     return orientationShade * wallBaseShade(worldNormal, heightMeters, buildingMeters);

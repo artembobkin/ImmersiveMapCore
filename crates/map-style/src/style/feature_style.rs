@@ -300,6 +300,8 @@ impl LinePass {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FillStyle {
     pub key: u8,
+    /// A water surface, independent of the palette's current RGB.
+    pub is_water: bool,
     /// The fill's colour, a place in the style's palette (`Palette`), which
     /// holds it as a curve of the camera zoom.
     pub color: ColorId,
@@ -320,6 +322,8 @@ pub struct FillStyle {
     /// The trees the fill grows on the flat map, `None` for none: a wood or
     /// a park stands the engine's tree over its polygons (`TreeFillStyle`).
     pub trees: Option<TreeFillStyle>,
+    /// Open parkland: the woods have first pick of a full tile's trees.
+    pub is_park: bool,
     /// A fill no tree stands on, whatever fill it lies in: the water, a
     /// pond in a park, a pitch or a lawn. The trees of the fills around it
     /// keep off its polygons, an island in a lake excepted.
@@ -331,11 +335,13 @@ impl FillStyle {
     pub const fn new(key: u8, color: ColorId) -> Self {
         FillStyle {
             key,
+            is_water: false,
             color,
             zoom_fade: ZoomFade::NONE,
             splits_complex_holes: false,
             draws_among_ground_lines: false,
             trees: None,
+            is_park: false,
             excludes_trees: false,
         }
     }
@@ -352,8 +358,7 @@ impl FillStyle {
 #[serde(rename_all = "camelCase", from = "TreeFillStyleRepr")]
 pub struct TreeFillStyle {
     /// The distance between neighbouring trees in metres, the lattice's
-    /// cell: 9 for a wood whose crowns touch, 20 and more for the scattered
-    /// trees of a park.
+    /// cell. The day uses 9 in woods and 9.5 in parks.
     pub spacing_metres: f32,
     /// The height of the shortest and the tallest tree in metres: every
     /// tree takes its own height between the two.
@@ -362,8 +367,7 @@ pub struct TreeFillStyle {
     /// How far from a road's edge a tree keeps, in metres, beyond the
     /// road's own width as the style draws it: the verge no trunk stands
     /// on, whatever the fill says. Every road of the ground counts, a
-    /// park's paths among them, not the tunnels and the bridges. 3 by
-    /// default.
+    /// park's paths among them, not the tunnels and the bridges.
     pub road_clearance_metres: f32,
 }
 
@@ -557,6 +561,10 @@ impl RoadStyle {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ExtrusionStyle {
     pub key: u8,
+    /// Whether each building takes one of the tones of this fill by its
+    /// source identity (`TilePolygonStyle::BUILDING_TONE_COUNT`). Off, every
+    /// building is of the fill itself and the tile carries no tone.
+    pub varies_by_building: bool,
     /// The building's colour, a place in the style's palette (`Palette`).
     pub color: ColorId,
     /// How metres become tile units at `anchor_zoom`. The parser doubles
@@ -587,7 +595,7 @@ impl ExtrusionStyle {
     /// A building of a colour: a scale of one at zoom 16, flat without a
     /// height, sharp edges.
     pub const fn new(key: u8, color: ColorId) -> Self {
-        ExtrusionStyle { key, color, height_scale: 1.0, anchor_zoom: 16, fallback_height: 0.0, edge_radius: 0.0, edge_detail_by_tile_zoom: BTreeMap::new() }
+        ExtrusionStyle { key, varies_by_building: false, color, height_scale: 1.0, anchor_zoom: 16, fallback_height: 0.0, edge_radius: 0.0, edge_detail_by_tile_zoom: BTreeMap::new() }
     }
 }
 

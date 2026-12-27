@@ -27,6 +27,8 @@ pub struct ParsedExtrudedVertex {
 pub struct ParsedExtrudedMesh {
     pub vertices: Vec<ParsedExtrudedVertex>,
     pub indices: Vec<u32>,
+    /// A variant of the style's fill, zero for its base colour.
+    pub tone: u8,
     /// The model that stands in for the building the volume is, `None` for a building with none.
     pub model_id: Option<Arc<str>>,
     /// The quarter of its tile the volume stands in, `None` for a tile kept whole.

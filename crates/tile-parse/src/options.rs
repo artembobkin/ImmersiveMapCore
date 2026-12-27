@@ -18,8 +18,8 @@ pub struct TileParseOptions {
     pub labels_enabled: bool,
     /// Debug: a one-unit frame around every tile.
     pub add_test_borders: bool,
-    /// The tileset's deepest zoom: a tile coarser than it keeps its trees by
-    /// quarters (`keeps_quarters`). `None` when every tile is kept whole.
+    /// The deepest source zoom with tree quarters (`keeps_quarters`).
+    /// `None` when every tile is kept whole.
     pub deepest_source_zoom: Option<i32>,
     /// The tile zoom the ground fills are flattened from, `None` for never,
     /// and the grid they keep to.
@@ -97,12 +97,11 @@ impl TileParseOptions {
         Some(TILE_EXTENT_F64 as f32 / self.ground_flattening_grid_for(tile_zoom) as f32)
     }
 
-    /// Whether a tile keeps its trees quarter by quarter: a tile that
-    /// carries trees and is coarser than the tileset's deepest zoom, so its
-    /// children carry trees of their own.
+    /// Coarse tiles give up quarters to their children. At the deepest
+    /// zoom the camera can still cull whole quarters of a dense stand.
     pub fn keeps_quarters(&self, tile_zoom: i32) -> bool {
         match (self.tree_minimum_source_zoom, self.deepest_source_zoom) {
-            (Some(minimum), Some(deepest)) => tile_zoom >= minimum && tile_zoom < deepest,
+            (Some(minimum), Some(deepest)) => tile_zoom >= minimum && tile_zoom <= deepest,
             _ => false,
         }
     }

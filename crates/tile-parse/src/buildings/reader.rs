@@ -61,6 +61,7 @@ pub struct ExtrusionHeights {
 #[derive(Debug, Clone)]
 pub struct Extrusion {
     pub building_id: u64,
+    pub tone: u8,
     pub is_part: bool,
     pub heights: ExtrusionHeights,
     /// The model that stands in for the building, `None` for none.
@@ -94,7 +95,7 @@ pub fn extrusion(feature_id: u64, building: &BuildingExtrusion, model_id: Option
         return None;
     }
     let heights = extrusion_heights(building, tile.z, style)?;
-    Some(Extrusion { building_id, is_part: building.is_part, heights, model_id })
+    Some(Extrusion { building_id, tone: 0, is_part: building.is_part, heights, model_id })
 }
 
 /// The candidate for one polygon of an extruded feature: the extrusion
@@ -107,6 +108,7 @@ pub fn candidate(polygon: &Polygon, geometry: &ParsedGeometry, style_key: u8, ex
     let signature = FootprintSignature::new(polygon)?;
     Some(BuildingExtrusionCandidate {
         style_key,
+        tone: extrusion.tone,
         building_id: extrusion.building_id,
         is_part: extrusion.is_part,
         footprint_signature: Some(signature),
@@ -137,6 +139,7 @@ pub fn extruded_meshes(candidates: &[BuildingExtrusionCandidate]) -> (Vec<Buildi
     for c in &resolved {
         if let Some(mut mesh) = mesh_builder::build(&c.clipped_exterior, &c.clipped_interiors, &c.roof, c.base_height, c.top_height, c.edge_radius, c.edge_detail, TILE_EXTENT, c.quarter) {
             mesh.model_id = c.model_id.clone();
+            mesh.tone = c.tone;
             mesh.quarter = c.quarter;
             meshes_by_style.entry(c.style_key).or_default().push(mesh);
         }

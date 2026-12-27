@@ -238,6 +238,7 @@ mod tests {
     fn candidate(building_id: u64, exterior: Vec<V2>, interiors: Vec<Vec<V2>>, top_height: f32) -> BuildingExtrusionCandidate {
         BuildingExtrusionCandidate {
             style_key: 1,
+            tone: 0,
             building_id,
             is_part: false,
             footprint_signature: None,

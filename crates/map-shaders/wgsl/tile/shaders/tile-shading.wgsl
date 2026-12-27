@@ -18,6 +18,11 @@ struct Style {
     flags: u32,
 }
 
+/// Whether a fill's style is of water (TilePolygonStyle::WATER_FLAG), 1 or 0.
+fn tileStyleIsWater(style: Style) -> f32 {
+    return select(0.0, 1.0, (style.flags & 2u) != 0u);
+}
+
 /// The palette's binding in the tile pipelines' frame group (group 0).
 const kTilePaletteBinding: u32 = 9u;
 
@@ -57,7 +62,12 @@ struct OverviewFade {
     pointWidthCentrePixelsPerWorldUnit: f32,
     // The camera matrix's columns of the two ground axes, x, y and w rows.
     groundAxisXClip: vec3f,
+    // The water's sky (tile-water.wgsl, CityLightingSettings): how fast it
+    // leaves the water as the eye looks down, and under the second axis
+    // its share at the horizon, zero for none. Both in what was padding.
+    waterSkyFalloff: f32,
     groundAxisYClip: vec3f,
+    waterSkyMix: f32,
 }
 
 const kTileDeferredRibbonFeatherPx: f32 = 1.0;

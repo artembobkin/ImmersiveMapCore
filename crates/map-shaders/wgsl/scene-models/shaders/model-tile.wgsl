@@ -291,7 +291,7 @@ fn modelTileFragment(in: ModelTileFragmentIn) -> @location(0) vec4f {
 // wide it is in sixteenths of a bay, in the next three how tall, (2 + n) / 10
 // of a storey, in the top bit whether its head is an arch.
 
-// A wall's light is the first of its building's lights, and each window
+// A wall's light is the first of its building's lights, and each room
 // takes one of the building's own, or none: not every room has its light on.
 // The lights' rows are the landmarks editor's lamps: a home's are the twelve
 // from row 0, which light 385 rooms of 1000 between them, an office's the
@@ -303,9 +303,8 @@ const kDrawnWindowHomeShare: f32 = 0.385;
 const kDrawnWindowOfficeFirst: u32 = 12u;
 const kDrawnWindowOfficeCount: u32 = 4u;
 const kDrawnWindowOfficeShare: f32 = 0.5;
-// An office's lights are on by the room, which is a few windows of a storey
-// side by side: runs of one to this many.
-const kDrawnWindowOfficeRun: f32 = 4.0;
+// Four possible office widths, from two to five windows on a floor.
+const kDrawnWindowOfficeWidths: f32 = 4.0;
 // Flush glass and measured curtain frames: 14 or 15 sixteenths wide, 9/10 high.
 fn isCurtainWindow(window: u32) -> bool {
     return (window & 254u) == 126u;
@@ -340,8 +339,8 @@ fn drawnWindowGlass(window: u32) -> vec3f {
     return vec3f(f32((window >> 8u) & 255u), f32((window >> 16u) & 255u), f32(window >> 24u)) / 255.0;
 }
 
-// Resolve the style's own-colour flag before averaging adjacent office lights.
-fn officeLamp(code: u32, window: u32) -> vec4f {
+// Resolve the style's own-colour flag before averaging adjacent lights.
+fn windowLamp(code: u32, window: u32) -> vec4f {
     let lamp = lightOfCode(code);
     if (lamp.w > 1.5) { return vec4f(drawnWindowGlass(window) * lamp.rgb, 1.0); }
     return lamp;
@@ -371,29 +370,41 @@ fn drawnWindowLight(first: u32, cell: vec2f, window: u32) -> vec4f {
     }
     var room = floor(cell);
     let curtain = first == kDrawnWindowOfficeFirst && isCurtainWindow(window);
-    if (first == kDrawnWindowOfficeFirst) {
+    if (first == kDrawnWindowHomeFirst) {
+        // Twelve bays fit whole groups of two, three or four windows.
+        // Stagger the sections across floors and vary occupancy by section.
+        // Only the lamp address changes. The physical panes stay in place.
+        let offset = 5.0 * room.y;
+        let bay = room.x + offset + 0.5;
+        let section = drawnWindowHash(vec2f(-1.0 - floor(bay / 12.0), room.y), window);
+        let run = 2.0 + min(floor(section.x * 3.0), 2.0);
+        room.x = floor(bay / run) * run - offset;
+        share *= 0.55 + 0.9 * section.y;
+    } else if (first == kDrawnWindowOfficeFirst) {
         // The storey's rooms: each as many windows wide as the storey's own
         // number says, begun where it says.
         let storey = drawnWindowHash(vec2f(-7.0, room.y), window);
-        let run = select(1.0, 2.0, curtain) + floor(storey.x * kDrawnWindowOfficeRun * 0.999);
-        if (curtain) { share *= 0.45 + 1.1 * storey.y; }
+        let run = 2.0 + floor(storey.x * kDrawnWindowOfficeWidths * 0.999);
+        share *= 0.45 + 1.1 * storey.y;
         room.x = floor((room.x + floor(storey.y * run)) / run);
     }
     let hash = drawnWindowHash(room, window);
     if (hash.x >= share) { return vec4f(0.0); }
-    if (curtain) {
+    if (first == kDrawnWindowOfficeFirst) {
         // Busy and quiet floors. Two of five offices use the overnight
         // lamp, the others follow the style's three evening switches.
         let code = first + min(u32(hash.y * 5.0), count - 1u);
-        let lamp = officeLamp(code, window);
+        let lamp = windowLamp(code, window);
         if (lamp.w == 0.0) { return lamp; }
         let tint = drawnWindowHash(room + vec2f(41.0, 11.0), window);
         let cool = mix(vec3f(0.47, 0.85, 1.26), vec3f(0.99, 1.07, 1.2), smoothstep(0.12, 0.78, tint.x));
         let tone = select(cool, vec3f(1.10, 1.0, 0.82), tint.x > 0.85);
-        return vec4f(lamp.rgb * tone * (0.92 + 0.82 * tint.y), 1.0);
+        // Framed windows show less blue than a continuous curtain wall.
+        let officeTone = select(mix(vec3f(1.0), tone, 0.5), tone, curtain);
+        return vec4f(lamp.rgb * officeTone * (0.92 + 0.82 * tint.y), 1.0);
     }
     let code = first + min(u32(hash.y * f32(count)), count - 1u);
-    if (first == kDrawnWindowOfficeFirst) { return officeLamp(code, window); }
+    if (first == kDrawnWindowHomeFirst) { return windowLamp(code, window); }
     return lightOfCode(code);
 }
 
@@ -405,32 +416,47 @@ fn paneArea(x: vec2f, size: vec2f) -> vec2f {
 
 // A box filter over the adjacent rooms. Interpolate their emitted light,
 // never their lamp codes. A full-size pane usually needs just one lookup.
-fn officeLight(cell: vec2f, window: u32, footprint: vec2f) -> vec4f {
+fn filteredWindowLight(first: u32, cell: vec2f, window: u32, footprint: vec2f) -> vec4f {
     let local = fract(cell) - 0.5;
     let pixel = clamp(footprint, vec2f(0.0001), vec2f(1.0));
     let next = sign(local);
-    let overlap = saturate(0.5 - (0.5 - abs(local)) / pixel);
-    var light = drawnWindowLight(kDrawnWindowOfficeFirst, cell, window);
+    var overlap = saturate(0.5 - (0.5 - abs(local)) / pixel);
+    if (first == kDrawnWindowHomeFirst || !isCurtainWindow(window)) {
+        // A pixel crossing a thick frame only carries the neighbour's
+        // light once it reaches its glass. Coverage is applied separately.
+        let size = vec2f(f32(window & 15u) / 16.0, (2.0 + f32((window >> 4u) & 7u)) / 10.0);
+        let reach = 0.5 * (size + pixel);
+        let here = min(min(size, pixel), reach - abs(local));
+        let other = max(reach + abs(local) - 1.0, vec2f(0.0));
+        overlap = other / max(here + other, vec2f(1.0e-5));
+    }
+    var light = drawnWindowLight(first, cell, window);
     if (overlap.x > 0.0) {
-        light = mix(light, drawnWindowLight(kDrawnWindowOfficeFirst, cell + vec2f(next.x, 0.0), window), overlap.x);
+        light = mix(light, drawnWindowLight(first, cell + vec2f(next.x, 0.0), window), overlap.x);
     }
     if (overlap.y > 0.0) {
-        var other = drawnWindowLight(kDrawnWindowOfficeFirst, cell + vec2f(0.0, next.y), window);
+        var other = drawnWindowLight(first, cell + vec2f(0.0, next.y), window);
         if (overlap.x > 0.0) {
-            other = mix(other, drawnWindowLight(kDrawnWindowOfficeFirst, cell + next, window), overlap.x);
+            other = mix(other, drawnWindowLight(first, cell + next, window), overlap.x);
         }
         light = mix(light, other, overlap.y);
     }
     // Once whole floors fall within one pixel, converge to the mean of
     // the active lamps. A disabled lamp contributes neither light nor alpha.
     let far = smoothstep(0.7, 2.5, max(footprint.x * 0.32, footprint.y));
-    if (far > 0.0) {
-        let first = kDrawnWindowOfficeFirst;
-        let others = officeLamp(first, window) + officeLamp(first + 1u, window) + officeLamp(first + 2u, window);
-        let overnight = officeLamp(first + 3u, window);
-        let warm = (others + overnight) * (kDrawnWindowOfficeShare / 4.0);
-        let cool = (others + 2.0 * overnight) * (kDrawnWindowOfficeShare / 5.0) * vec4f(1.0, 1.26, 1.48, 1.0);
-        light = mix(light, select(warm, cool, isCurtainWindow(window)), far);
+    if (far > 0.0 && first == kDrawnWindowHomeFirst) {
+        var sum = vec4f(0.0);
+        for (var i = 0u; i < kDrawnWindowHomeCount; i++) {
+            sum += windowLamp(first + i, window);
+        }
+        light = mix(light, sum * (kDrawnWindowHomeShare / f32(kDrawnWindowHomeCount)), far);
+    } else if (far > 0.0) {
+        let others = windowLamp(first, window) + windowLamp(first + 1u, window) + windowLamp(first + 2u, window);
+        let overnight = windowLamp(first + 3u, window);
+        // A framed office is halfway between neutral power (1.33) and curtain glass.
+        let tint = select(vec3f(1.165, 1.295, 1.405), vec3f(1.0, 1.26, 1.48), isCurtainWindow(window));
+        let mean = (others + 2.0 * overnight) * (kDrawnWindowOfficeShare / 5.0) * vec4f(tint, 1.0);
+        light = mix(light, mean, far);
     }
     return light;
 }
@@ -555,8 +581,8 @@ fn compactModelTileFragment(in: CompactModelTileFragmentIn) -> @location(0) vec4
             // The wall does not burn: its windows do, each by its own light,
             // and the others keep a little of the night sky.
             color += (drawnWindowGlass(in.window) * kDrawnWindowNightGlass + kDrawnWindowNightSky) * glassShare * dark;
-            if (in.light == kDrawnWindowOfficeFirst) {
-                let glow = officeLight(in.cell, in.window, abs(cellDx) + abs(cellDy));
+            if (in.light == kDrawnWindowHomeFirst || in.light == kDrawnWindowOfficeFirst) {
+                let glow = filteredWindowLight(in.light, in.cell, in.window, abs(cellDx) + abs(cellDy));
                 color += (glow.rgb - color * glow.a) * glassShare;
             } else {
                 let light = drawnWindowLight(in.light, in.cell, in.window);

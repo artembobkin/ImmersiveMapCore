@@ -31,11 +31,26 @@ use crate::layer_geometry::LayerGeometry;
 use crate::parse_polygon::ParsePolygon;
 use crate::reading::to_style_tile;
 use crate::tile::{Tile, quarters};
-use crate::unification::BakedStyle;
 
 /// The height of the buildings a style lays flat, in tile units: one for
 /// all, so a volume inside another is found hidden and left out.
 const FLAT_HEIGHT: f32 = 64.0;
+
+/// One tone per source identity, before the feature is clipped into
+/// quarters. The same high bits of the product for every copy and zoom.
+/// The hosted tiles carry a feature id. A source that also names the
+/// parent of a part can share its tone without changing roof lookups.
+fn building_tone(id: u64, props: FeatureProperties<'_, '_>) -> u8 {
+    if props.keys().any(|k| matches!(k, "color" | "colour" | "building:colour" | "building:color")) {
+        return 0;
+    }
+    let identity = props
+        .unsigned_integer("parent_id")
+        .filter(|&n| n > 0)
+        .or_else(|| props.unsigned_integer("building_id").filter(|&n| n > 0))
+        .unwrap_or(id);
+    if identity == 0 { 0 } else { 1 + (identity.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 61) as u8 }
+}
 
 /// A parsed building tile: the arena the GPU takes as it is, its metadata
 /// and the roofs a frame asks.
@@ -114,18 +129,24 @@ impl BuildingTileParser {
                     outline_ids.insert(id);
                 }
                 let polygons = geometry.polygons(feature);
-                let Some(volume) = reader::extrusion(id, &facts, model_id.map(Arc::from), &extrusion, &polygons, parts, tile) else { continue };
-                styles.entry(extrusion.key).or_insert_with(|| BakedStyle::from_extrusion(&extrusion, &self.style.palette).entry);
+                let Some(mut volume) = reader::extrusion(id, &facts, model_id.map(Arc::from), &extrusion, &polygons, parts, tile) else { continue };
+                // One table and one batched draw. The choice precedes
+                // every cut of this feature, including its quarters.
+                if extrusion.varies_by_building && model_id.is_none() {
+                    volume.tone = building_tone(volume.building_id, schema.properties);
+                }
+                let key = extrusion.key;
+                styles.entry(key).or_insert_with(|| TilePolygonStyle::new(extrusion.color, &self.style.palette));
                 for polygon in &polygons {
                     if !keeps_quarters {
                         if let Some(geometry) = parse_polygon.parse_geometry(polygon, TILE_EXTENT) {
-                            candidates.extend(reader::candidate(polygon, &geometry, extrusion.key, &volume, None));
+                            candidates.extend(reader::candidate(polygon, &geometry, key, &volume, None));
                         }
                         continue;
                     }
                     for quarter in 0..quarters::COUNT {
                         if let Some(piece) = parse_polygon.parse_geometry_within(polygon, quarters::square(quarter)) {
-                            candidates.extend(reader::candidate(polygon, &piece, extrusion.key, &volume, Some(quarter)));
+                            candidates.extend(reader::candidate(polygon, &piece, key, &volume, Some(quarter)));
                         }
                     }
                 }

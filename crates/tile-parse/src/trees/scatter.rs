@@ -48,6 +48,7 @@ pub struct TreePointParams {
 pub struct Area {
     pub polygons: Vec<Polygon>,
     pub style: TreeFillParams,
+    pub is_park: bool,
 }
 
 /// A road the trees keep off: its centreline in render space and half its
@@ -118,7 +119,7 @@ pub fn polygon_contains(p: V2, exterior: &[V2], interiors: &[Vec<V2>]) -> bool {
 }
 
 struct CrownIndex {
-    buckets: Vec<Vec<(V2, f32)>>,
+    buckets: Vec<Vec<(V2, f32, usize)>>,
 }
 
 impl CrownIndex {
@@ -131,7 +132,7 @@ impl CrownIndex {
 
     fn new(mapped: &[MappedTree], units_per_metre: f32) -> CrownIndex {
         let mut buckets = vec![Vec::new(); Self::GRID * Self::GRID];
-        for tree in mapped {
+        for (i, tree) in mapped.iter().enumerate() {
             let radius = tree.style.crown_clearance_metres * units_per_metre;
             if radius <= 0.0 {
                 continue;
@@ -140,16 +141,24 @@ impl CrownIndex {
             let (s, e) = (Self::bucket(tree.tile_point - reach), Self::bucket(tree.tile_point + reach));
             for y in s.1..=e.1 {
                 for x in s.0..=e.0 {
-                    buckets[y * Self::GRID + x].push((tree.tile_point, radius));
+                    buckets[y * Self::GRID + x].push((tree.tile_point, radius * radius, i));
                 }
             }
         }
         CrownIndex { buckets }
     }
 
-    fn covers(&self, p: V2) -> bool {
+    /// Which mapped tree takes the place of this scatter candidate.
+    fn replacement(&self, p: V2) -> Option<usize> {
         let (x, y) = Self::bucket(p);
-        self.buckets[y * Self::GRID + x].iter().any(|(c, r)| (p - *c).length_squared() < r * r)
+        self.buckets[y * Self::GRID + x]
+            .iter()
+            .filter_map(|&(centre, radius_squared, i)| {
+                let distance = (p - centre).length_squared();
+                (distance < radius_squared).then_some((distance, i))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, i)| i)
     }
 }
 
@@ -168,7 +177,9 @@ struct ObstacleIndex<'a> {
 }
 
 impl<'a> ObstacleIndex<'a> {
-    const GRID: usize = 16;
+    // At the first tree zoom keep a bucket close to a city block.
+    // Dense park fills otherwise check dozens of paths per candidate.
+    const GRID: usize = 32;
 
     fn bucket(p: V2) -> (usize, usize) {
         let scale = Self::GRID as f32 / TILE_EXTENT;
@@ -249,6 +260,21 @@ impl<'a> ObstacleIndex<'a> {
     }
 }
 
+struct Candidate {
+    tree: TreeInstance,
+    priority: u16,
+    rank: f32,
+}
+
+impl Candidate {
+    fn by_priority(&self, other: &Self) -> std::cmp::Ordering {
+        self.priority.cmp(&other.priority)
+            .then(self.tree.packed.cmp(&other.tree.packed))
+            .then_with(|| self.tree.position.x.total_cmp(&other.tree.position.x))
+            .then_with(|| self.tree.position.y.total_cmp(&other.tree.position.y))
+    }
+}
+
 /// The trees of `areas` and the `mapped` ones in `tile`, sorted by priority
 /// and cut at `maximum_count`, the scattered ones off `obstacles` and off the
 /// mapped trees' crowns.
@@ -265,8 +291,8 @@ pub fn scatter(areas: &[Area], mapped: &[MappedTree], tile: Tile, obstacles: &Ob
     let origin = (tile.x as f64 * TILE_EXTENT_F64 * lattice_per_tile_unit, tile.y as f64 * TILE_EXTENT_F64 * lattice_per_tile_unit);
     let clearances: Vec<f32> = areas.iter().map(|a| a.style.road_clearance_metres * units_per_metre).collect();
     let index = ObstacleIndex::new(obstacles, (1.0 / lattice_per_tile_unit) as f32, clearances.iter().copied().fold(0.0, f32::max));
-    let crowns = CrownIndex::new(mapped, units_per_metre);
-    let mut candidates: Vec<(f32, TreeInstance)> = Vec::new();
+    let crowns = (!mapped.is_empty() && !areas.is_empty()).then(|| CrownIndex::new(mapped, units_per_metre));
+    let mut candidates = Vec::with_capacity(mapped.len());
     for tree in mapped {
         let lx = origin.0 + tree.tile_point.x as f64 * lattice_per_tile_unit;
         let ly = origin.1 + tree.tile_point.y as f64 * lattice_per_tile_unit;
@@ -274,10 +300,11 @@ pub fn scatter(areas: &[Area], mapped: &[MappedTree], tile: Tile, obstacles: &Ob
         let second = hash(h, 0x9E37_79B9, MAPPED_SALT);
         let size = (second & 0xFFFF) as f32 / 65535.0;
         let height = tree.style.minimum_height_metres + (tree.style.maximum_height_metres - tree.style.minimum_height_metres) * size;
-        candidates.push((
-            ((second >> 16) & 0xFFFF) as f32 / 65535.0,
-            TreeInstance::new(render_point(tree.tile_point), height * units_per_metre, (h >> 24) as f32 / 255.0, ((h >> 16) & 0xFF) as f32 / 255.0),
-        ));
+        let mut tree = TreeInstance::new(render_point(tree.tile_point), height * units_per_metre, (h >> 24) as f32 / 255.0, ((h >> 16) & 0xFF) as f32 / 255.0);
+        // An extra point can enter gradually. One that replaces a park
+        // tree below already has a full-sized crown at the coarser zoom.
+        tree.packed |= TreeInstance::INFILL;
+        candidates.push(Candidate { tree, priority: (second >> 16) as u16, rank: -1.0 });
     }
     for (ai, area) in areas.iter().enumerate() {
         let cell = area.style.spacing_metres * units_per_metre_at_lattice;
@@ -286,6 +313,9 @@ pub fn scatter(areas: &[Area], mapped: &[MappedTree], tile: Tile, obstacles: &Ob
         }
         let salt = area.style.lattice;
         let clearance = clearances[ai];
+        // At capacity a park competes with woods at an open spacing of
+        // 20 m. Its denser infill uses the remaining slots.
+        let weight = if area.is_park { (20.0 / area.style.spacing_metres).max(1.0).powi(2) } else { 1.0 };
         for polygon in &area.polygons {
             let exterior: Vec<V2> = polygon.exterior.iter().map(|p| V2::new(p.x as f32, p.y as f32)).collect();
             if exterior.len() < 3 {
@@ -319,23 +349,39 @@ pub fn scatter(areas: &[Area], mapped: &[MappedTree], tile: Tile, obstacles: &Ob
                         continue;
                     }
                     let rp = render_point(tile_point);
-                    if index.covers(rp, clearance) || crowns.covers(tile_point) {
+                    if index.covers(rp, clearance) {
+                        continue;
+                    }
+                    if let Some(i) = crowns.as_ref().and_then(|index| index.replacement(tile_point)) {
+                        candidates[i].tree.packed &= !TreeInstance::INFILL;
                         continue;
                     }
                     let second = hash(h, 0x9E37_79B9, salt);
                     let size = (second & 0xFFFF) as f32 / 65535.0;
                     let height = area.style.minimum_height_metres + (area.style.maximum_height_metres - area.style.minimum_height_metres) * size;
-                    candidates.push((
-                        ((second >> 16) & 0xFFFF) as f32 / 65535.0,
-                        TreeInstance::new(rp, height * units_per_metre, (h >> 24) as f32 / 255.0, ((h >> 16) & 0xFF) as f32 / 255.0),
-                    ));
+                    let tree = TreeInstance::new(rp, height * units_per_metre, (h >> 24) as f32 / 255.0, ((h >> 16) & 0xFF) as f32 / 255.0);
+                    let priority = (second >> 16) as u16;
+                    candidates.push(Candidate { tree, priority, rank: priority as f32 * weight });
                 }
             }
         }
     }
-    candidates.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.packed.cmp(&b.1.packed)));
+    // Rank is only for distributing a full tile's slots. Keep the
+    // survivors in hash order so the frame can thin the whole mix evenly.
+    let rank_by_source = candidates.len() > maximum_count
+        && areas.first().is_some_and(|first| !mapped.is_empty() || areas.iter().any(|a| a.is_park != first.is_park));
+    if rank_by_source {
+        candidates.sort_unstable_by(|a, b| a.rank.total_cmp(&b.rank).then_with(|| a.by_priority(b)));
+    } else {
+        candidates.sort_unstable_by(Candidate::by_priority);
+    }
+    // A garden within a park can name the same lattice cell twice.
+    candidates.dedup_by(|a, b| a.tree == b.tree);
     candidates.truncate(maximum_count);
-    candidates.into_iter().map(|(_, t)| t).collect()
+    if rank_by_source {
+        candidates.sort_unstable_by(Candidate::by_priority);
+    }
+    candidates.into_iter().map(|c| c.tree).collect()
 }
 
 #[cfg(test)]
@@ -346,6 +392,7 @@ mod tests {
     fn wood() -> Area {
         let ring = vec![Point { x: 0, y: 0 }, Point { x: 4096, y: 0 }, Point { x: 4096, y: 4096 }, Point { x: 0, y: 4096 }];
         Area {
+            is_park: false,
             polygons: vec![Polygon { exterior: ring, interiors: vec![] }],
             style: TreeFillParams { spacing_metres: 8.0, lattice: 1, minimum_height_metres: 8.0, maximum_height_metres: 16.0, road_clearance_metres: 2.0 },
         }

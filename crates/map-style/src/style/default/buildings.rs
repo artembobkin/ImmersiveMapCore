@@ -31,6 +31,7 @@ impl ProtomapsBasemapDefaultMapStyle {
             return FeatureStyle::Fill(FillStyle::new(40, self.color(BasemapColor::Building)));
         }
         FeatureStyle::Extrusion(ExtrusionStyle {
+            varies_by_building: features.building_tones,
             height_scale: 8.0,
             anchor_zoom: 16,
             fallback_height: Self::BUILDING_FALLBACK_HEIGHT_METRES,

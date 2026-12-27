@@ -50,7 +50,7 @@ impl TreeFeatureReader {
                 maximum_height_metres: trees.maximum_height_metres,
                 road_clearance_metres: trees.road_clearance_metres,
             };
-            result.tree_areas.push(Area { polygons: polygons.to_vec(), style });
+            result.tree_areas.push(Area { polygons: polygons.to_vec(), style, is_park: fill.is_park });
         }
         if fill.excludes_trees {
             for p in polygons.iter().filter(|p| p.exterior.len() >= 3) {
@@ -93,12 +93,38 @@ impl TreeFeatureReader {
         let mapped = std::mem::take(&mut result.mapped_trees);
         if !areas.is_empty() || !mapped.is_empty() {
             result.trees = scatter::scatter(&areas, &mapped, tile, &Obstacles { footprints: excluded, roads }, self.maximum_per_tile);
+            if tile.z == super::COARSEST_ZOOM + 1 && self.minimum_zoom == Some(super::COARSEST_ZOOM) {
+                mark_infill(&mut result.trees, self.maximum_per_tile);
+            }
         }
         if result.keeps_quarters {
             let (trees, starts) = by_quarter(std::mem::take(&mut result.trees));
             result.trees = trees;
             result.tree_quarter_starts = starts;
         }
+    }
+}
+
+/// A full parent shares its limit among four children. Estimate how much
+/// of it this child had without fetching siblings or depending on which
+/// tiles happen to be resident. A uniform wood gets a quarter. For a
+/// clustered park, blend that with the busiest quarter's local share.
+/// The input is still in priority order, so the base stand is the same
+/// prefix in both zoom directions. Extra map points already fade in.
+fn mark_infill(trees: &mut [TreeInstance], limit: usize) {
+    let even = limit / quarters::COUNT;
+    if trees.len() <= even {
+        return;
+    }
+    let mut counts = [0usize; quarters::COUNT];
+    for tree in trees.iter() {
+        counts[quarters::of_render_point(tree.position)] += 1;
+    }
+    let busiest = counts.into_iter().max().unwrap_or(0);
+    let clustered = (limit as u64 * busiest as u64 / trees.len() as u64) as usize;
+    let base = ((even + clustered) / 2).max(1);
+    for tree in trees.iter_mut().filter(|t| t.packed & TreeInstance::INFILL == 0).skip(base) {
+        tree.packed |= TreeInstance::INFILL;
     }
 }
 

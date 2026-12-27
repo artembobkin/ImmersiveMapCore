@@ -33,14 +33,14 @@
 // dynamic offset a draw): the tile's matrix, what a unit of a tree's height is
 // in the model's metres, times the tile's rise, which of the tile's trees the
 // draw takes (0 all, else 1 plus the treeSide it takes), how far the camera
-// looks straight down (treeOverheadPosition), and the palette the model is
-// coloured in. 128 bytes.
+// looks straight down (treeOverheadPosition), the reduction for new
+// trees at the zoom boundary, and the palette. 128 bytes.
 struct TreeTile {
     modelMatrix: mat4x4f,
     heightScale: f32,
     share: u32,
     overhead: f32,
-    padding: f32,
+    infillReduction: f32,
     crownColor: vec4f,
     crownShadeColor: vec4f,
     trunkColor: vec4f,
@@ -100,18 +100,28 @@ fn treeTurned(point: vec2f, sinTurn: f32, cosTurn: f32) -> vec2f {
     return vec2f(point.x * cosTurn - point.y * sinTurn, point.x * sinTurn + point.y * cosTurn);
 }
 
-// Whether the draw leaves a tree to the other kind its tile stands. Which
-// half a tree is of is the top bit of its packed word times 0x9E3779B1
-// (map_frame::trees::tree_side).
+// Only turn and tint decide the kind and sprite view. The top byte
+// carries detail flags (map_frame::trees::tree_side).
+fn treeChance(packed: u32) -> u32 {
+    return (packed & 0x00FFFFFFu) * 0x9E3779B1u;
+}
+
 fn treeIsOfOtherKind(packed: u32) -> bool {
-    return treeTile.share != 0u && ((packed * 0x9E3779B1u) >> 31u) != treeTile.share - 1u;
+    return treeTile.share != 0u && (treeChance(packed) >> 31u) != treeTile.share - 1u;
+}
+
+// New trees share one scale at a given zoom. Scale the whole tree
+// about its foot, including the sprite and the ground shadow.
+fn treeScale(height: f32, packed: u32) -> f32 {
+    let reduction = treeTile.infillReduction * f32(packed >> 31u);
+    return height * treeTile.heightScale * (1.0 - reduction);
 }
 
 // How a tree differs from its model: how much wider and how much taller it
 // stands, by its own chance, so a wood is not one tree many times. The
 // model, the sprite and the shadow are all stretched by the same two numbers.
 fn treeStretch(packed: u32) -> vec2f {
-    let chance = packed * 0x85EBCA6Bu;
+    let chance = (packed & 0x00FFFFFFu) * 0x85EBCA6Bu;
     let slender = f32((chance >> 8u) & 0xFFu) / 255.0;
     let size = mix(0.85, 1.15, f32((chance >> 20u) & 0xFFu) / 255.0);
     return size * vec2f(mix(1.2, 0.85, slender), mix(0.85, 1.2, slender));
@@ -232,7 +242,7 @@ fn treeVertex(in: TreeVertexIn) -> TreeVertexOut {
     let tint = f32((in.instancePacked >> 16u) & 0xFFu) / 255.0;
     let sinTurn = sin(turn);
     let cosTurn = cos(turn);
-    let scale = in.instanceHeight * treeTile.heightScale;
+    let scale = treeScale(in.instanceHeight, in.instancePacked);
     let stretch = treeStretch(in.instancePacked);
     let stretched = vec3f(stretch.x, stretch.x, stretch.y);
     let local = in.position * scale * stretched;
@@ -376,7 +386,7 @@ fn treeSpriteVertex(in: TreeQuadIn) -> TreeSpriteVertexOut {
     let radius = treeKind.spriteShape.x;
     let height = treeKind.spriteShape.y;
     let centreHeight = treeKind.spriteShape.z;
-    let scale = in.instanceHeight * treeTile.heightScale * length(treeTile.modelMatrix[0].xyz);
+    let scale = treeScale(in.instanceHeight, in.instancePacked) * length(treeTile.modelMatrix[0].xyz);
     let foot = (treeTile.modelMatrix * vec4f(in.instancePosition, 0.0, 1.0)).xyz;
 
     let stretch = treeStretch(in.instancePacked);
@@ -386,7 +396,7 @@ fn treeSpriteVertex(in: TreeQuadIn) -> TreeSpriteVertexOut {
     if (span > 1e-6) {
         ahead = toTree.xy / span;
     }
-    let chance = f32((in.instancePacked * 0x9E3779B1u) >> 24u) / 256.0;
+    let chance = f32(treeChance(in.instancePacked) >> 24u) / 256.0;
     let lastElevation = treeKind.views.x - 1.0;
     let tilt = clamp(atan2(-toTree.z, span * (1.0 - treeTile.overhead)) / 1.570796327, 0.0, 1.0) * lastElevation;
     let elevationIndex = min(floor(tilt + chance), lastElevation);
@@ -456,7 +466,7 @@ fn treeShadowVertex(in: TreeQuadIn) -> TreeShadowVertexOut {
     let stretch = treeStretch(in.instancePacked);
     let local = fall * mix(-radius * stretch.x, radius * stretch.x + treeKind.shadowExtent.y * stretch.y, corner.y)
         + vec2f(-fall.y, fall.x) * ((corner.x * 2.0 - 1.0) * radius * stretch.x);
-    let point = in.instancePosition + local * (in.instanceHeight * treeTile.heightScale);
+    let point = in.instancePosition + local * treeScale(in.instanceHeight, in.instancePacked);
     let worldPosition = treeTile.modelMatrix * vec4f(point, 0.0, 1.0);
     var out: TreeShadowVertexOut;
     out.position = select(camera.matrix * worldPosition, vec4f(0.0, 0.0, 0.0, 1.0), treeIsOfOtherKind(in.instancePacked));

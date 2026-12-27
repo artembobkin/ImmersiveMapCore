@@ -23,11 +23,14 @@ pub struct TreeInstance {
     pub position: V2,
     /// The tree's height in tile units at the tile's zoom.
     pub height: f32,
-    /// The turn in the low 16 bits (0 to 65535 a full turn), the tint in the next 8.
+    /// The turn in the low 16 bits, the tint in the next 8 and INFILL in bit 31.
     pub packed: u32,
 }
 
 impl TreeInstance {
+    /// A new map point or a tree beyond the coarser tile's estimated share.
+    pub const INFILL: u32 = 1 << 31;
+
     pub fn new(position: V2, height: f32, rotation: f32, tint: f32) -> TreeInstance {
         let turn = rotation % 1.0;
         let turn = if turn < 0.0 { turn + 1.0 } else { turn };

@@ -77,6 +77,8 @@ fn canonical_rotation(values: &[u64]) -> Vec<u64> {
 #[derive(Debug, Clone)]
 pub struct BuildingExtrusionCandidate {
     pub style_key: u8,
+    /// Fill variant within the same style, independent of geometry order.
+    pub tone: u8,
     pub building_id: u64,
     /// A `building:part` rather than an outline.
     pub is_part: bool,

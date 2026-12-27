@@ -812,9 +812,8 @@ message TreeStyles {
 // The trees a fill grows: the engine's tree model stood on a lattice over
 // the fill, at `spacingMetres`, each tree of its own height.
 message TreeFillStyle {
-  // The distance between neighbouring trees in metres, the lattice's cell:
-  // 9 for a wood whose crowns touch, 20 and more for the scattered trees of
-  // a park.
+  // The distance between neighbouring trees in metres, the lattice's cell.
+  // The day uses 9 in woods and 9.5 in parks.
   optional double spacing_metres = 1 [(range) = { min: 0 }];
   // The height of the shortest tree in metres: every tree takes its own height between the two.
   optional double minimum_height_metres = 2 [(range) = { min: 0 }];
@@ -894,6 +893,11 @@ message FeatureStyles {
   // is how wide the rounding is. Baked into the prepared tiles, so a change
   // re-parses them.
   optional NumberMap building_edge_detail_by_tile_zoom = 5;
+  // Whether the tiles give each plain extruded building one of eight tones
+  // by its own identity, which `CityLightingSettings.buildingVariation`
+  // draws. Off, the tiles are as they are without it. Baked into the
+  // prepared tiles, so a change re-parses them.
+  optional bool building_tones = 6;
 }
 
 // How wide the roads of the street era draw and from where, as opposed to
@@ -1697,6 +1701,42 @@ message SceneSettings {
   // How the models of a model archive look in the evening and at night
   // (`ModelLightingSettings`).
   optional ModelLightingSettings model_lighting = 13;
+  // The daylight on the plain buildings and the water of the flat map
+  // (`CityLightingSettings`).
+  optional CityLightingSettings city_lighting = 14;
+}
+
+// The daylight of a city on the flat map without relief: the plain
+// extruded buildings differ a little in tone, their roofs are lighter,
+// their walls warmer toward the sun and cooler away from it, and the water
+// takes the sky's colour toward the horizon. Every strength is a curve of
+// the camera zoom and zero in the day's file and the night's: at zero
+// nothing of it is drawn or computed. The models and the flat footprints
+// keep their own colours.
+message CityLightingSettings {
+  // How far a building's brightness may differ from its style's fill, as
+  // a share of it. Each building keeps one of eight tones by its own
+  // identity, the same in every tile and at every zoom. The tiles carry
+  // the tones only when the theme says so (`buildingTones`).
+  optional ZoomCurve building_variation = 1 [(apply) = APPLY_FRAME, (range) = { min: 0, max: 0.1 }];
+  // The colour the tones run along: a lighter building is shifted by it,
+  // a darker one against it, each channel times the variation.
+  optional Vector3 building_variation_tint = 2 [(apply) = APPLY_FRAME];
+  // How much lighter a face turned to the sky is, as a share of its colour.
+  optional ZoomCurve roof_light = 3 [(apply) = APPLY_FRAME, (range) = { min: 0, max: 0.1 }];
+  // How far a wall is tinted by its side: toward the sun by
+  // `wallTintAxis`, away from it against it.
+  optional ZoomCurve wall_tint = 4 [(apply) = APPLY_FRAME, (range) = { min: 0, max: 0.1 }];
+  // The colour shift of a wall facing the sun at a tint of one, a
+  // channel each: red up and blue down for a warm sunny side.
+  optional Vector3 wall_tint_axis = 5 [(apply) = APPLY_FRAME];
+  // The share of the sky's colour the water takes where the eye looks
+  // along it. Nothing looking straight down. The sky is the ground fog's,
+  // so there is none with the fog off.
+  optional ZoomCurve water_sky_mix = 6 [(apply) = APPLY_FRAME, (range) = { min: 0, max: 1 }];
+  // How fast the sky leaves the water as the eye looks down at it: the
+  // power of one minus the sine of the angle of the view to the water.
+  optional double water_sky_falloff = 7 [(apply) = APPLY_FRAME, (range) = { min: 0.1, max: 16 }];
 }
 
 message SpaceSettings {
@@ -2106,6 +2146,22 @@ message ExtrusionSettings {
   // and none is coarser than the zoom the buildings begin to stand at
   // (`buildingsMinimumZoom`). Applies live.
   optional double buildings_distance_zoom_drop = 3 [(range) = { min: 0, max: 8 }];
+  // The colours of the extruded buildings by the height of their roofs.
+  // An empty list keeps `buildingFillColor`. The colours blend smoothly
+  // between the heights and hold past the first and the last. The flat
+  // footprints and the models keep their own colours.
+  optional BuildingHeightColorList building_height_colors = 4 [(apply) = APPLY_FRAME];
+}
+
+message BuildingHeightColorList {
+  repeated BuildingHeightColor items = 1;
+}
+
+message BuildingHeightColor {
+  // The roof's height above the ground in metres, at the end of the rise.
+  optional double height_meters = 1 [(range) = { min: 0 }];
+  // RGB and how much of it to mix into buildingFillColor, each in 0...1.
+  optional Rgba color = 2;
 }
 
 // The evening and the night of the models of a model archive
@@ -2181,12 +2237,8 @@ message TreeSettings {
   // (`ExtrusionSettings.buildingsMinimumZoom`), never under zoom 14, whatever
   // this says. 14 in the day's file.
   optional double minimum_zoom = 2 [(apply) = APPLY_TILES, (range) = { min: 0, max: 24 }];
-  // The camera zoom from which every tree of a tile draws. Below it the
-  // trees thin out, halving with every zoom away from it, so a wood at the
-  // first zoom is a scattering that fills in as the camera comes closer, and
-  // the trees a far zoom shows are among the ones a near zoom shows. 14 in the day's
-  // file, the trees' own zoom, so every tree draws from the first: raise
-  // it on a map whose woods cost too much at the far zooms.
+  // The camera zoom at which distance stops thinning a tile's trees.
+  // Below it the share halves with every zoom out. 14 in the day's file.
   optional double full_density_zoom = 3 [(range) = { min: 0, max: 24 }];
   // The camera zoom from which the trees draw in their near detail (the
   // model's first level), the far level below it. 16.5 in the day's file.
@@ -2202,6 +2254,11 @@ message TreeSettings {
   // model. 0.02 in the day's file: raise it on a map whose woods cost too
   // much, lower it where the change from the picture to the model shows.
   optional double sprite_screen_height = 6 [(range) = { min: 0, max: 1 }];
+  // Over how many zooms the trees a tile of zoom 15 has and its parent had
+  // not grow to their size, from the camera zoom 15 on: the mapped trees
+  // and the ones past the parent's share of its limit. 0 stands them at
+  // once. 0.3 in the day's file.
+  optional double infill_growth_zooms = 7 [(range) = { min: 0, max: 4 }];
 }
 
 message PinSettings {

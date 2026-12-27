@@ -136,6 +136,7 @@ pub(super) mod tests {
             .iter()
             .map(|&(building_id, x, y, size)| BuildingExtrusionCandidate {
                 style_key: 1,
+                tone: 0,
                 building_id,
                 is_part: false,
                 footprint_signature: None,

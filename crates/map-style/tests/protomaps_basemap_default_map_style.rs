@@ -165,6 +165,7 @@ fn landcover_and_landuse_keep_apart_on_the_tiles_they_share() {
         ("wood", 11, colors.wood.value(STREETS)),
         ("park", 12, colors.grass.value(STREETS)),
         ("cemetery", 12, colors.grass.value(STREETS)),
+        ("pitch", 12, colors.grass.value(STREETS)),
         ("orchard", 13, colors.farmland.value(STREETS)),
         ("wetland", 14, colors.wetland.value(STREETS)),
         ("glacier", 17, colors.ice.value(STREETS)),

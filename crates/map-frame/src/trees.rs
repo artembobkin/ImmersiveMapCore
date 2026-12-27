@@ -79,9 +79,9 @@ impl TreeZones {
 }
 
 /// Which half of a mixed tile's trees a tree belongs to, 0 or 1, from the
-/// packed word of its instance: the top bit of the word times 0x9E3779B1.
+/// turn and tint of its instance. A change of detail flags keeps its kind.
 pub fn tree_side(packed: u32) -> u32 {
-    packed.wrapping_mul(0x9E37_79B1) >> 31
+    (packed & 0x00FF_FFFF).wrapping_mul(0x9E37_79B1) >> 31
 }
 
 #[cfg(test)]

@@ -764,7 +764,8 @@
         "buildingEdgeRadius": 1.5,
         "buildingEdgeDetailByTileZoom": {
           "16": 3
-        }
+        },
+        "buildingTones": false
       },
       "roadMetrics": {
         "symbolWidthPoints": {
@@ -1792,7 +1793,8 @@
     "extrusion": {
       "buildingsMinimumZoom": 14,
       "riseSeconds": 0.6,
-      "buildingsDistanceZoomDrop": 0.5
+      "buildingsDistanceZoomDrop": 0.5,
+      "buildingHeightColors": []
     },
     "trees": {
       "isEnabled": true,
@@ -1800,7 +1802,33 @@
       "fullDensityZoom": 14,
       "nearDetailZoom": 16.5,
       "maximumPerTile": 4000,
-      "spriteScreenHeight": 0.02
+      "spriteScreenHeight": 0.02,
+      "infillGrowthZooms": 0.5
+    },
+    "cityLighting": {
+      "buildingVariation": {
+        "0": 0
+      },
+      "buildingVariationTint": [
+        1,
+        0.82,
+        0.47
+      ],
+      "roofLight": {
+        "0": 0
+      },
+      "wallTint": {
+        "0": 0
+      },
+      "wallTintAxis": [
+        1,
+        -0.19,
+        -1
+      ],
+      "waterSkyMix": {
+        "0": 0
+      },
+      "waterSkyFalloff": 3
     },
     "modelLighting": {
       "darkness": 0.4,

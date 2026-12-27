@@ -8,6 +8,11 @@
 // planning zoom, as the vector ground draws it. A port of the bake half of
 // the Swift engine's TileRaster.metal. Prepended with tile-shading.wgsl.
 
+// The pass that writes the texture's alpha alone, for a frame whose water
+// takes the sky (tile-water.wgsl): 1 for a water fill and 0 for any other,
+// which the raster tile's draw reads as how much of its pixel is water.
+override kTileBakeWater: bool = false;
+
 const kTileRasterExtent: f32 = 4096.0;
 
 // The frame's uniforms (the tile pipelines' group 0): the fade's zoom and
@@ -35,8 +40,13 @@ fn tileRasterBakeVertex(in: TileRasterBakeIn) -> TileRasterBakeOut {
     // y up, which is the texture's first row at the north edge.
     let clip = in.position / kTileRasterExtent * 2.0 - 1.0;
     out.position = vec4f(clip, 0.0, 1.0);
-    var color = palette[styles[in.styleIndex].paletteIndex];
-    color.a *= tileStyleFade(styleZoomFades[in.styleIndex], overviewFade.cameraZoom);
+    let style = styles[in.styleIndex];
+    var color = palette[style.paletteIndex];
+    if (kTileBakeWater) {
+        color.a = tileStyleIsWater(style);
+    } else {
+        color.a *= tileStyleFade(styleZoomFades[in.styleIndex], overviewFade.cameraZoom);
+    }
     out.color = color;
     return out;
 }

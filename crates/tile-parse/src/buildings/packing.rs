@@ -161,14 +161,26 @@ fn start_quarter(indices: &mut Vec<u32>, starts: &mut Vec<u32>) {
 pub fn pack(extruded_by_style: &BTreeMap<u8, Vec<ParsedExtrudedMesh>>, styles: &BTreeMap<u8, TilePolygonStyle>, keeps_quarters: bool) -> ExtrudedLayer {
     let mut out = ExtrudedLayer::default();
     let keys: Vec<u8> = extruded_by_style.iter().filter(|(_, v)| !v.is_empty()).map(|(k, _)| *k).collect();
-    let mut index_of: BTreeMap<u8, u8> = BTreeMap::new();
-    for (i, key) in keys.iter().enumerate() {
-        if i > u8::MAX as usize {
+    let mut index_of = [0u8; 256];
+    for &key in &keys {
+        if let Some(style) = styles.get(&key) {
+            index_of[key as usize] = out.styles.len() as u8;
+            out.styles.push(*style);
+        }
+    }
+    // Append variants after all base styles. Keep the meshes in the
+    // resolver's order, including coplanar faces and model index runs.
+    // A tile with no room in its byte of style indices keeps the base.
+    const TONES: u8 = TilePolygonStyle::BUILDING_TONE_COUNT;
+    let mut tone_base = [0u8; 256];
+    for &key in &keys {
+        if out.styles.len() + TONES as usize > 256 || !extruded_by_style[&key].iter().any(|m| m.tone > 0) {
             continue;
         }
-        index_of.insert(*key, i as u8);
-        if let Some(style) = styles.get(key) {
-            out.styles.push(*style);
+        let Some(&base) = styles.get(&key) else { continue };
+        tone_base[key as usize] = out.styles.len() as u8;
+        for tone in 1..=u32::from(TONES) {
+            out.styles.push(TilePolygonStyle { flags: base.flags | (tone << TilePolygonStyle::BUILDING_TONE_SHIFT), ..base });
         }
     }
     let passes: Vec<Option<usize>> = if keeps_quarters { (0..quarters::COUNT).map(Some).collect() } else { vec![None] };
@@ -179,8 +191,10 @@ pub fn pack(extruded_by_style: &BTreeMap<u8, Vec<ParsedExtrudedMesh>>, styles: &
             start_quarter(&mut out.indices, &mut out.quarter_index_starts);
         }
         for key in &keys {
-            let style = index_of.get(key).copied().unwrap_or(0);
+            let base = index_of[*key as usize];
+            let tones = tone_base[*key as usize];
             for mesh in extruded_by_style[key].iter().filter(|m| m.quarter == *pass) {
+                let style = if tones != 0 && (1..=TONES).contains(&mesh.tone) { tones + (mesh.tone - 1) } else { base };
                 let ordinal = out.building_anchors.len().min(u16::MAX as usize) as u16;
                 if out.building_anchors.len() <= u16::MAX as usize && !mesh.vertices.is_empty() {
                     let (mut min, mut max) = ([f32::MAX; 2], [f32::MIN; 2]);
