@@ -11,7 +11,8 @@
 //! whose places are numbers, not grid steps. `clip` cuts a mesh by the tile
 //! grid so that both sides of a cut come to the same vertices. `control_scene`
 //! is two tiles side by side that the engines are held to. `gpu` is a tile
-//! laid out as a GPU draws it.
+//! laid out as a GPU draws it. `pieces` is a tile of a coarser zoom made by
+//! more than one maker, its pieces end to end.
 //!
 //! A tile is the content of an archive of PMTiles, of the tile type 0
 //! (unknown): the magic and the version are read from every tile.
@@ -21,6 +22,7 @@ pub mod clip;
 pub mod control_scene;
 mod error;
 pub mod gpu;
+pub mod pieces;
 pub mod tile;
 
 pub use builder::{DeckVertex, ObjectMesh, PlainVertex, RoadTileBuilder, ShadowMesh, Surface};

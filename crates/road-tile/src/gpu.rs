@@ -145,6 +145,27 @@ pub fn prepare(bytes: &[u8], z: u32, x: u32, y: u32) -> Result<PreparedRoadTile,
     Ok(lay_out(&tile))
 }
 
+/// What was fetched for z/x/y, laid out for the GPU: its pieces, each drawn
+/// as a tile of its own in the one square, and the cells the flat map draws
+/// no road of its own in (`pieces`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PreparedRoadSquare {
+    pub pieces: Vec<PreparedRoadTile>,
+    /// The square's cells of the deepest zoom its pieces cover
+    /// (`pieces::covered_cells`).
+    pub cells: u16,
+}
+
+/// Decodes and checks what was fetched for z/x/y, a tile bare or in pieces,
+/// and lays every piece out. One piece that is not a readable tile of z/x/y
+/// refuses the whole answer.
+pub fn prepare_square(bytes: &[u8], z: u32, x: u32, y: u32) -> Result<PreparedRoadSquare, RoadTileError> {
+    let pieces = crate::pieces::split(bytes, z)?;
+    let cells = crate::pieces::covered_cells(z, &pieces);
+    let pieces = pieces.iter().map(|piece| prepare(piece.tile, z, x, y)).collect::<Result<Vec<_>, _>>()?;
+    Ok(PreparedRoadSquare { pieces, cells })
+}
+
 /// The tile laid out. It has passed its checks, so every range is the tile's.
 pub fn lay_out(tile: &RoadTile) -> PreparedRoadTile {
     let deck_count = tile.deck_vertex_count();
