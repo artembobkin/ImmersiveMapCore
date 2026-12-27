@@ -110,12 +110,10 @@ fn tileExtrudedVertex(in: ExtrudedVertexIn, @builtin(instance_index) drawIndex: 
 // Depth cues without a lighting model: roofs keep the base colour, walls
 // darken a step, the sun-facing side of a wall lighter than the far side,
 // so roof, lit wall, side wall and shaded wall are four distinct tones, and
-// walls darken toward the ground over the first 30 m (the ambient occlusion
-// of street canyons). Both never exceed 1.
+// walls darken toward the ground (`wallBaseShade` in shadow.wgsl, the
+// ambient occlusion of street canyons). Both never exceed 1.
 const kWallShadeBase: f32 = 0.90;
 const kWallShadeSunSwing: f32 = 0.07;
-const kBaseDarkening: f32 = 0.88;
-const kGradientRampMeters: f32 = 30.0;
 
 fn extrudedDepthCueShade(worldNormal: vec3f, heightMeters: f32, lightDirection: vec3f) -> f32 {
     let upness = saturate(worldNormal.z);
@@ -127,8 +125,7 @@ fn extrudedDepthCueShade(worldNormal: vec3f, heightMeters: f32, lightDirection: 
     }
     let wallShade = kWallShadeBase + kWallShadeSunSwing * sunSide;
     let orientationShade = mix(wallShade, 1.0, upness);
-    let gradient = mix(kBaseDarkening, 1.0, smoothstep(0.0, kGradientRampMeters, heightMeters));
-    return orientationShade * gradient;
+    return orientationShade * wallBaseShade(worldNormal, heightMeters);
 }
 
 // The flat base colour darkened where the static sun is occluded: walls

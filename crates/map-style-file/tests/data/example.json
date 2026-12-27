@@ -1648,7 +1648,9 @@
         0.88,
         0.92,
         1
-      ]
+      ],
+      "maximumReach": 1,
+      "groundSoftness": 1
     },
     "atmosphere": {
       "isEnabled": true,
@@ -1819,7 +1821,8 @@
           ],
           "brightness": 1
         }
-      ]
+      ],
+      "glassReflection": 1
     }
   },
   "pins": {

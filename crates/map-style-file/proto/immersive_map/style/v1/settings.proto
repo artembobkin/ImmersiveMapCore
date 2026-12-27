@@ -1749,7 +1749,10 @@ message ShadowSettings {
   // street views alone. Read at the animated zoom, so a zoom gesture plays
   // the change.
   optional ZoomCurve strength = 2 [(range) = { min: 0, max: 1 }];
-  // Square shadow map side in pixels. Clamped to `256...4096` at render time.
+  // The most the square shadow map's side is, in pixels. Clamped to
+  // `256...4096` at render time, and to the drawable's longer side rounded
+  // up to a multiple of 1024, no less than 2048: texels much smaller than a
+  // pixel buy nothing on a soft edge. A smaller request stays smaller.
   optional double map_resolution = 3 [(range) = { min: 0 }];
   // Coverage radius of the shadow map's near window, in metres on the ground
   // around the point the camera looks at, by the camera zoom: 24 km at zoom
@@ -1849,6 +1852,22 @@ message ShadowSettings {
   // reading as daylight rather than as a grey stain. Components run `0...1`.
   // A partially shadowed fragment takes on the tint in proportion.
   optional RgbCurve tint = 9;
+  // The longest shadow a caster throws over level ground, in its own
+  // heights. A sun near the horizon would throw a tower's shadow across
+  // whole neighbourhoods, and the shadow map's window would have to reach as
+  // far. The shadows keep the sun's azimuth and stop growing with its
+  // lowering: up to three quarters of this reach they are the sun's own, and
+  // past it they ease toward the reach and never pass it. The materials are
+  // lit by the sun itself whatever the reach. 1 in the day's file. A large
+  // value (1000) leaves the shadows as long as the sun makes them.
+  optional double maximum_reach = 10 [(range) = { min: 0.1 }];
+  // How much of the soft shadow the flat ground takes near the eye, 0 to 1.
+  // At 0 the ground's shadow is the shadow map's plain compare, the same
+  // darkness under a kerb and under a tower. At 1 a caster far overhead
+  // leaves a paler shadow than one standing on the ground, the shadows of
+  // the far window are a share of the full ones, and the lit ground at a
+  // wall's foot takes a soft contact shade. 1 in the day's file.
+  optional double ground_softness = 11 [(range) = { min: 0, max: 1 }];
 }
 
 // The globe's atmosphere: a halo of scattered light around the planet's
@@ -2092,6 +2111,12 @@ message ModelLightingSettings {
   // 240 to 255 for a texel that never lights. A code with no row here never
   // lights either. At most 24 rows have a code, a row past them is not read.
   optional ModelLightList lights = 3;
+  // How much of the sky the glass of a curtain wall reflects by day, 0 to 1:
+  // a gradient from the horizon's colour to the sky's (`FogSettings`), most
+  // at grazing angles, and the sun's glint where the pane mirrors it. At 0
+  // the glass is its own colour alone. It fades with the darkness and is
+  // gone at night. 1 in the day's file.
+  optional double glass_reflection = 4 [(range) = { min: 0, max: 1 }];
 }
 
 message ModelLightList {

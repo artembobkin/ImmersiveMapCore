@@ -70,6 +70,15 @@ struct ModelTileLighting {
     // Per code, w: 0 for a light that does not burn, 1 for one in the colour
     // of xyz, 2 for one in the texture's own colour multiplied by xyz.
     lights: array<vec4f, 24>,
+    // xyz: the unit direction towards the style's sun, the shadows on or
+    // off. w: how much of the day there is, 1 by day and 0 at night.
+    sunAndDaylight: vec4f,
+    // rgb: the sky's colour. w: metres in a world unit, what a wall's
+    // height over the plane is told by.
+    skyAndMetersPerUnit: vec4f,
+    // rgb: the horizon's colour. w: how much of the sky a curtain wall's
+    // glass reflects (`ModelLightingSettings.glassReflection`), 0 for none.
+    horizonAndReflection: vec4f,
 }
 
 // The fragment's alone: the casters have no group 3.
@@ -232,6 +241,13 @@ fn modelTileFaceLight(normal: vec3f, lightDirection: vec3f) -> f32 {
     return kModelLightAmbient + kModelLightSun * max(dot(normal, lightDirection), 0.0) + kModelLightUp * normal.z;
 }
 
+// A model's wall toward the ground, as a building's (`wallBaseShade`), by
+// the day's share: the night's lights are not hidden by the street.
+fn modelWallShade(normal: vec3f, worldZ: f32) -> f32 {
+    let height = worldZ * modelTileLighting.skyAndMetersPerUnit.w;
+    return mix(1.0, wallBaseShade(normal, height), modelTileLighting.sunAndDaylight.w);
+}
+
 // The colour takes the face's light, and darkens where the shadow map says
 // the sun is occluded. The channel values are sampled raw, with no sRGB
 // decode, as every model texture is.
@@ -247,7 +263,7 @@ fn modelTileFragment(in: ModelTileFragmentIn) -> @location(0) vec4f {
     let normal = normalize(in.worldNormal);
     let shadowFactor = sampleShadowFactor(shadow, shadowMap, shadowSampler, in.worldPosition, normal);
     let faceLight = modelTileFaceLight(normal, shadow.lightDirection.xyz);
-    var color = base.rgb * faceLight * shadowColorMultiplier(shadow, shadowFactor) * modelTileLighting.wall.xyz;
+    var color = base.rgb * faceLight * shadowColorMultiplier(shadow, shadowFactor) * modelTileLighting.wall.xyz * modelWallShade(normal, in.worldPosition.z);
     if (modelTileLighting.wall.w > 0.0) {
         let light = modelTileLight(in.lightUV, in.layer);
         if (light.w > 0.0) {
@@ -457,6 +473,38 @@ fn drawnWindowAspect(dPdx: vec3f, dPdy: vec3f, dCdx: vec2f, dCdy: vec2f) -> f32 
     return clamp(sqrt(storey / bay), 0.05, 20.0);
 }
 
+// A curtain wall's pane by day. A flush curtain wall has little of the shade
+// of a recessed window head: the pane reflects a broad gradient of the sky,
+// most at grazing angles, and below the horizon the reflection fades toward
+// the pane's own colour. The sun's glint is gone in a shadow, the reflection
+// is not: it is no diffuse light. The values are divided by the face's light
+// the caller multiplies the wall by.
+const kGlassFresnelBase: f32 = 0.34;
+const kGlassFresnelGrazing: f32 = 0.52;
+const kGlassPaneOwnColour: f32 = 0.75;
+const kGlassGlintPower: f32 = 128.0;
+const kGlassGlintColour: vec3f = vec3f(1.08, 1.06, 1.03);
+
+fn daylightGlass(in: CompactModelTileFragmentIn, normal: vec3f, glass: vec3f, faceLight: f32, shadowFactor: f32) -> vec3f {
+    let sun = modelTileLighting.sunAndDaylight;
+    let share = sun.w * sun.w * saturate(modelTileLighting.horizonAndReflection.w);
+    if (share <= 0.0 || !isCurtainWindow(in.window)) { return glass; }
+    let view = normalize(camera.eye - in.worldPosition);
+    let ray = reflect(-view, normal);
+    let grazing = 1.0 - saturate(abs(dot(normal, view)));
+    let fresnel = kGlassFresnelBase + kGlassFresnelGrazing * pow(grazing, 5.0);
+    let sky = mix(modelTileLighting.horizonAndReflection.rgb, modelTileLighting.skyAndMetersPerUnit.rgb, 0.32 + 0.68 * smoothstep(0.0, 0.55, ray.z));
+    let reflection = fresnel * (0.54 + 0.46 * smoothstep(-0.7, 0.0, ray.z));
+    let pane = mix(glass, drawnWindowGlass(in.window), kGlassPaneOwnColour);
+    let visible = 1.0 - saturate((1.0 - shadowFactor) / max(shadow.eyeAndStrength.w, 0.0001));
+    let lobe = pow(saturate(dot(ray, sun.xyz)), kGlassGlintPower);
+    let specular = mix(lobe, lobe * lobe * lobe * lobe, 0.82);
+    let glint = visible * smoothstep(0.0, 0.12, dot(normal, sun.xyz)) * specular;
+    let reflected = mix(pane, sky / faceLight, reflection);
+    let sunlit = mix(reflected, kGlassGlintColour / faceLight, glint);
+    return mix(glass, sunlit, share);
+}
+
 // The same for a tile of version 7, its colour and light the vertices'. A
 // wall with drawn windows is the wall's colour and the glass by the window's
 // coverage, and at night its light is its windows', a share of them.
@@ -471,7 +519,7 @@ fn compactModelTileFragment(in: CompactModelTileFragmentIn) -> @location(0) vec4
     let normal = normalize(in.worldNormal);
     let shadowFactor = sampleShadowFactor(shadow, shadowMap, shadowSampler, in.worldPosition, normal);
     let faceLight = modelTileFaceLight(normal, shadow.lightDirection.xyz);
-    let lit = faceLight * shadowColorMultiplier(shadow, shadowFactor) * modelTileLighting.wall.xyz;
+    let lit = faceLight * shadowColorMultiplier(shadow, shadowFactor) * modelTileLighting.wall.xyz * modelWallShade(normal, in.worldPosition.z);
     let shape = in.window & 255u;
     let drawsWindows = (shape & 15u) != 0u;
     var base = in.color;
@@ -482,7 +530,7 @@ fn compactModelTileFragment(in: CompactModelTileFragmentIn) -> @location(0) vec4
         // Its own tone, told only where the windows are told apart.
         let tone = 1.0 + kDrawnWindowTone * (drawnWindowHash(in.cell, in.window).y * 2.0 - 1.0) * cover.z;
         let glass = drawnWindowGlass(in.window) * tone * (1.0 - kDrawnWindowHeadShade * smoothstep(0.55, 1.0, cover.y) * cover.z);
-        base = mix(in.color, glass, glassShare);
+        base = mix(in.color, daylightGlass(in, normal, glass, faceLight, shadowFactor), glassShare);
     }
     var color = base * lit;
     if (modelTileLighting.wall.w > 0.0) {

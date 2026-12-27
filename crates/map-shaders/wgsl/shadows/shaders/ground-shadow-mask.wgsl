@@ -17,13 +17,104 @@ struct GroundShadowMaskUniform {
     inverseProjectionView: mat4x4f,
     // The mask's size in pixels.
     viewportSize: vec2f,
-    padding: vec2f,
+    // World units per metre on the ground at the frame's centre.
+    unitsPerMeter: f32,
+    // The share of the soft shadow in the mask (`ShadowSettings.groundSoftness`):
+    // 0 is the windows' plain compare.
+    softness: f32,
 }
 
 @group(0) @binding(0) var<uniform> mask: GroundShadowMaskUniform;
 @group(0) @binding(1) var<uniform> shadow: Shadow;
 @group(0) @binding(2) var shadowMap: texture_depth_2d_array;
 @group(0) @binding(3) var shadowSampler: sampler_comparison;
+// Reads the map's depths themselves, nearest: the soft shadow weighs them.
+@group(0) @binding(4) var shadowDepthSampler: sampler;
+
+// The soft shadow of the ground near the eye. A caster far above the ground
+// leaves a paler shadow than one standing on it, a distant one of any height
+// a share of the full one, and the lit ground at a wall's foot takes a soft
+// contact shade.
+//
+// How far over the ground a caster weighs half, in metres.
+const kGroundCasterHalfMeters: f32 = 116.0;
+// What a shadow keeps under a caster far overhead, and in the far window.
+const kGroundHighCasterShade: f32 = 0.22;
+const kGroundDistantShade: f32 = 0.60;
+// The contact shade at a wall's foot: a close band and a wide one, each
+// looked for at a height over the ground and within a range of depth, in
+// metres, and its share of a full shadow.
+const kGroundCloseHeightMeters: f32 = 5.0;
+const kGroundCloseRangeMeters: f32 = 6.0;
+const kGroundCloseShade: f32 = 0.40;
+const kGroundWideHeightMeters: f32 = 13.0;
+const kGroundWideRangeMeters: f32 = 15.0;
+const kGroundWideShade: f32 = 0.44;
+
+// The four depths around a place of the near window, in rows, left to
+// right. Gathered at the centre of the footprint, so the gather and the
+// fract choose the same cell.
+fn groundDepths(texel: vec2f) -> vec4f {
+    let center = (floor(texel) + 1.0) * shadow.near.texelSizeUV;
+    return textureGather(shadowMap, shadowDepthSampler, center, kShadowNearSlice).wzxy;
+}
+
+fn groundBilinear(values: vec4f, texel: vec2f) -> f32 {
+    let w = fract(texel);
+    return mix(mix(values.x, values.y, w.x), mix(values.z, values.w, w.x), w.y);
+}
+
+// How much of a shadow the casters over a place leave: the far ones weigh
+// less, each before the interpolation, so a texel of sky never turns a wall
+// nearby into a distant one.
+fn groundLocalShade(uvz: vec3f, depthPerMeter: f32) -> f32 {
+    let texel = uvz.xy / shadow.near.texelSizeUV - 0.5;
+    let gap = uvz.z - shadow.near.depthBias - groundDepths(texel);
+    let d = gap / (kGroundCasterHalfMeters * depthPerMeter);
+    let weight = select(vec4f(0.0), 1.0 / (1.0 + d * d), gap > vec4f(0.0));
+    return groundBilinear(weight, texel);
+}
+
+// At a point a little over lit pavement the map often holds the wall right
+// behind it: the foot of the wall takes a soft contact shade.
+fn groundWallProximity(uvz: vec3f, range: f32) -> f32 {
+    if (!shadowWindowContains(shadow.near, uvz)) { return 0.0; }
+    let texel = uvz.xy / shadow.near.texelSizeUV - 0.5;
+    let depth = groundDepths(texel);
+    let gap = (depth - uvz.z) / range;
+    let falloff = 1.0 - saturate(gap);
+    let shade = select(falloff * falloff * smoothstep(vec4f(-0.6), vec4f(-0.08), gap), vec4f(0.0), depth >= vec4f(1.0));
+    return groundBilinear(shade, texel);
+}
+
+// The ground's visibility at a place: the windows' compare, and by the
+// mask's softness the soft shadow in its place.
+fn groundVisibility(world: vec3f, blend: vec3f) -> f32 {
+    let visible = shadowMapVisibility(shadow, shadowMap, shadowSampler, world, vec3f(0.0), blend, false);
+    if (mask.softness <= 0.0 || mask.unitsPerMeter <= 0.0) { return visible; }
+    let shade = 1.0 - visible;
+    let distant = kGroundDistantShade * shade;
+    let m = shadow.near.worldToShadowTexture;
+    let start = (m * vec4f(world, 1.0)).xyz;
+    var soft = 1.0 - distant;
+    if (blend.x > 0.0 && shadowWindowContains(shadow.near, start)) {
+        // The depth row of the orthographic window is its depth per world
+        // unit, whatever its angle to the sun the materials are lit by.
+        let depthPerMeter = length(vec3f(m[0].z, m[1].z, m[2].z)) * mask.unitsPerMeter;
+        var nearShade = 0.0;
+        if (shade > 0.0) {
+            nearShade = shade * mix(kGroundHighCasterShade, 1.0, groundLocalShade(start, depthPerMeter));
+        }
+        if (visible > 0.0) {
+            let up = m[2].xyz * mask.unitsPerMeter;
+            let close = groundWallProximity(start + kGroundCloseHeightMeters * up, kGroundCloseRangeMeters * depthPerMeter);
+            let wide = groundWallProximity(start + kGroundWideHeightMeters * up, kGroundWideRangeMeters * depthPerMeter);
+            nearShade += visible * (kGroundCloseShade * close + kGroundWideShade * wide);
+        }
+        soft = 1.0 - mix(distant, nearShade, blend.x);
+    }
+    return mix(visible, soft, saturate(mask.softness));
+}
 
 @vertex
 fn groundShadowMaskVertex(@builtin(vertex_index) vertexIndex: u32) -> @builtin(position) vec4f {
@@ -58,6 +149,6 @@ fn groundShadowMaskFragment(@builtin(position) position: vec4f) -> @location(0) 
     if (blend.y <= 0.0) {
         return vec4f(1.0);
     }
-    let mapVisibility = shadowMapVisibility(shadow, shadowMap, shadowSampler, worldPosition, vec3f(0.0), blend, false);
+    let mapVisibility = groundVisibility(worldPosition, blend);
     return vec4f(1.0 - (1.0 - mapVisibility) * strength * blend.y);
 }
