@@ -141,7 +141,7 @@ const kGroundShadeFarShare: f32 = 0.9;
 const kGroundShadeEdgeStart: f32 = 0.42;
 
 fn groundShadeHeight(uv: vec2f) -> f32 {
-    let depth = textureSampleLevel(groundHeights, shadowDepthSampler, uv, 0.0);
+    let depth = textureSampleLevel(groundHeights, shadowDepthSampler, uv, 0);
     return max(mask.shadeHeights.y - depth * mask.shadeHeights.z, 0.0);
 }
 
