@@ -2860,12 +2860,14 @@ enum LabelGlyphs {
 // the markings painted on the decks. They come from tiles of their own
 // (road tiles, the core's `road-tile`), asked for apart from the map's.
 //
-// There are road tiles at zooms 14 to 16, lighter in the coarser ones, and
-// they follow the map's rings as the models do. A road tile holds every
-// road of its square, so while one is drawn the map draws no flat road of
-// its own inside that square, and draws them again in the frame the tile
-// is gone. Where there is no road tile, and with no source named, the map's
-// own flat roads draw as ever. The roads draw on the flat map only.
+// There are road tiles at zooms 13 to 16, lighter in the coarser ones, and
+// they follow the map's rings as the models do. A road tile of zooms 14 to
+// 16 holds every road of its square, so while one is drawn the map draws no
+// flat road of its own inside that square, and draws them again in the
+// frame the tile is gone. A road tile of zoom 13 holds the bridges of its
+// square alone, so the map's own flat roads draw under it. Where there is
+// no road tile, and with no source named, the map's own flat roads draw as
+// ever. The roads draw on the flat map only.
 message RoadArchiveSettings {
   // The tiles as one PMTiles v3 archive, over HTTP(S) range requests. A
   // query string is sent as written, so a key can live there. Null, for
@@ -2877,7 +2879,7 @@ message RoadArchiveSettings {
     string archive_url_value = 2;
   }
   // The tiles by address: a URL over HTTP(S) with `{z}`, `{x}` and `{y}` in
-  // it, in the XYZ scheme, asked for at zooms 14 to 16. Null, for none.
+  // it, in the XYZ scheme, asked for at zooms 13 to 16. Null, for none.
   // Read unless `archiveURL` names an archive. HTTP 204 is a tile with no
   // roads.
   oneof tile_url_template {
@@ -2898,11 +2900,11 @@ message RoadArchiveSettings {
   // map's own flat roads draw, the source staying named. Applies live.
   optional bool is_enabled = 8;
   // The camera zoom the roads draw from. There are no road tiles under zoom
-  // 14. Applies live.
+  // 13. Applies live.
   optional double minimum_zoom = 9 [(range) = { min: 0, max: 24 }];
   // How many zooms coarser the roads' tiles are for each doubling of their
   // distance from the camera's eye, as the models'
-  // (`ModelArchiveSettings.distanceZoomDrop`). The coarsest is zoom 14.
+  // (`ModelArchiveSettings.distanceZoomDrop`). The coarsest is zoom 13.
   // Applies live.
   optional double distance_zoom_drop = 10 [(range) = { min: 0, max: 8 }];
   // The colour of each material a road tile names. Applies live.

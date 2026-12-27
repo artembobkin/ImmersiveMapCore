@@ -164,9 +164,16 @@
 //!
 //! # The flat map under a tile
 //!
-//! A tile holds every road of its square. While it is drawn, the flat map
-//! draws no road of its own inside the square, of any kind or level, so a
-//! tile with a flyover holds the street under it too.
+//! There are tiles at the zooms `COARSEST_ZOOM` to `DEEPEST_ZOOM`. A tile of
+//! `EVERY_ROAD_ZOOM` or finer holds every road of its square. While it is
+//! drawn, the flat map draws no road of its own inside the square, of any
+//! kind or level, so a tile with a flyover holds the street under it too.
+//!
+//! A coarser tile holds the bridges of its square alone: the parts of the
+//! bridges, the decks of the roads they carry and what holds those up, with
+//! no marking. The flat map draws its own roads under it as it does where
+//! there is no tile. The format is the same one, and the tile's zoom alone
+//! says which of the two it is.
 //!
 //! # Shadows
 //!
@@ -176,6 +183,14 @@
 //! shadow vertex, so the tile's shadows draw in one call.
 
 use crate::error::{RoadTileError, malformed};
+
+/// The coarsest zoom there are tiles at: the bridges alone.
+pub const COARSEST_ZOOM: u32 = 13;
+/// The coarsest zoom whose tiles hold every road of their square, and so
+/// stand in place of the flat map's roads there.
+pub const EVERY_ROAD_ZOOM: u32 = 14;
+/// The deepest zoom there are tiles at.
+pub const DEEPEST_ZOOM: u32 = 16;
 
 /// What an object is a piece of.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
