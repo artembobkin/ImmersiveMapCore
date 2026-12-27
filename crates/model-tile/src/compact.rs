@@ -276,6 +276,23 @@ impl CompactTile {
     pub const LIGHT_COUNT: u8 = 24;
     pub const UNLIT: u8 = 255;
 
+    /// The bits of a draw's instance index that are its record, in a draw of
+    /// one model: the bits above them say how tall the model is
+    /// (`draw_height`), which model-tile.wgsl shades its walls toward the
+    /// ground by. No vertex carries the height.
+    pub const DRAW_RECORD_BITS: u32 = 20;
+
+    /// The height of a model's top over the ground as its draw says it, in
+    /// whole metres from 1 to 4095: `top` is the z of the maximum of the
+    /// model's box, in tile space, of a model at `latitude` in a tile of
+    /// `zoom`. 0 is a height not known.
+    pub fn draw_height(top: f32, latitude: f64, zoom: u32) -> u32 {
+        const EQUATOR_METERS: f64 = 40_075_016.686;
+        let meters_per_unit = EQUATOR_METERS * latitude.to_radians().cos() / (f64::from(ModelTileContents::TILE_EXTENT) * 2f64.powi(zoom as i32));
+        let meters = f64::from(top) * meters_per_unit;
+        if meters.is_finite() { meters.round().clamp(1.0, 4095.0) as u32 } else { 0 }
+    }
+
     /// A drawn window's byte: `width` of the bay and `height` of the storey
     /// it takes, each a share from 0 to 1, taken to the nearest step there
     /// is. Never 0, which is a face with no windows.

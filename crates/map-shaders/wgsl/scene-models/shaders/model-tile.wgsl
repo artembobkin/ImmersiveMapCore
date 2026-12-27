@@ -163,6 +163,9 @@ struct CompactModelTileVertexOut {
     // The window in the low byte and its glass's RGB in the next three.
     // 0 is ordinary paint. A zero-width special case carries wall lighting.
     @location(5) @interpolate(flat) window: u32,
+    // The height of the model's top over the ground, metres: what its walls
+    // shade toward the ground by (`wallBaseShade`).
+    @location(6) @interpolate(flat) modelMeters: f32,
     @builtin(clip_distances) groundClip: array<f32, 1>, // clip-distances
 }
 
@@ -173,7 +176,15 @@ struct CompactModelTileFragmentIn {
     @location(3) @interpolate(flat) light: u32,
     @location(4) cell: vec2f,
     @location(5) @interpolate(flat) window: u32,
+    @location(6) @interpolate(flat) modelMeters: f32,
 }
+
+// A draw of a tile of version 7 is a draw of one model, and says how tall
+// the model is in the draw itself: the low `kModelDrawRecordBits` bits of
+// its instance index are its record and the bits above them the height of
+// the model's top over the ground in whole metres, 0 for a height not
+// known, which shades as a tower's. No vertex carries it.
+const kModelDrawRecordBits: u32 = 20u;
 
 // A direction out of its place on the octahedron |x| + |y| + |z| = 1 seen
 // from above, whose lower half is folded out over the corners. Not of unit
@@ -186,7 +197,8 @@ fn octahedralNormal(stored: vec2f) -> vec3f {
 
 @vertex
 fn compactModelTileVertex(in: CompactModelTileVertexIn, @builtin(instance_index) drawIndex: u32) -> CompactModelTileVertexOut {
-    let draw = modelTileDraws[drawIndex];
+    let draw = modelTileDraws[drawIndex & ((1u << kModelDrawRecordBits) - 1u)];
+    let modelMeters = drawIndex >> kModelDrawRecordBits;
     let worldPosition = draw.model * vec4f(in.position.xyz, 1.0);
     let drawnPosition = worldPosition.xyz + (camera.eye - worldPosition.xyz) * draw.depthBias;
     var out: CompactModelTileVertexOut;
@@ -197,6 +209,7 @@ fn compactModelTileVertex(in: CompactModelTileVertexIn, @builtin(instance_index)
     out.light = u32(round(in.colorAndLight.a * 255.0));
     out.cell = vec2f(in.cell) / 256.0;
     out.window = in.windowAndGlass.x | (in.windowAndGlass.y << 8u) | (in.windowAndGlass.z << 16u) | (in.windowAndGlass.w << 24u);
+    out.modelMeters = select(f32(modelMeters), kWallUnknownMeters, modelMeters == 0u);
     out.groundClip[0] = select(1.0, worldPosition.z, kModelTileClipsBelowGround); // clip-distances
     return out;
 }
@@ -241,11 +254,12 @@ fn modelTileFaceLight(normal: vec3f, lightDirection: vec3f) -> f32 {
     return kModelLightAmbient + kModelLightSun * max(dot(normal, lightDirection), 0.0) + kModelLightUp * normal.z;
 }
 
-// A model's wall toward the ground, as a tower's (`wallBaseShade`), by
-// the day's share: the night's lights are not hidden by the street.
-fn modelWallShade(normal: vec3f, worldZ: f32) -> f32 {
+// A model's wall toward the ground, as a building's of `modelMeters`
+// (`wallBaseShade`), by the day's share: the night's lights are not hidden
+// by the street.
+fn modelWallShade(normal: vec3f, worldZ: f32, modelMeters: f32) -> f32 {
     let height = worldZ * modelTileLighting.skyAndMetersPerUnit.w;
-    return mix(1.0, wallBaseShade(normal, height, kWallUnknownMeters), modelTileLighting.sunAndDaylight.w);
+    return mix(1.0, wallBaseShade(normal, height, modelMeters), modelTileLighting.sunAndDaylight.w);
 }
 
 // The colour takes the face's light, and darkens where the shadow map says
@@ -263,7 +277,7 @@ fn modelTileFragment(in: ModelTileFragmentIn) -> @location(0) vec4f {
     let normal = normalize(in.worldNormal);
     let shadowFactor = sampleShadowFactor(shadow, shadowMap, shadowSampler, in.worldPosition, normal);
     let faceLight = modelTileFaceLight(normal, shadow.lightDirection.xyz);
-    var color = base.rgb * faceLight * shadowColorMultiplier(shadow, shadowFactor) * modelTileLighting.wall.xyz * modelWallShade(normal, in.worldPosition.z);
+    var color = base.rgb * faceLight * shadowColorMultiplier(shadow, shadowFactor) * modelTileLighting.wall.xyz * modelWallShade(normal, in.worldPosition.z, kWallUnknownMeters);
     if (modelTileLighting.wall.w > 0.0) {
         let light = modelTileLight(in.lightUV, in.layer);
         if (light.w > 0.0) {
@@ -519,7 +533,7 @@ fn compactModelTileFragment(in: CompactModelTileFragmentIn) -> @location(0) vec4
     let normal = normalize(in.worldNormal);
     let shadowFactor = sampleShadowFactor(shadow, shadowMap, shadowSampler, in.worldPosition, normal);
     let faceLight = modelTileFaceLight(normal, shadow.lightDirection.xyz);
-    let lit = faceLight * shadowColorMultiplier(shadow, shadowFactor) * modelTileLighting.wall.xyz * modelWallShade(normal, in.worldPosition.z);
+    let lit = faceLight * shadowColorMultiplier(shadow, shadowFactor) * modelTileLighting.wall.xyz * modelWallShade(normal, in.worldPosition.z, in.modelMeters);
     let shape = in.window & 255u;
     let drawsWindows = (shape & 15u) != 0u;
     var base = in.color;

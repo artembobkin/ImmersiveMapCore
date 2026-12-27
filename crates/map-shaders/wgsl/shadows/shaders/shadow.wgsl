@@ -67,8 +67,9 @@ struct Shadow {
 // full at its eaves. No building is darker as a whole for being low. Only
 // walls lose skylight: a low roof or the level part of a plaza is not a
 // wall at street level. `buildingMeters` is the height of the wall's top
-// over the ground. The models of the model tiles, whose vertices do not say
-// how tall their model is, shade as a tower (`kWallUnknownMeters`).
+// over the ground. A model of the model tiles shades by its own height,
+// which its draw says (model-tile.wgsl), and one whose height is not known
+// as a tower (`kWallUnknownMeters`).
 const kWallShadeLow: f32 = 0.12;
 const kWallShadeTall: f32 = 0.36;
 const kWallLowMeters: f32 = 8.0;
