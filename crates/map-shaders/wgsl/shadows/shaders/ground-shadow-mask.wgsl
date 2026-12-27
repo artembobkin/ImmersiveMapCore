@@ -28,10 +28,8 @@ struct GroundShadowMaskUniform {
     // side in world units, and the shade's strength
     // (`ShadowSettings.groundShadeStrength`), 0 for no shade.
     shadeWindow: vec4f,
-    // How far from a wall the shade reaches, in metres, then the height a
-    // depth of 0 of the heights stands for and the metres a depth of 1 lies
-    // under it.
-    shadeHeights: vec4f,
+    // Three fractional mip levels of roof coverage, then the inverse fade radius.
+    shadeFilter: vec4f,
 }
 
 @group(0) @binding(0) var<uniform> mask: GroundShadowMaskUniform;
@@ -40,9 +38,9 @@ struct GroundShadowMaskUniform {
 @group(0) @binding(3) var shadowSampler: sampler_comparison;
 // Reads the map's depths themselves, nearest: the soft shadow weighs them.
 @group(0) @binding(4) var shadowDepthSampler: sampler;
-// What stands around the camera seen from straight above: the depth of the
-// highest roof over each place of the ground shade's window.
-@group(0) @binding(5) var groundHeights: texture_depth_2d;
+// GroundShadeFilter integrates the roofs once per change of the heights.
+@group(0) @binding(5) var shadeCoverage: texture_2d<f32>;
+@group(0) @binding(6) var shadeSampler: sampler;
 
 // The soft shadow of the ground near the eye. A caster far above the ground
 // leaves a paler shadow than one standing on it, a distant one of any height
@@ -129,46 +127,23 @@ fn groundVisibility(world: vec3f, blend: vec3f) -> f32 {
     return mix(visible, soft, saturate(mask.softness));
 }
 
-// The ground shade: the ground next to what stands on it keeps less of the
-// sky's light, whatever the sun does. Around a place the heights are read on
-// two rings, and each roof shades by the sine of the angle it rises to as
-// seen from the place: a tower shades farther than a house, a street
-// between two walls more than the foot of one.
-const kGroundShadeDirections: i32 = 8;
-const kGroundShadeNearShare: f32 = 0.35;
-const kGroundShadeFarShare: f32 = 0.9;
-// The share of the window's half its edge fades the shade out over.
-const kGroundShadeEdgeStart: f32 = 0.42;
-
-fn groundShadeHeight(uv: vec2f) -> f32 {
-    let depth = textureSampleLevel(groundHeights, shadowDepthSampler, uv, 0);
-    return max(mask.shadeHeights.y - depth * mask.shadeHeights.z, 0.0);
-}
-
-// What the ground at a place loses of its light, 0 to the shade's strength.
+// Read the area covered by nearby and distant roofs at the same ground
+// point. A small building then casts one continuous shade, even when the
+// reach is much larger than its footprint.
 fn groundShade(world: vec2f) -> f32 {
     let strength = mask.shadeWindow.w;
-    if (strength <= 0.0 || mask.unitsPerMeter <= 0.0) { return 0.0; }
+    if (strength <= 0.0) { return 0.0; }
     let place = (world - mask.shadeWindow.xy) * mask.shadeWindow.z;
-    let edge = max(abs(place.x), abs(place.y));
-    if (edge >= 0.5) { return 0.0; }
-    let reach = mask.shadeHeights.x;
-    let reachUV = reach * mask.unitsPerMeter * mask.shadeWindow.z;
-    var sum = 0.0;
-    for (var ring = 0; ring < 2; ring++) {
-        let share = select(kGroundShadeNearShare, kGroundShadeFarShare, ring == 1);
-        let distance = share * reach;
-        for (var i = 0; i < kGroundShadeDirections; i++) {
-            // The far ring stands between the near ring's directions.
-            let angle = (f32(i) + 0.5 * f32(ring)) * (6.2831853 / f32(kGroundShadeDirections));
-            let offset = vec2f(cos(angle), sin(angle)) * (share * reachUV);
-            // The window's rows run south: the world's y is up.
-            let height = groundShadeHeight(vec2f(0.5 + place.x + offset.x, 0.5 - place.y - offset.y));
-            sum += height / sqrt(height * height + distance * distance);
-        }
-    }
-    let shade = sum / f32(2 * kGroundShadeDirections);
-    return strength * shade * (1.0 - smoothstep(kGroundShadeEdgeStart, 0.5, edge));
+    // Keep the fade centred on the view when the window snaps or halves.
+    let edge = length(world) * mask.shadeFilter.w;
+    if (edge >= 1.0) { return 0.0; }
+    let uv = vec2f(0.5 + place.x, 0.5 - place.y);
+    let contact = textureSampleLevel(shadeCoverage, shadeSampler, uv, mask.shadeFilter.x).r;
+    let close = textureSampleLevel(shadeCoverage, shadeSampler, uv, mask.shadeFilter.y).r;
+    let wide = textureSampleLevel(shadeCoverage, shadeSampler, uv, mask.shadeFilter.z).g;
+    // Leave some sky visible even in a street enclosed on all sides.
+    let shade = 1.0 - exp2(-(0.9 * contact + 1.3 * close + 1.4 * wide));
+    return strength * shade * (1.0 - smoothstep(0.75, 1.0, edge));
 }
 
 // The shadow factor of the ground at a place: 1 - (1 - mapVisibility) *
