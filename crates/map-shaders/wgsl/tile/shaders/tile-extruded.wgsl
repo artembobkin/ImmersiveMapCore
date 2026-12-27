@@ -88,6 +88,11 @@ struct ExtrudedVertexOut {
     @location(3) @interpolate(flat) metersToWorldZ: f32,
     // The world z of the ground the building stands on, its lift: the depth cue counts the height from it.
     @location(4) @interpolate(flat) groundZ: f32,
+    // How far up its wall a point is, 0 at the ground and 1 at the wall's
+    // top: a vertex on the ground says 0 and every other 1, and a wall is
+    // one quad from the ground to its top. A part that starts above the
+    // ground says 1 throughout.
+    @location(5) rise: f32,
 }
 
 @vertex
@@ -104,6 +109,7 @@ fn tileExtrudedVertex(in: ExtrudedVertexIn, @builtin(instance_index) drawIndex: 
     out.color = palette[styles[in.styleIndex].paletteIndex].rgb;
     out.metersToWorldZ = draw.metersToWorldZ;
     out.groundZ = buildingLiftLocalZ(in.buildingOrdinal, draw.modelZScale) * draw.modelZScale;
+    out.rise = select(1.0, 0.0, in.position.z <= 0);
     return out;
 }
 
@@ -115,7 +121,7 @@ fn tileExtrudedVertex(in: ExtrudedVertexIn, @builtin(instance_index) drawIndex: 
 const kWallShadeBase: f32 = 0.90;
 const kWallShadeSunSwing: f32 = 0.07;
 
-fn extrudedDepthCueShade(worldNormal: vec3f, heightMeters: f32, lightDirection: vec3f) -> f32 {
+fn extrudedDepthCueShade(worldNormal: vec3f, heightMeters: f32, buildingMeters: f32, lightDirection: vec3f) -> f32 {
     let upness = saturate(worldNormal.z);
     var sunSide = 0.0;
     let normalLength = length(worldNormal.xy);
@@ -125,7 +131,7 @@ fn extrudedDepthCueShade(worldNormal: vec3f, heightMeters: f32, lightDirection: 
     }
     let wallShade = kWallShadeBase + kWallShadeSunSwing * sunSide;
     let orientationShade = mix(wallShade, 1.0, upness);
-    return orientationShade * wallBaseShade(worldNormal, heightMeters);
+    return orientationShade * wallBaseShade(worldNormal, heightMeters, buildingMeters);
 }
 
 // The flat base colour darkened where the static sun is occluded: walls
@@ -137,7 +143,9 @@ fn tileExtrudedFragment(in: ExtrudedVertexOut) -> @location(0) vec4f {
     let normal = normalize(in.worldNormal);
     let shadowFactor = sampleShadowFactor(shadow, shadowMap, shadowSampler, in.worldPosition, normal);
     let heightMeters = (in.worldPosition.z - in.groundZ) / max(in.metersToWorldZ, 1e-9);
-    let depthCueShade = extrudedDepthCueShade(normal, min(heightMeters, 1.0e4), shadow.lightDirection.xyz);
+    // The height of the wall's top: the point's own height over its share of the wall.
+    let buildingMeters = min(max(heightMeters, 0.0) / max(in.rise, 1.0e-4), 1.0e4);
+    let depthCueShade = extrudedDepthCueShade(normal, min(heightMeters, 1.0e4), buildingMeters, shadow.lightDirection.xyz);
     let appliedCue = mix(1.0, depthCueShade, shadowFactor);
     let color = in.color * appliedCue * shadowColorMultiplier(shadow, shadowFactor);
     return vec4f(applyGroundFog(color, in.worldPosition, buildingFog), 1.0);

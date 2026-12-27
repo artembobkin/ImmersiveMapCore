@@ -59,18 +59,31 @@ struct Shadow {
 }
 
 // What a wall keeps of its light toward the ground, where the street's other
-// walls hide the sky from it: a band at its foot that halves every
-// `kWallFootMeters`, so a house of two storeys is lit to the full at its
-// eaves and no building is darker as a whole for being low. Only walls lose
-// skylight: a low roof or the level part of a plaza is not a wall at street
-// level. The buildings and the models of the model tiles shade by it alike.
-const kWallFootShade: f32 = 0.18;
-const kWallFootMeters: f32 = 2.5;
+// walls hide the sky from it. The shade is measured by the wall's own
+// building: it is at its deepest at the foot, `kWallShadeLow` on a low
+// building and `kWallShadeTall` on a tower, and halves every
+// `kWallFalloffShare` of the building's height, so a tower is shaded far up
+// its wall and a house of two storeys in a band at its foot, lit to the
+// full at its eaves. No building is darker as a whole for being low. Only
+// walls lose skylight: a low roof or the level part of a plaza is not a
+// wall at street level. `buildingMeters` is the height of the wall's top
+// over the ground. The models of the model tiles, whose vertices do not say
+// how tall their model is, shade as a tower (`kWallUnknownMeters`).
+const kWallShadeLow: f32 = 0.12;
+const kWallShadeTall: f32 = 0.36;
+const kWallLowMeters: f32 = 8.0;
+const kWallTallMeters: f32 = 70.0;
+const kWallFalloffShare: f32 = 0.3;
+const kWallFalloffMinMeters: f32 = 2.5;
+const kWallFalloffMaxMeters: f32 = 45.0;
+const kWallUnknownMeters: f32 = 150.0;
 
-fn wallBaseShade(normal: vec3f, heightMeters: f32) -> f32 {
+fn wallBaseShade(normal: vec3f, heightMeters: f32, buildingMeters: f32) -> f32 {
     let wall = saturate(1.0 - normal.z * normal.z);
     let h = max(heightMeters, 0.0);
-    let obscured = kWallFootShade * exp2(-h / kWallFootMeters);
+    let tall = saturate((buildingMeters - kWallLowMeters) / (kWallTallMeters - kWallLowMeters));
+    let falloff = clamp(buildingMeters * kWallFalloffShare, kWallFalloffMinMeters, kWallFalloffMaxMeters);
+    let obscured = mix(kWallShadeLow, kWallShadeTall, tall) * exp2(-h / falloff);
     return 1.0 - wall * obscured;
 }
 

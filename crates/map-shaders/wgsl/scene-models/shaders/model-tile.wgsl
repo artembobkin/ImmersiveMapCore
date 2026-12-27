@@ -241,11 +241,11 @@ fn modelTileFaceLight(normal: vec3f, lightDirection: vec3f) -> f32 {
     return kModelLightAmbient + kModelLightSun * max(dot(normal, lightDirection), 0.0) + kModelLightUp * normal.z;
 }
 
-// A model's wall toward the ground, as a building's (`wallBaseShade`), by
+// A model's wall toward the ground, as a tower's (`wallBaseShade`), by
 // the day's share: the night's lights are not hidden by the street.
 fn modelWallShade(normal: vec3f, worldZ: f32) -> f32 {
     let height = worldZ * modelTileLighting.skyAndMetersPerUnit.w;
-    return mix(1.0, wallBaseShade(normal, height), modelTileLighting.sunAndDaylight.w);
+    return mix(1.0, wallBaseShade(normal, height, kWallUnknownMeters), modelTileLighting.sunAndDaylight.w);
 }
 
 // The colour takes the face's light, and darkens where the shadow map says
