@@ -4,7 +4,9 @@
 
 // The ground shadow mask, a port of the Swift engine's GroundShadowMask.metal:
 // the shadow factor of the flat ground plane (z = 0), one value per mask
-// pixel, written once a frame by one fullscreen triangle. Every ground layer
+// pixel in its red, written once a frame by one fullscreen triangle, and in
+// its green what the ground keeps of its light next to what stands on it
+// (the ground shade below). Every ground layer
 // of the flat map lies on that plane, so its shadow is a function of the
 // pixel alone, and the ground fragments read it with one bilinear tap
 // instead of each sampling the cascades again (tile.wgsl, tile-raster.wgsl).
@@ -22,6 +24,14 @@ struct GroundShadowMaskUniform {
     // The share of the soft shadow in the mask (`ShadowSettings.groundSoftness`):
     // 0 is the windows' plain compare.
     softness: f32,
+    // The ground shade's window: the world place of its middle, 1 over its
+    // side in world units, and the shade's strength
+    // (`ShadowSettings.groundShadeStrength`), 0 for no shade.
+    shadeWindow: vec4f,
+    // How far from a wall the shade reaches, in metres, then the height a
+    // depth of 0 of the heights stands for and the metres a depth of 1 lies
+    // under it.
+    shadeHeights: vec4f,
 }
 
 @group(0) @binding(0) var<uniform> mask: GroundShadowMaskUniform;
@@ -30,6 +40,9 @@ struct GroundShadowMaskUniform {
 @group(0) @binding(3) var shadowSampler: sampler_comparison;
 // Reads the map's depths themselves, nearest: the soft shadow weighs them.
 @group(0) @binding(4) var shadowDepthSampler: sampler;
+// What stands around the camera seen from straight above: the depth of the
+// highest roof over each place of the ground shade's window.
+@group(0) @binding(5) var groundHeights: texture_depth_2d;
 
 // The soft shadow of the ground near the eye. A caster far above the ground
 // leaves a paler shadow than one standing on it, a distant one of any height
@@ -116,6 +129,63 @@ fn groundVisibility(world: vec3f, blend: vec3f) -> f32 {
     return mix(visible, soft, saturate(mask.softness));
 }
 
+// The ground shade: the ground next to what stands on it keeps less of the
+// sky's light, whatever the sun does. Around a place the heights are read on
+// two rings, and each roof shades by the sine of the angle it rises to as
+// seen from the place: a tower shades farther than a house, a street
+// between two walls more than the foot of one.
+const kGroundShadeDirections: i32 = 8;
+const kGroundShadeNearShare: f32 = 0.35;
+const kGroundShadeFarShare: f32 = 0.9;
+// The share of the window's half its edge fades the shade out over.
+const kGroundShadeEdgeStart: f32 = 0.42;
+
+fn groundShadeHeight(uv: vec2f) -> f32 {
+    let depth = textureSampleLevel(groundHeights, shadowDepthSampler, uv, 0.0);
+    return max(mask.shadeHeights.y - depth * mask.shadeHeights.z, 0.0);
+}
+
+// What the ground at a place loses of its light, 0 to the shade's strength.
+fn groundShade(world: vec2f) -> f32 {
+    let strength = mask.shadeWindow.w;
+    if (strength <= 0.0 || mask.unitsPerMeter <= 0.0) { return 0.0; }
+    let place = (world - mask.shadeWindow.xy) * mask.shadeWindow.z;
+    let edge = max(abs(place.x), abs(place.y));
+    if (edge >= 0.5) { return 0.0; }
+    let reach = mask.shadeHeights.x;
+    let reachUV = reach * mask.unitsPerMeter * mask.shadeWindow.z;
+    var sum = 0.0;
+    for (var ring = 0; ring < 2; ring++) {
+        let share = select(kGroundShadeNearShare, kGroundShadeFarShare, ring == 1);
+        let distance = share * reach;
+        for (var i = 0; i < kGroundShadeDirections; i++) {
+            // The far ring stands between the near ring's directions.
+            let angle = (f32(i) + 0.5 * f32(ring)) * (6.2831853 / f32(kGroundShadeDirections));
+            let offset = vec2f(cos(angle), sin(angle)) * (share * reachUV);
+            // The window's rows run south: the world's y is up.
+            let height = groundShadeHeight(vec2f(0.5 + place.x + offset.x, 0.5 - place.y - offset.y));
+            sum += height / sqrt(height * height + distance * distance);
+        }
+    }
+    let shade = sum / f32(2 * kGroundShadeDirections);
+    return strength * shade * (1.0 - smoothstep(kGroundShadeEdgeStart, 0.5, edge));
+}
+
+// The shadow factor of the ground at a place: 1 - (1 - mapVisibility) *
+// strength * fade.
+fn groundShadowFactor(worldPosition: vec3f) -> f32 {
+    let strength = shadow.eyeAndStrength.w;
+    if (strength <= 0.0) {
+        return 1.0;
+    }
+    let blend = shadowCascadeBlend(shadow, worldPosition.xy);
+    if (blend.y <= 0.0) {
+        return 1.0;
+    }
+    let mapVisibility = groundVisibility(worldPosition, blend);
+    return 1.0 - (1.0 - mapVisibility) * strength * blend.y;
+}
+
 @vertex
 fn groundShadowMaskVertex(@builtin(vertex_index) vertexIndex: u32) -> @builtin(position) vec4f {
     let positions = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));
@@ -123,9 +193,8 @@ fn groundShadowMaskVertex(@builtin(vertex_index) vertexIndex: u32) -> @builtin(p
 }
 
 // The pixel's view ray meets the ground plane and the windows are sampled
-// there. The plane faces up, so there is no normal handling: the factor is
-// 1 - (1 - mapVisibility) * strength * fade, and nothing takes a derivative,
-// so the early returns are free.
+// there. The plane faces up, so there is no normal handling, and nothing
+// takes a derivative, so the early returns are free.
 @fragment
 fn groundShadowMaskFragment(@builtin(position) position: vec4f) -> @location(0) vec4f {
     let ndc = vec2f(2.0 * position.x / mask.viewportSize.x - 1.0, 1.0 - 2.0 * position.y / mask.viewportSize.y);
@@ -141,14 +210,5 @@ fn groundShadowMaskFragment(@builtin(position) position: vec4f) -> @location(0) 
         return vec4f(1.0);
     }
     let worldPosition = vec3f((rayStart + rayDirection * t).xy, 0.0);
-    let strength = shadow.eyeAndStrength.w;
-    if (strength <= 0.0) {
-        return vec4f(1.0);
-    }
-    let blend = shadowCascadeBlend(shadow, worldPosition.xy);
-    if (blend.y <= 0.0) {
-        return vec4f(1.0);
-    }
-    let mapVisibility = groundVisibility(worldPosition, blend);
-    return vec4f(1.0 - (1.0 - mapVisibility) * strength * blend.y);
+    return vec4f(groundShadowFactor(worldPosition), 1.0 - groundShade(worldPosition.xy), 1.0, 1.0);
 }

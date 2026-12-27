@@ -1868,6 +1868,18 @@ message ShadowSettings {
   // the far window are a share of the full ones, and the lit ground at a
   // wall's foot takes a soft contact shade. 1 in the day's file.
   optional double ground_softness = 11 [(range) = { min: 0, max: 1 }];
+  // How much the flat ground darkens next to what stands on it, 0 to 1,
+  // whatever the sun does: the foot of a wall, a street between two towers,
+  // a yard. The buildings and the models around the camera are drawn once
+  // from straight above, and the ground reads how high they stand around
+  // each place. It is drawn where the shadows are, on the plane alone. At 0
+  // there is none and nothing is drawn for it. 0 in the day's file.
+  optional double ground_shade_strength = 12 [(range) = { min: 0, max: 1 }];
+  // How far from a wall the ground shade reaches, in metres. A tower shades
+  // to the whole of it, a house to a part: a roof shades by the angle it
+  // rises to. Far from the ground the reach is no less than a few pixels,
+  // so the shade stays on the screen. 30 in the day's file.
+  optional double ground_shade_reach_meters = 13 [(range) = { min: 1, max: 500 }];
 }
 
 // The globe's atmosphere: a halo of scattered light around the planet's
