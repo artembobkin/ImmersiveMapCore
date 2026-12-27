@@ -214,6 +214,18 @@ pub enum MarkKind {
     Text = 4,
 }
 
+impl MarkKind {
+    fn of(code: u8) -> Option<MarkKind> {
+        Some(match code {
+            0 => MarkKind::StopLine,
+            1 => MarkKind::Crossing,
+            3 => MarkKind::Arrow,
+            4 => MarkKind::Text,
+            _ => return None,
+        })
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LineStyle {
     pub colour: u8,
@@ -490,7 +502,7 @@ impl RoadTile {
         let base_height_cm = reader.u32()? as i32;
         let mut counts = [0usize; 8];
         for count in &mut counts {
-            *count = reader.u32()? as usize;
+            *count = reader.count()?;
         }
         let [object_count, deck_vertex_count, plain_vertex_count, index_count, shadow_vertex_count, shadow_index_count, line_count, mark_count] = counts;
         let style_count = usize::from(reader.u16()?);
@@ -512,17 +524,14 @@ impl RoadTile {
             if flags & !(Self::CASTS_SHADOW | Self::TAKES_SHADOWS) != 0 {
                 return Err(malformed(format!("object {id}: its flags {flags} are none there are")));
             }
-            let mut next = || reader.u32().map(|value| value as usize);
-            let (first_vertex, vertex_count, first_index, index_count, first_line) = (next()?, next()?, next()?, next()?, next()?);
+            let (first_vertex, vertex_count, first_index, index_count, first_line) = (reader.count()?, reader.count()?, reader.count()?, reader.count()?, reader.count()?);
             let (line_count, mark_count) = (usize::from(reader.u16()?), usize::from(reader.u16()?));
-            let mut next = || reader.u32().map(|value| value as usize);
-            let (first_mark, first_hatch) = (next()?, next()?);
+            let (first_mark, first_hatch) = (reader.count()?, reader.count()?);
             let hatch_count = usize::from(reader.u16()?);
             if reader.u16()? != 0 {
                 return Err(malformed(format!("object {id}: its spare bytes are not zero")));
             }
-            let mut next = || reader.u32().map(|value| value as usize);
-            let (first_shadow_index, shadow_index_count) = (next()?, next()?);
+            let (first_shadow_index, shadow_index_count) = (reader.count()?, reader.count()?);
             objects.push(RoadObject {
                 id,
                 fragment,
@@ -555,13 +564,7 @@ impl RoadTile {
         }
         let mut marks = Vec::new();
         for record in reader.many(mark_count, Self::MARK_BYTE_COUNT)?.as_chunks::<{ Self::MARK_BYTE_COUNT }>().0 {
-            let kind = match record[0] {
-                0 => MarkKind::StopLine,
-                1 => MarkKind::Crossing,
-                3 => MarkKind::Arrow,
-                4 => MarkKind::Text,
-                other => return Err(malformed(format!("a mark's kind {other} is none there is"))),
-            };
+            let kind = MarkKind::of(record[0]).ok_or_else(|| malformed(format!("a mark's kind {} is none there is", record[0])))?;
             let field = |at: usize| f32::from_le_bytes(*record[at..].first_chunk::<4>().expect("four bytes"));
             marks.push(RoadMark { kind, detail: record[1], colour: record[2], u: field(4), v: field(8), turn: field(12), width: field(16), length: field(20), step: field(24) });
         }
@@ -625,14 +628,15 @@ impl RoadTile {
             if self.indices[object.first_index..object.first_index + object.index_count].iter().any(|index| usize::from(*index) >= object.vertex_count) {
                 return wrong("an index names a vertex there is not");
             }
-            if object.line_count > Self::MOST_LINES || !within(object.first_line, object.line_count, self.lines.len()) || (!is_deck && object.line_count != 0) {
-                return wrong("its lines are not a deck's of the tile's");
-            }
-            if object.mark_count > Self::MOST_MARKS || !within(object.first_mark, object.mark_count, self.marks.len()) || (!is_deck && object.mark_count != 0) {
-                return wrong("its marks are not a deck's of the tile's");
-            }
-            if object.hatch_count > Self::MOST_HATCHES || !within(object.first_hatch, object.hatch_count, self.hatches.len()) || (!is_deck && object.hatch_count != 0) {
-                return wrong("its hatches are not a deck's of the tile's");
+            // What a deck is painted with: no more of a kind than a fragment is asked about, the tile's, and a deck's alone.
+            for (first, count, most, len, name) in [
+                (object.first_line, object.line_count, Self::MOST_LINES, self.lines.len(), "lines"),
+                (object.first_mark, object.mark_count, Self::MOST_MARKS, self.marks.len(), "marks"),
+                (object.first_hatch, object.hatch_count, Self::MOST_HATCHES, self.hatches.len(), "hatches"),
+            ] {
+                if count > most || !within(first, count, len) || (!is_deck && count != 0) {
+                    return wrong(&format!("its {name} are not a deck's of the tile's"));
+                }
             }
             if object.shadow_index_count % 3 != 0 || !within(object.first_shadow_index, object.shadow_index_count, self.shadow_indices.len()) {
                 return wrong("its shadow indices are not whole triangles of the tile's");
@@ -690,5 +694,10 @@ impl<'a> Reader<'a> {
 
     fn u32(&mut self) -> Result<u32, RoadTileError> {
         Ok(u32::from_le_bytes(*self.bytes(4)?.first_chunk::<4>().expect("four bytes")))
+    }
+
+    /// A count or a place among the tile's records, stored as a `u32`.
+    fn count(&mut self) -> Result<usize, RoadTileError> {
+        Ok(self.u32()? as usize)
     }
 }
