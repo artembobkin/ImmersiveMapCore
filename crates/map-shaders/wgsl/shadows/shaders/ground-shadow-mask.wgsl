@@ -30,6 +30,10 @@ struct GroundShadowMaskUniform {
     shadeWindow: vec4f,
     // Three fractional mip levels of roof coverage, then the inverse fade radius.
     shadeFilter: vec4f,
+    // How much the band at the wall, the close one and the wide one each
+    // weigh (`ShadowSettings.groundShadeContact`, `groundShadeClose`,
+    // `groundShadeWide`).
+    shadeWeights: vec4f,
 }
 
 @group(0) @binding(0) var<uniform> mask: GroundShadowMaskUniform;
@@ -142,7 +146,7 @@ fn groundShade(world: vec2f) -> f32 {
     let close = textureSampleLevel(shadeCoverage, shadeSampler, uv, mask.shadeFilter.y).r;
     let wide = textureSampleLevel(shadeCoverage, shadeSampler, uv, mask.shadeFilter.z).g;
     // Leave some sky visible even in a street enclosed on all sides.
-    let shade = 1.0 - exp2(-(0.9 * contact + 1.3 * close + 1.4 * wide));
+    let shade = 1.0 - exp2(-dot(mask.shadeWeights.xyz, vec3f(contact, close, wide)));
     return strength * shade * (1.0 - smoothstep(0.75, 1.0, edge));
 }
 
