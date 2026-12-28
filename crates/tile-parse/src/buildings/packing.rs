@@ -28,6 +28,9 @@ use crate::unification::{ArenaSpan, ArenaWriter};
 ///
 /// 4: a wall that stands in the place of another volume's wall is left out
 /// (`resolver::resolve_exterior`).
+///
+/// 5: a building names what stands in for it by `bridge` too
+/// (`tile_parser::read_building`).
 pub const BUILDING_TILE_FORMAT_VERSION: u32 = 5;
 
 /// Runs of a tile's extruded indices, each `(start, end)` with the end left
