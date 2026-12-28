@@ -42,6 +42,11 @@
 // is discarded by the interpolated height, as in Swift.
 override kModelTileClipsBelowGround: bool = false;
 
+// The daytime windows filtered by how many of them a pixel holds
+// (adaptivePaneArea). Every engine's compact fragment opts in. Off, the
+// coverage is the plain one, which the tests compare it with.
+override kAdaptiveWindowDetail: bool = false;
+
 // One draw, read at the draw's instance index (its firstInstance): the
 // tile's stored positions into the flat world (the world pass) or into the
 // light's clip space (the casters), and the depth bias.
@@ -414,6 +419,36 @@ fn paneArea(x: vec2f, size: vec2f) -> vec2f {
     return floor(x) * size + clamp(fract(x) - 0.5 * (1.0 - size), vec2f(0.0), size);
 }
 
+fn boxPaneArea(local: vec2f, size: vec2f, width: vec2f) -> vec2f {
+    let p = local + 0.5;
+    return saturate((paneArea(p + 0.5 * width, size) - paneArea(p - 0.5 * width, size)) / width);
+}
+
+// Integral of a smooth kernel over a repeating pane. A radius of at most
+// half a cell reaches only this pane and the nearer of its two neighbours.
+// The two axes resolve independently: an oblique wall can still show storeys
+// after its mullions have disappeared.
+fn adaptivePaneArea(cell: vec2f, size: vec2f, frequency: vec2f, box: vec2f) -> vec2f {
+    if (all(frequency >= vec2f(1.0))) { return size; }
+    let radius = clamp(1.3 * frequency, vec2f(1.0e-5), vec2f(0.5));
+    let d = abs(fract(cell) - 0.5);
+    let edge = 0.5 * size + d;
+    let here = smoothstep(-radius, radius, 0.5 * size - d) - smoothstep(-radius, radius, -edge);
+    let neighbour = smoothstep(-radius, radius, edge - 1.0);
+
+    // Ten pixels per cell keep the sharp box. At five use just the smooth kernel.
+    let softened = mix(box, here + neighbour, smoothstep(vec2f(0.1), vec2f(0.2), frequency));
+
+    // At two pixels per cell only groups of two still read. Keep the
+    // storeys stronger than the mullions. The band over a pair has zero
+    // mean and fades to uniform glass by one pixel per cell.
+    let phase = abs(fract(cell * 0.5) - 0.5) * 2.0;
+    let band = 1.0 - 2.0 * smoothstep(vec2f(0.0), vec2f(1.0), phase);
+    let contrast = vec2f(0.32, 0.48) * min(size, 1.0 - size);
+    let distant = size + band * contrast * (1.0 - smoothstep(vec2f(2.0 / 3.0), vec2f(1.0), frequency));
+    return mix(softened, distant, smoothstep(vec2f(0.22), vec2f(0.5), frequency));
+}
+
 // A box filter over the adjacent rooms. Interpolate their emitted light,
 // never their lamp codes. A full-size pane usually needs just one lookup.
 fn filteredWindowLight(first: u32, cell: vec2f, window: u32, footprint: vec2f) -> vec4f {
@@ -465,36 +500,57 @@ fn filteredWindowLight(first: u32, cell: vec2f, window: u32, footprint: vec2f) -
 // pixel is, 0 at the sill and 1 at the head. `cellWidth` is how much of a
 // cell a pixel covers on each axis, and `aspect` how many storeys wide a bay
 // is on the wall, both taken by the caller before any discard.
-fn drawnWindowCoverage(cell: vec2f, window: u32, cellWidth: vec2f, aspect: f32) -> vec3f {
+// Frequency is the number of cells per screen pixel along each gradient.
+fn drawnWindowCoverage(cell: vec2f, window: u32, cellWidth: vec2f, aspect: f32,
+                       frequency: vec2f, daylight: f32) -> vec3f {
     let wide = f32(window & 15u) / 16.0;
     let tall = (2.0 + f32((window >> 4u) & 7u)) / 10.0;
     let local = fract(cell) - 0.5;
     let width = max(cellWidth, vec2f(1.0e-5));
-    // A non-arched pane is a rectangle, including a thick masonry frame.
-    // A foreshortened bay must not erase the floors along the other axis.
-    if ((window & 128u) == 0u) {
-        let size = vec2f(wide, tall);
-        let p = local + 0.5;
-        let area = saturate((paneArea(p + 0.5 * width, size) - paneArea(p - 0.5 * width, size)) / width);
-        let detail = 1.0 - smoothstep(0.25, 1.0, max(width.x, width.y));
-        return vec3f(area.x * area.y, saturate(local.y / tall + 0.5), detail);
+    let arched = (window & 128u) != 0u;
+    let size = vec2f(wide, tall);
+    var box = vec2f(0.0);
+    var area: f32;
+    var detail: f32;
+    let halfWide = 0.5 * wide * aspect;
+    if (!arched) {
+        box = boxPaneArea(local, size, width);
+        area = box.x * box.y;
+        detail = 1.0 - smoothstep(0.25, 1.0, max(width.x, width.y));
+    } else {
+        // The signed distance in pixels to the jamb, sill or semicircular head.
+        let inside = (0.5 * size - abs(local)) / width;
+        var edge = min(inside.x, inside.y);
+        let headFrom = tall * 0.5 - halfWide;
+        if (headFrom > -tall * 0.5 && local.y > headFrom) {
+            let fromCentre = length(vec2f(local.x * aspect, local.y - headFrom));
+            edge = min(edge, (halfWide - fromCentre) / max(width.y, width.x * aspect));
+        }
+        detail = smoothstep(kDrawnWindowFadeStartPixels, kDrawnWindowFadeEndPixels, 1.0 / max(width.x, width.y));
+        area = mix(wide * tall, saturate(edge + 0.5), detail);
     }
-    // The distance to the window's edge in pixels, inside above zero.
-    let inside = (vec2f(wide, tall) * 0.5 - abs(local)) / width;
-    var edge = min(inside.x, inside.y);
-    // An arched head: a half circle as wide as the window, in the wall's own
-    // measure, where a bay and a storey are not of one size.
-    let halfWide = wide * 0.5 * aspect;
-    let headFrom = tall * 0.5 - halfWide;
-    if (headFrom > -tall * 0.5 && local.y > headFrom) {
-        let fromCentre = length(vec2f(local.x * aspect, local.y - headFrom));
-        edge = min(edge, (halfWide - fromCentre) / max(width.y, width.x * aspect));
+
+    let rate = max(frequency.x, frequency.y);
+    if (kAdaptiveWindowDetail && daylight > 0.0 && rate > 0.1) {
+        var weight = smoothstep(0.0, 1.0, daylight);
+        var pane = size;
+        var at = cell;
+        if (arched) {
+            // Below five pixels replace the arch by a pane with the same
+            // sill and area. Its half-circle occupies pi/4 of its rectangle.
+            let loss = select(0.0, (1.0 - 0.78539816) * halfWide, halfWide < tall);
+            pane.y -= loss;
+            at.y += 0.5 * loss;
+            box = boxPaneArea(fract(at) - 0.5, pane, width);
+            weight *= smoothstep(0.1, 0.2, rate);
+        }
+        let filtered = adaptivePaneArea(at, pane, frequency, box);
+        area = mix(area, filtered.x * filtered.y, weight);
+        // Suppress the discontinuous per-room tint and head shade first.
+        let resolved = 1.0 - smoothstep(0.125, 1.0 / 3.0, rate);
+        detail = mix(detail, min(detail, resolved), weight);
     }
-    let drawn = saturate(edge + 0.5);
-    // From afar the windows are their share of the wall.
-    let pixelsACell = 1.0 / max(width.x, width.y);
-    let detail = smoothstep(kDrawnWindowFadeStartPixels, kDrawnWindowFadeEndPixels, pixelsACell);
-    return vec3f(mix(wide * tall, drawn, detail), saturate(local.y / tall + 0.5), detail);
+    return vec3f(area, saturate(local.y / tall + 0.5), detail);
 }
 
 // How many storeys wide a bay is on the wall, from how the wall's place and
@@ -565,7 +621,11 @@ fn compactModelTileFragment(in: CompactModelTileFragmentIn) -> @location(0) vec4
     var base = in.color;
     var glassShare = 0.0;
     if (drawsWindows) {
-        let cover = drawnWindowCoverage(in.cell, in.window, abs(cellDx) + abs(cellDy), drawnWindowAspect(placeDx, placeDy, cellDx, cellDy));
+        // Gradient lengths are independent of screen rotation. The box and
+        // the night lights still need the full pixel footprint on the wall.
+        let frequency = sqrt(cellDx * cellDx + cellDy * cellDy);
+        let aspect = drawnWindowAspect(placeDx, placeDy, cellDx, cellDy);
+        let cover = drawnWindowCoverage(in.cell, in.window, abs(cellDx) + abs(cellDy), aspect, frequency, modelTileLighting.sunAndDaylight.w);
         glassShare = cover.x;
         // Its own tone, told only where the windows are told apart.
         let tone = 1.0 + kDrawnWindowTone * (drawnWindowHash(in.cell, in.window).y * 2.0 - 1.0) * cover.z;
