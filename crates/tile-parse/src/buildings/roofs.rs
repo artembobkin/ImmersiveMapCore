@@ -251,6 +251,7 @@ mod tests {
             edge_detail: Default::default(),
             quarter: None,
             model_id: None,
+            covered_edges: Vec::new(),
         }
     }
 

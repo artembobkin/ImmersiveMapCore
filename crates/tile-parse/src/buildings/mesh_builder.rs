@@ -5,7 +5,9 @@
 //! height and a wall per footprint edge, in render space with every normal
 //! facing out of the building material. With an edge radius the edges are
 //! rounded: one bevel face per edge, whose vertices take the normals of the
-//! two faces it joins. A port of the Swift `BuildingExtrusionMeshBuilder`
+//! two faces it joins. An edge another volume's wall covers
+//! (`BuildingExtrusionCandidate::covered_edges`) stands no wall, as an edge
+//! the tile cut does not. A port of the Swift `BuildingExtrusionMeshBuilder`
 //! and `BuildingRoundedExtrusion`.
 
 use std::sync::Arc;
@@ -77,13 +79,14 @@ pub fn build(
     edge_detail: EdgeDetail,
     tile_extent: f32,
     quarter: Option<usize>,
+    covered_edges: &[[V2; 2]],
 ) -> Option<ParsedExtrudedMesh> {
     if top_height <= base_height {
         return None;
     }
     let cut = cut_square(tile_extent, quarter);
     if edge_radius > 0.0
-        && let Some(rounded) = build_rounded(clipped_exterior, clipped_interiors, base_height, top_height, edge_radius, edge_detail, cut)
+        && let Some(rounded) = build_rounded(clipped_exterior, clipped_interiors, base_height, top_height, edge_radius, edge_detail, cut, covered_edges)
     {
         return Some(rounded);
     }
@@ -108,7 +111,7 @@ pub fn build(
         for i in 0..points.len() {
             let p0 = points[i];
             let p1 = points[(i + 1) % points.len()];
-            if p0 == p1 || is_boundary_edge(p0, p1, cut) {
+            if p0 == p1 || is_boundary_edge(p0, p1, cut) || is_covered_edge(p0, p1, covered_edges) {
                 continue;
             }
             let v0 = V3::new(p0.x, p0.y, base_height);
@@ -157,6 +160,11 @@ pub fn is_boundary_edge(a: V2, b: V2, cut: ClipSquare) -> bool {
     let both_x = |v: f32| (a.x - v).abs() <= e && (b.x - v).abs() <= e;
     let both_y = |v: f32| (a.y - v).abs() <= e && (b.y - v).abs() <= e;
     both_x(cut.minimum.x) || both_x(cut.maximum.x) || both_y(cut.minimum.y) || both_y(cut.maximum.y)
+}
+
+/// Whether another volume's wall stands over the edge: no wall stands there.
+pub fn is_covered_edge(a: V2, b: V2, covered_edges: &[[V2; 2]]) -> bool {
+    covered_edges.iter().any(|&[p, q]| (p == a && q == b) || (p == b && q == a))
 }
 
 pub fn ring_area(ring: &[V2]) -> f32 {
@@ -217,16 +225,16 @@ fn left_normal(d: V2) -> V3 {
 
 /// Without `bevels_corners` no wall draws back, and the roof's rim is drawn
 /// in all the same.
-fn rounded_ring(points: Vec<V2>, radius: f32, bevels_corners: bool, cut: ClipSquare) -> RoundedRing {
+fn rounded_ring(points: Vec<V2>, radius: f32, bevels_corners: bool, cut: ClipSquare, covered_edges: &[[V2; 2]]) -> RoundedRing {
     let n = points.len();
-    let is_wall: Vec<bool> = (0..n).map(|i| !is_boundary_edge(points[i], points[(i + 1) % n], cut)).collect();
+    let is_wall: Vec<bool> = (0..n).map(|i| !is_boundary_edge(points[i], points[(i + 1) % n], cut) && !is_covered_edge(points[i], points[(i + 1) % n], covered_edges)).collect();
     let lengths: Vec<f32> = (0..n).map(|i| (points[(i + 1) % n] - points[i]).length()).collect();
     let directions: Vec<V2> = (0..n).map(|i| if lengths[i] > 0.0 { (points[(i + 1) % n] - points[i]) / lengths[i] } else { V2::ZERO }).collect();
     let mut draw_back = vec![0f32; n];
     let mut roof_point = points.clone();
     for i in 0..n {
         let previous = (i + n - 1) % n;
-        // A corner at the tile's edge stays sharp and its roof stays on the edge.
+        // A corner at the tile's edge, or at a wall another volume covers, stays sharp and its roof stays on the edge.
         if !is_wall[previous] || !is_wall[i] {
             continue;
         }
@@ -298,6 +306,7 @@ impl MeshBuilder {
 
 /// The rounded mesh, `None` when the radius comes to nothing or the footprint
 /// cannot be triangulated: the caller then builds the sharp box.
+#[allow(clippy::too_many_arguments)]
 pub fn build_rounded(
     clipped_exterior: &[V2],
     clipped_interiors: &[Vec<V2>],
@@ -306,6 +315,7 @@ pub fn build_rounded(
     edge_radius: f32,
     detail: EdgeDetail,
     cut: ClipSquare,
+    covered_edges: &[[V2; 2]],
 ) -> Option<ParsedExtrudedMesh> {
     let exterior = ensure_winding(sanitize_ring(clipped_exterior), true);
     if exterior.len() < 3 {
@@ -335,7 +345,7 @@ pub fn build_rounded(
     }
     let mut all_rings = vec![exterior];
     all_rings.extend(interiors);
-    let rings: Vec<RoundedRing> = all_rings.into_iter().map(|r| rounded_ring(r, radius, detail >= EdgeDetail::Corners, cut)).collect();
+    let rings: Vec<RoundedRing> = all_rings.into_iter().map(|r| rounded_ring(r, radius, detail >= EdgeDetail::Corners, cut, covered_edges)).collect();
     let mut b = MeshBuilder::default();
     let up = V3::UP;
     let wall_top = top_height - radius;
@@ -403,7 +413,7 @@ mod tests {
     #[test]
     fn a_box_has_a_lid_and_four_outward_walls() {
         let (ring, roof) = square(100.0, 200.0);
-        let mesh = build(&ring, &[], &roof, 0.0, 50.0, 0.0, EdgeDetail::Corners, 4096.0, None).unwrap();
+        let mesh = build(&ring, &[], &roof, 0.0, 50.0, 0.0, EdgeDetail::Corners, 4096.0, None, &[]).unwrap();
         assert_eq!(mesh.indices.len(), 6 + 4 * 6);
         let centre = V3::new(150.0, 150.0, 25.0);
         for v in mesh.vertices.iter().filter(|v| v.normal.z == 0.0) {
@@ -414,14 +424,14 @@ mod tests {
     #[test]
     fn edges_on_the_tile_border_stand_no_wall() {
         let (ring, roof) = square(0.0, 200.0);
-        let mesh = build(&ring, &[], &roof, 0.0, 50.0, 0.0, EdgeDetail::Corners, 4096.0, None).unwrap();
+        let mesh = build(&ring, &[], &roof, 0.0, 50.0, 0.0, EdgeDetail::Corners, 4096.0, None, &[]).unwrap();
         assert_eq!(mesh.indices.len(), 6 + 2 * 6);
     }
 
     #[test]
     fn a_rounded_box_keeps_its_triangles_outward() {
         let (ring, roof) = square(100.0, 300.0);
-        let mesh = build(&ring, &[], &roof, 0.0, 120.0, 10.0, EdgeDetail::Corners, 4096.0, None).unwrap();
+        let mesh = build(&ring, &[], &roof, 0.0, 120.0, 10.0, EdgeDetail::Corners, 4096.0, None, &[]).unwrap();
         assert!(mesh.indices.len() > 6 + 4 * 6);
         let centre = V3::new(200.0, 200.0, 60.0);
         for t in mesh.indices.chunks(3) {
@@ -432,12 +442,22 @@ mod tests {
         }
     }
 
+    /// A covered edge stands no wall, sharp or rounded, whichever way it is named.
+    #[test]
+    fn a_covered_edge_stands_no_wall() {
+        let (ring, roof) = square(100.0, 300.0);
+        let covered = [[ring[1], ring[0]]];
+        let triangles = |radius, covered: &[[V2; 2]]| build(&ring, &[], &roof, 0.0, 120.0, radius, EdgeDetail::Rim, 4096.0, None, covered).unwrap().indices.len() / 3;
+        assert_eq!(triangles(0.0, &covered), 2 + 3 * 2);
+        assert_eq!(triangles(10.0, &[]) - triangles(10.0, &covered), 4);
+    }
+
     /// A sharp box's square has 2 triangles of a lid and 2 to a wall. The
     /// rim adds 2 to a wall, the corners 3 each.
     #[test]
     fn each_step_of_the_detail_adds_its_triangles() {
         let (ring, roof) = square(100.0, 300.0);
-        let triangles = |radius, detail| build(&ring, &[], &roof, 0.0, 120.0, radius, detail, 4096.0, None).unwrap().indices.len() / 3;
+        let triangles = |radius, detail| build(&ring, &[], &roof, 0.0, 120.0, radius, detail, 4096.0, None, &[]).unwrap().indices.len() / 3;
         assert_eq!(triangles(0.0, EdgeDetail::Corners), 2 + 4 * 2);
         assert_eq!(triangles(10.0, EdgeDetail::Rim), 2 + 4 * 4);
         assert_eq!(triangles(10.0, EdgeDetail::Corners), 2 + 4 * 7);

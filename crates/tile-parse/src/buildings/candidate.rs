@@ -97,4 +97,8 @@ pub struct BuildingExtrusionCandidate {
     pub quarter: Option<usize>,
     /// The model that stands in for the building, `None` for none.
     pub model_id: Option<Arc<str>>,
+    /// The edges of its rings that stand no wall: another volume's wall
+    /// stands in the same place over the wall's whole height
+    /// (`resolver::resolve_exterior`). Each is two neighbours of a ring.
+    pub covered_edges: Vec<[V2; 2]>,
 }

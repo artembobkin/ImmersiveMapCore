@@ -6,7 +6,10 @@
 //! the same building goes, an outline that ground-standing parts already
 //! cover goes, a ground outline that engulfs the articulated parts of other
 //! buildings is clamped to a pedestal, and a volume hidden inside the volumes
-//! kept around it goes. A port of the Swift `BuildingExtrusionResolver`.
+//! kept around it goes. Last, a wall that stands in the place of another
+//! volume's wall over its whole height is left out (`mark_covered_walls`):
+//! two walls in one plane flicker. A port of the Swift
+//! `BuildingExtrusionResolver`.
 //!
 //! One deliberate difference: the Swift code groups the candidates by
 //! building in a dictionary, whose order changes from run to run, so the
@@ -153,7 +156,7 @@ pub fn resolve_exterior(candidates: Vec<BuildingExtrusionCandidate>) -> Vec<Buil
         filtered.extend(suppress_nested(deduplicate(group)));
     }
     let clamped = clamp_envelopes(drop_outlines_covered_by_parts(filtered));
-    drop_volumes_hidden_inside_others(clamped).into_iter().map(|m| m.candidate).collect()
+    mark_covered_walls(drop_volumes_hidden_inside_others(clamped)).into_iter().map(|m| m.candidate).collect()
 }
 
 fn drop_volumes_hidden_inside_others(candidates: Vec<Measured>) -> Vec<Measured> {
@@ -192,6 +195,149 @@ fn drop_volumes_hidden_inside_others(candidates: Vec<Measured>) -> Vec<Measured>
     let mut back: Vec<(usize, Measured)> = kept_offsets.into_iter().zip(kept.into_iter().cloned()).collect();
     back.sort_by_key(|(o, _)| *o);
     back.into_iter().map(|(_, m)| m).collect()
+}
+
+/// How far a point may lie off a wall's line and still stand in it, in tile
+/// units: a few centimetres of the ground at the zooms the buildings have.
+const SHARED_WALL_DISTANCE: f32 = 0.05;
+
+/// Where `point` stands along the edge from `a` to `b`, 0 to 1, `None` for a
+/// point off the edge's line or past its ends.
+fn along_edge(point: V2, a: V2, b: V2) -> Option<f32> {
+    let ab = b - a;
+    let length_squared = ab.dot(ab);
+    if length_squared <= 0.0 {
+        return None;
+    }
+    let ap = point - a;
+    let length = length_squared.sqrt();
+    if (ab.x * ap.y - ab.y * ap.x).abs() > SHARED_WALL_DISTANCE * length {
+        return None;
+    }
+    let t = ap.dot(ab) / length_squared;
+    let slack = SHARED_WALL_DISTANCE / length;
+    (t >= -slack && t <= 1.0 + slack).then_some(t)
+}
+
+/// A ring of a footprint with the side its building's material lies on.
+struct WallRing<'a> {
+    points: &'a [V2],
+    /// Whether the material is to the left of an edge walked in the ring's order.
+    material_on_left: bool,
+}
+
+fn wall_ring(points: &[V2], is_hole: bool) -> WallRing<'_> {
+    let mut signed = 0f32;
+    for i in 0..points.len() {
+        let n = (i + 1) % points.len();
+        signed += points[i].x * points[n].y - points[n].x * points[i].y;
+    }
+    WallRing { points, material_on_left: (signed > 0.0) != is_hole }
+}
+
+fn wall_rings(c: &BuildingExtrusionCandidate) -> Vec<WallRing<'_>> {
+    let mut rings = vec![wall_ring(&c.clipped_exterior, false)];
+    rings.extend(c.clipped_interiors.iter().map(|interior| wall_ring(interior, true)));
+    rings
+}
+
+/// Leaves out the walls that stand in the place of another volume's wall.
+/// A building that comes as an outline and its parts keeps the outline where
+/// the parts do not cover enough of it (`PART_COVERAGE_TO_DROP_OUTLINE`), and
+/// a wall of the outline then lies in the plane of a part's wall: two faces
+/// of one depth and two colours, which flicker as the camera moves.
+///
+/// A wall goes where a volume that starts no higher and ends no lower has an
+/// edge along it. Facing the same way, the other volume's wall is drawn there
+/// (of two volumes of one height the earlier keeps its wall). Facing the
+/// other way, the wall looks into the other volume. A ring takes the other
+/// volume's corners that stand on its edges as points of its own, so an edge
+/// is covered whole or not at all, and the covered ones are named in
+/// `covered_edges` for the mesh builder.
+fn mark_covered_walls(mut candidates: Vec<Measured>) -> Vec<Measured> {
+    if candidates.len() <= 1 {
+        return candidates;
+    }
+    let e = 0.01f32;
+    let mut grid = BoundsGrid::default();
+    for (i, m) in candidates.iter().enumerate() {
+        grid.insert(i, m.bounds);
+    }
+    for i in 0..candidates.len() {
+        let m = &candidates[i];
+        let (base, top) = (m.candidate.base_height, m.candidate.top_height);
+        // The volumes whose walls span this one's, and whether each is the one to keep a wall both have.
+        let covers: Vec<(Vec<WallRing<'_>>, bool)> = grid
+            .near(m.bounds)
+            .into_iter()
+            .filter(|&j| j != i)
+            .map(|j| (j, &candidates[j]))
+            .filter(|(_, o)| o.candidate.base_height <= base + e && o.candidate.top_height >= top - e && o.bounds.intersects(m.bounds))
+            .map(|(j, o)| {
+                let is_same_span = o.candidate.base_height >= base - e && o.candidate.top_height <= top + e;
+                (wall_rings(&o.candidate), !is_same_span || j < i)
+            })
+            .collect();
+        if covers.is_empty() {
+            continue;
+        }
+        let mut covered_edges: Vec<[V2; 2]> = Vec::new();
+        let mut split_rings: Vec<Vec<V2>> = Vec::new();
+        for ring in wall_rings(&m.candidate) {
+            let points = ring.points;
+            let mut split: Vec<V2> = Vec::with_capacity(points.len());
+            for k in 0..points.len() {
+                let (a, b) = (points[k], points[(k + 1) % points.len()]);
+                split.push(a);
+                // The other volumes' corners inside the edge, in its order.
+                let mut inside: Vec<(f32, V2)> = Vec::new();
+                for (cover, _) in &covers {
+                    for other in cover {
+                        for &corner in other.points {
+                            if corner != a && corner != b && let Some(t) = along_edge(corner, a, b).filter(|t| *t > 0.0 && *t < 1.0) {
+                                inside.push((t, corner));
+                            }
+                        }
+                    }
+                }
+                inside.sort_by(|x, y| x.0.total_cmp(&y.0));
+                inside.dedup_by(|x, y| x.1 == y.1);
+                split.extend(inside.into_iter().map(|(_, corner)| corner));
+            }
+            for k in 0..split.len() {
+                let (a, b) = (split[k], split[(k + 1) % split.len()]);
+                if a == b {
+                    continue;
+                }
+                let is_covered = covers.iter().any(|(cover, keeps_shared)| {
+                    cover.iter().any(|other| {
+                        (0..other.points.len()).any(|n| {
+                            let (p, q) = (other.points[n], other.points[(n + 1) % other.points.len()]);
+                            if along_edge(a, p, q).is_none() || along_edge(b, p, q).is_none() {
+                                return false;
+                            }
+                            let runs_along = (b - a).dot(q - p) > 0.0;
+                            let faces_the_same_way = runs_along == (ring.material_on_left == other.material_on_left);
+                            !faces_the_same_way || *keeps_shared
+                        })
+                    })
+                });
+                if is_covered {
+                    covered_edges.push([a, b]);
+                }
+            }
+            split_rings.push(split);
+        }
+        if covered_edges.is_empty() {
+            continue;
+        }
+        let mut split_rings = split_rings.into_iter();
+        let candidate = &mut candidates[i].candidate;
+        candidate.clipped_exterior = split_rings.next().unwrap_or_default();
+        candidate.clipped_interiors = split_rings.collect();
+        candidate.covered_edges = covered_edges;
+    }
+    candidates
 }
 
 fn drop_outlines_covered_by_parts(candidates: Vec<Measured>) -> Vec<Measured> {
@@ -406,4 +552,77 @@ fn point_on_segment(p: V2, a: V2, b: V2, e: f32) -> bool {
     }
     let dot = ap.dot(ab);
     dot >= -e && dot - ab.dot(ab) <= e
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parsed_polygon::ParsedPolygon;
+
+    fn volume(building_id: u64, is_part: bool, exterior: Vec<V2>, top_height: f32) -> BuildingExtrusionCandidate {
+        BuildingExtrusionCandidate {
+            style_key: 1,
+            tone: 0,
+            building_id,
+            is_part,
+            footprint_signature: None,
+            roof: ParsedPolygon::counter_clockwise_convex_fan(exterior.clone()),
+            clipped_exterior: exterior,
+            clipped_interiors: Vec::new(),
+            base_height: 0.0,
+            top_height,
+            edge_radius: 0.0,
+            edge_detail: Default::default(),
+            quarter: None,
+            model_id: None,
+            covered_edges: Vec::new(),
+        }
+    }
+
+    fn rectangle(x0: f32, y0: f32, x1: f32, y1: f32) -> Vec<V2> {
+        vec![V2::new(x0, y0), V2::new(x1, y0), V2::new(x1, y1), V2::new(x0, y1)]
+    }
+
+    /// A low outline whose tall part covers three quarters of it: the outline
+    /// stays, without the walls the part's walls stand over, and its long
+    /// walls are cut where the part ends.
+    #[test]
+    fn an_outlines_walls_under_a_taller_parts_walls_are_left_out() {
+        let outline = volume(1, false, rectangle(100.0, 100.0, 500.0, 200.0), 8.0);
+        let part = volume(1, true, rectangle(100.0, 100.0, 400.0, 200.0), 60.0);
+        let resolved = resolve_exterior(vec![outline, part]);
+        assert_eq!(resolved.len(), 2);
+        let (outline, part) = (&resolved[0], &resolved[1]);
+        assert!(part.covered_edges.is_empty(), "the taller wall stands");
+        assert_eq!(outline.clipped_exterior.len(), 6, "the part's two corners on the long walls");
+        let covered = |a: (f32, f32), b: (f32, f32)| crate::buildings::mesh_builder::is_covered_edge(V2::new(a.0, a.1), V2::new(b.0, b.1), &outline.covered_edges);
+        assert!(covered((100.0, 100.0), (400.0, 100.0)) && covered((100.0, 200.0), (400.0, 200.0)) && covered((100.0, 100.0), (100.0, 200.0)));
+        assert_eq!(outline.covered_edges.len(), 3, "the walls past the part stand");
+    }
+
+    /// Two houses wall to wall: the lower one's wall looks into the taller
+    /// one, whose own wall stands. Of two of one height neither is seen.
+    #[test]
+    fn a_wall_that_looks_into_a_neighbour_no_lower_is_left_out() {
+        let resolve = |left: f32, right: f32| resolve_exterior(vec![volume(1, false, rectangle(100.0, 100.0, 200.0, 200.0), left), volume(2, false, rectangle(200.0, 100.0, 300.0, 200.0), right)]);
+        let stepped = resolve(10.0, 30.0);
+        assert_eq!((stepped[0].covered_edges.len(), stepped[1].covered_edges.len()), (1, 0));
+        let level = resolve(20.0, 20.0);
+        assert_eq!((level[0].covered_edges.len(), level[1].covered_edges.len()), (1, 1));
+    }
+
+    /// Two volumes of one height with a wall in one place, facing one way: one of the two walls stands.
+    #[test]
+    fn of_two_walls_of_one_height_in_one_place_one_stands() {
+        let resolved = resolve_exterior(vec![volume(1, false, rectangle(100.0, 100.0, 300.0, 200.0), 20.0), volume(2, false, rectangle(100.0, 100.0, 200.0, 300.0), 20.0)]);
+        let corner = |c: &BuildingExtrusionCandidate| c.covered_edges.iter().filter(|edge| edge.contains(&V2::new(100.0, 100.0))).count();
+        assert_eq!((corner(&resolved[0]), corner(&resolved[1])), (0, 2));
+    }
+
+    /// Volumes that share no wall are left as they came.
+    #[test]
+    fn volumes_apart_keep_every_wall() {
+        let resolved = resolve_exterior(vec![volume(1, false, rectangle(100.0, 100.0, 200.0, 200.0), 10.0), volume(2, false, rectangle(250.0, 100.0, 300.0, 200.0), 30.0)]);
+        assert!(resolved.iter().all(|c| c.covered_edges.is_empty() && c.clipped_exterior.len() == 4));
+    }
 }

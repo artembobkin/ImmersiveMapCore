@@ -121,6 +121,7 @@ pub fn candidate(polygon: &Polygon, geometry: &ParsedGeometry, style_key: u8, ex
         edge_detail: h.edge_detail,
         quarter,
         model_id: extrusion.model_id.clone(),
+        covered_edges: Vec::new(),
     })
 }
 
@@ -137,7 +138,7 @@ pub fn extruded_meshes(candidates: &[BuildingExtrusionCandidate]) -> (Vec<Buildi
     };
     let mut meshes_by_style: BTreeMap<u8, Vec<ParsedExtrudedMesh>> = BTreeMap::new();
     for c in &resolved {
-        if let Some(mut mesh) = mesh_builder::build(&c.clipped_exterior, &c.clipped_interiors, &c.roof, c.base_height, c.top_height, c.edge_radius, c.edge_detail, TILE_EXTENT, c.quarter) {
+        if let Some(mut mesh) = mesh_builder::build(&c.clipped_exterior, &c.clipped_interiors, &c.roof, c.base_height, c.top_height, c.edge_radius, c.edge_detail, TILE_EXTENT, c.quarter, &c.covered_edges) {
             mesh.model_id = c.model_id.clone();
             mesh.tone = c.tone;
             mesh.quarter = c.quarter;

@@ -27,7 +27,7 @@ fn mesh(exterior: &[V2], top: f32, radius: f32, quarter: Option<usize>) -> Parse
 
 fn detailed_mesh(exterior: &[V2], top: f32, radius: f32, detail: EdgeDetail, quarter: Option<usize>) -> ParsedExtrudedMesh {
     let roof = ParsedPolygon::new(exterior.to_vec(), vec![0, 1, 2, 0, 2, 3]);
-    build(exterior, &[], &roof, 0.0, top, radius, detail, 4096.0, quarter).expect("a mesh")
+    build(exterior, &[], &roof, 0.0, top, radius, detail, 4096.0, quarter, &[]).expect("a mesh")
 }
 
 type PointKey = (u32, u32, u32);

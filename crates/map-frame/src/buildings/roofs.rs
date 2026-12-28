@@ -149,6 +149,7 @@ pub(super) mod tests {
                 edge_detail: Default::default(),
                 quarter: None,
                 model_id: None,
+                covered_edges: Vec::new(),
             })
             .collect();
         let tops: BTreeMap<u64, f32> = buildings.iter().map(|b| (b.0, HEIGHT)).collect();

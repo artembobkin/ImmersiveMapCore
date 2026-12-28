@@ -25,7 +25,10 @@ use crate::unification::{ArenaSpan, ArenaWriter};
 /// 3: a rounded building's bevels run down to the ground. A building of
 /// version 2 at the full detail widens its walls to the footprint's corners
 /// over the ground, which is built no more.
-pub const BUILDING_TILE_FORMAT_VERSION: u32 = 3;
+///
+/// 4: a wall that stands in the place of another volume's wall is left out
+/// (`resolver::resolve_exterior`).
+pub const BUILDING_TILE_FORMAT_VERSION: u32 = 4;
 
 /// Runs of a tile's extruded indices, each `(start, end)` with the end left
 /// out, counted from the first index of the tile's index span.
@@ -258,7 +261,7 @@ mod tests {
     fn building(min: f32, max: f32, radius: f32, model: Option<&str>, quarter: Option<usize>) -> ParsedExtrudedMesh {
         let ring = vec![V2::new(min, min), V2::new(max, min), V2::new(max, max), V2::new(min, max)];
         let roof = ParsedPolygon::counter_clockwise_convex_fan(ring.clone());
-        let mut mesh = mesh_builder::build(&ring, &[], &roof, 0.0, 120.0, radius, Default::default(), 4096.0, quarter).unwrap();
+        let mut mesh = mesh_builder::build(&ring, &[], &roof, 0.0, 120.0, radius, Default::default(), 4096.0, quarter, &[]).unwrap();
         mesh.model_id = model.map(Into::into);
         mesh.quarter = quarter;
         mesh
