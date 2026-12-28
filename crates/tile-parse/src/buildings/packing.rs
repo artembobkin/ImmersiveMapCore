@@ -28,7 +28,7 @@ use crate::unification::{ArenaSpan, ArenaWriter};
 ///
 /// 4: a wall that stands in the place of another volume's wall is left out
 /// (`resolver::resolve_exterior`).
-pub const BUILDING_TILE_FORMAT_VERSION: u32 = 4;
+pub const BUILDING_TILE_FORMAT_VERSION: u32 = 5;
 
 /// Runs of a tile's extruded indices, each `(start, end)` with the end left
 /// out, counted from the first index of the tile's index span.
