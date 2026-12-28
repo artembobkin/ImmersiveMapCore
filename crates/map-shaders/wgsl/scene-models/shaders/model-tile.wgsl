@@ -141,18 +141,21 @@ fn modelTileVertex(in: ModelTileVertexIn, @builtin(instance_index) drawIndex: u3
     return out;
 }
 
-// The 20-byte vertex of a tile of version 7: the position as the first
+// The 24-byte vertex of a tile of version 7: the position as the first
 // three of four unsigned normalized shorts, the normal as two signed
 // normalized bytes on the octahedron, the colour and the light as four
 // unsigned normalized bytes, and the drawn windows: the bay and the storey
 // the vertex stands at as two shorts, in 256ths of a window's cell, then the
-// window and its glass as four bytes.
+// window and its glass as four bytes. The last two shorts are the height of
+// the vertex's model, its top over the ground in whole metres, 0 for a
+// height not known, which shades as a tower's, and zero.
 struct CompactModelTileVertexIn {
     @location(0) position: vec4f,
     @location(1) normal: vec2f,
     @location(2) colorAndLight: vec4f,
     @location(3) cell: vec2u,
     @location(4) windowAndGlass: vec4u,
+    @location(5) modelMeters: vec2u,
 }
 
 struct CompactModelTileVertexOut {
@@ -184,13 +187,6 @@ struct CompactModelTileFragmentIn {
     @location(6) @interpolate(flat) modelMeters: f32,
 }
 
-// A draw of a tile of version 7 is a draw of one model, and says how tall
-// the model is in the draw itself: the low `kModelDrawRecordBits` bits of
-// its instance index are its record and the bits above them the height of
-// the model's top over the ground in whole metres, 0 for a height not
-// known, which shades as a tower's. No vertex carries it.
-const kModelDrawRecordBits: u32 = 20u;
-
 // A direction out of its place on the octahedron |x| + |y| + |z| = 1 seen
 // from above, whose lower half is folded out over the corners. Not of unit
 // length: the fragment normalizes it.
@@ -202,8 +198,10 @@ fn octahedralNormal(stored: vec2f) -> vec3f {
 
 @vertex
 fn compactModelTileVertex(in: CompactModelTileVertexIn, @builtin(instance_index) drawIndex: u32) -> CompactModelTileVertexOut {
-    let draw = modelTileDraws[drawIndex & ((1u << kModelDrawRecordBits) - 1u)];
-    let modelMeters = drawIndex >> kModelDrawRecordBits;
+    // A tile's models are one mesh and one draw: each vertex says how tall
+    // its own model is.
+    let draw = modelTileDraws[drawIndex];
+    let modelMeters = in.modelMeters.x;
     let worldPosition = draw.model * vec4f(in.position.xyz, 1.0);
     let drawnPosition = worldPosition.xyz + (camera.eye - worldPosition.xyz) * draw.depthBias;
     var out: CompactModelTileVertexOut;

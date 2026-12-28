@@ -68,7 +68,7 @@ pub fn prepare(bytes: &[u8], z: u32, x: u32, y: u32, mode: TextureMode) -> Resul
 pub struct PreparedCompactTile {
     pub meta: String,
     pub vertices: Vec<u8>,
-    pub indices: Vec<u16>,
+    pub indices: Vec<u32>,
     /// The meshes the tile's models cast their own shadows by
     /// (`CompactTile::shadow_vertices`, `shadow_indices`), empty in a tile
     /// none of whose models casts one.
@@ -77,10 +77,12 @@ pub struct PreparedCompactTile {
 }
 
 /// Decodes and checks a tile of version 7 fetched for z/x/y. Its meta is
-/// `prepare`'s with no `texture`, and with each model's `firstVertex`, what
-/// the model's indices count from, and its part of the tile's shadow indices
+/// `prepare`'s with no `texture`, and with each model's `firstVertex`, its
+/// first of the tile's vertices, and its part of the tile's shadow indices
 /// (`firstShadowIndex`, `shadowIndexCount`, 0 for a model that casts no
-/// shadow of its own).
+/// shadow of its own), and with the grid over the tile: `cellsPerSide` and
+/// `cells`, each cell's run of the tile's indices and the box of its models,
+/// along the Z-order curve (`CompactTile::cells`).
 pub fn prepare_compact(bytes: &[u8], z: u32, x: u32, y: u32) -> Result<PreparedCompactTile, ModelTileFormatError> {
     let tile = CompactTile::decode(bytes)?;
     if (tile.zoom, tile.x, tile.y) != (z, x, y) {
@@ -106,8 +108,13 @@ pub fn prepare_compact(bytes: &[u8], z: u32, x: u32, y: u32) -> Result<PreparedC
             )
         })
         .collect();
+    let cells: Vec<String> = tile
+        .cells
+        .iter()
+        .map(|cell| format!(r#"{{"firstIndex":{},"indexCount":{},"boundsMinimum":{},"boundsMaximum":{}}}"#, cell.first_index, cell.index_count, vector(&cell.bounds_minimum), vector(&cell.bounds_maximum)))
+        .collect();
     let meta = format!(
-        r#"{{"zoom":{},"x":{},"y":{},"vertexCount":{},"indexCount":{},"shadowVertexCount":{},"shadowIndexCount":{},"boundsMinimum":{},"boundsMaximum":{},"positionMatrix":{},"models":[{}]}}"#,
+        r#"{{"zoom":{},"x":{},"y":{},"vertexCount":{},"indexCount":{},"shadowVertexCount":{},"shadowIndexCount":{},"boundsMinimum":{},"boundsMaximum":{},"positionMatrix":{},"cellsPerSide":{},"cells":[{}],"models":[{}]}}"#,
         tile.zoom,
         tile.x,
         tile.y,
@@ -118,6 +125,8 @@ pub fn prepare_compact(bytes: &[u8], z: u32, x: u32, y: u32) -> Result<PreparedC
         vector(&tile.bounds_minimum),
         vector(&tile.bounds_maximum),
         vector(&tile.position_matrix()),
+        tile.cells_per_side,
+        cells.join(","),
         models.join(","),
     );
     Ok(PreparedCompactTile { meta, vertices: tile.vertices, indices: tile.indices, shadow_vertices: tile.shadow_vertices, shadow_indices: tile.shadow_indices })
@@ -323,10 +332,11 @@ mod tests {
         let pieces = ["a", "b"].map(|id| model(id).piece().unwrap());
         let bytes = assemble(14, 9904, 5121, pieces.iter().map(Vec::as_slice));
         let prepared = prepare_compact(&bytes, 14, 9904, 5121).unwrap();
-        assert_eq!((prepared.vertices.len(), prepared.indices.as_slice()), (6 * CompactTile::VERTEX_STRIDE, [0, 1, 2, 0, 1, 2].as_slice()));
+        assert_eq!((prepared.vertices.len(), prepared.indices.as_slice()), (6 * CompactTile::VERTEX_STRIDE, [0, 1, 2, 3, 4, 5].as_slice()));
         assert_eq!((prepared.shadow_vertices.len(), prepared.shadow_indices.as_slice()), (3 * CompactTile::SHADOW_VERTEX_STRIDE, [0, 1, 2].as_slice()));
         let meta = &prepared.meta;
-        assert!(meta.starts_with(r#"{"zoom":14,"x":9904,"y":5121,"vertexCount":6,"indexCount":6,"shadowVertexCount":3,"shadowIndexCount":3,"boundsMinimum":[10,20,5],"boundsMaximum":[110,220,5],"positionMatrix":[100,0,0,0,0,200,0,0,0,0,0,0,10,20,5,1],"models":[{"id":"a","firstVertex":0,"firstIndex":0,"indexCount":3,"firstShadowIndex":0,"shadowIndexCount":0,"#), "{meta}");
+        assert!(meta.starts_with(r#"{"zoom":14,"x":9904,"y":5121,"vertexCount":6,"indexCount":6,"shadowVertexCount":3,"shadowIndexCount":3,"boundsMinimum":[10,20,5],"boundsMaximum":[110,220,5],"positionMatrix":[100,0,0,0,0,200,0,0,0,0,0,0,10,20,5,1],"cellsPerSide":4,"cells":[{"firstIndex":0,"indexCount":6,"boundsMinimum":[10,20,5],"boundsMaximum":[110,220,5]},{"firstIndex":6,"indexCount":0,"boundsMinimum":[0,0,0],"boundsMaximum":[0,0,0]},"#), "{meta}");
+        assert!(meta.contains(r#""models":[{"id":"a","firstVertex":0,"firstIndex":0,"indexCount":3,"firstShadowIndex":0,"shadowIndexCount":0,"#), "{meta}");
         assert!(meta.contains(r#"{"id":"b","firstVertex":3,"firstIndex":3,"indexCount":3,"firstShadowIndex":0,"shadowIndexCount":3,"boundsMinimum":[10,20,5],"boundsMaximum":[110,220,5],"latitude":55.7602,"longitude":37.6186,"altitudeMeters":1.5}"#), "{meta}");
         assert_eq!(prepare_compact(&bytes, 14, 9904, 5122).err().unwrap().to_string(), "the tile says it is 14/9904/5121");
     }

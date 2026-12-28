@@ -15,7 +15,14 @@
 //! A piece is written for the way: its vertices column by column, each value
 //! as its difference from the one before, which a general compressor (the
 //! tile is served gzipped) packs into some 60% of version 6. `decode` makes
-//! the vertices and the indices a GPU draws out of it.
+//! the vertices and the indices a GPU draws out of it: one mesh for the tile,
+//! its indices counted from the tile's first vertex and every vertex saying
+//! how tall its model is, so a tile whole in the view is one draw. The models
+//! come out of it in the order of the cells of a grid over the tile
+//! (`CompactTile::cells`), so what a camera sees of a tile at the view's edge
+//! is a few runs of its indices. None of that is in the bytes: the grid is
+//! the decoder's (`CompactTile::cells_per_side`), and a tile written before
+//! it reads the same.
 //!
 //! All integers and floats are little-endian, none aligned.
 //!
@@ -190,7 +197,7 @@ pub struct DecodedModel {
     pub longitude: f64,
     pub altitude_meters: f32,
     pub replaced_buildings: Vec<ReplacedBuilding>,
-    /// An index of the model counts from here.
+    /// The model's first vertex of the tile's.
     pub first_vertex: usize,
     pub vertex_count: usize,
     pub first_index: usize,
@@ -204,13 +211,35 @@ pub struct DecodedModel {
     pub bounds_maximum: [f32; 3],
 }
 
+/// A cell of the grid over a decoded tile: the models whose boxes' middles
+/// lie in it, as one run of the tile's indices.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TileCell {
+    pub first_index: usize,
+    /// 0 for a cell with no model.
+    pub index_count: usize,
+    /// The box of the cell's models, in tile space: what a camera sees the
+    /// cell by. A model is never cut, so the box may reach past the cell's
+    /// square and past the tile's.
+    pub bounds_minimum: [f32; 3],
+    pub bounds_maximum: [f32; 3],
+}
+
 /// A tile of version 7, decoded into what a GPU draws.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CompactTile {
     pub zoom: u32,
     pub x: u32,
     pub y: u32,
+    /// In the order of the cells, and in the tile's own order inside a cell.
     pub models: Vec<DecodedModel>,
+    /// The cells a side of the grid over the tile (`cells_per_side`).
+    pub cells_per_side: u32,
+    /// The grid's cells, `cells_per_side` squared, along the Z-order curve
+    /// (`cell_order`): the cells one after another are the tile's indices one
+    /// after another, so cells next to each other on the curve draw as one
+    /// run, and the four cells of a quarter are four in a row.
+    pub cells: Vec<TileCell>,
     /// The box of every model, in tile space: what the vertices' positions
     /// are shares of.
     pub bounds_minimum: [f32; 3],
@@ -226,10 +255,14 @@ pub struct CompactTile {
     ///                  in 256ths of a window's cell
     ///     16  u8       the drawn window, 0 for none
     ///     17  u8 x 3   the drawn window's glass
+    ///     20  u16      the height of the model's top over the ground, whole
+    ///                  metres (`model_height`), 0 for one not known
+    ///     22  u16      zero
     /// ```
     pub vertices: Vec<u8>,
-    /// A model's indices count from its first vertex.
-    pub indices: Vec<u16>,
+    /// A triangle list counted from the tile's first vertex, so the tile
+    /// draws in one call.
+    pub indices: Vec<u32>,
     /// The vertices of the meshes the tile's models cast their own shadows
     /// by, `SHADOW_VERTEX_STRIDE` bytes each: the position as a vertex has
     /// it, u16 x 3 across the tile's box, and two bytes of zero. A model that
@@ -262,13 +295,14 @@ impl CompactTile {
     pub const SHADOW_VERTEX_STRIDE: usize = 8;
     pub const PACKED_INDEX_BYTE_COUNT: usize = 2;
     /// The bytes of a decoded vertex.
-    pub const VERTEX_STRIDE: usize = 20;
+    pub const VERTEX_STRIDE: usize = 24;
     pub const NORMAL_OFFSET: usize = 6;
     pub const COLOUR_OFFSET: usize = 8;
     pub const LIGHT_OFFSET: usize = 11;
     pub const WALL_OFFSET: usize = 12;
     pub const WINDOW_OFFSET: usize = 16;
     pub const GLASS_OFFSET: usize = 17;
+    pub const HEIGHT_OFFSET: usize = 20;
     /// The steps of a window's cell a wall's coordinate counts in.
     pub const WALL_STEPS: f32 = 256.0;
     pub const MOST_VERTICES: usize = 65_535;
@@ -276,17 +310,34 @@ impl CompactTile {
     pub const LIGHT_COUNT: u8 = 24;
     pub const UNLIT: u8 = 255;
 
-    /// The bits of a draw's instance index that are its record, in a draw of
-    /// one model: the bits above them say how tall the model is
-    /// (`draw_height`), which model-tile.wgsl shades its walls toward the
-    /// ground by. No vertex carries the height.
-    pub const DRAW_RECORD_BITS: u32 = 20;
+    /// The cells a side of the grid over a tile of `zoom`: more in a coarser
+    /// tile, which is more ground, so a cell is some 600 metres of the
+    /// equator from zoom 15 down and half that at 16. A power of two.
+    pub fn cells_per_side(zoom: u32) -> u32 {
+        match zoom {
+            0..=13 => 8,
+            14 => 4,
+            _ => 2,
+        }
+    }
 
-    /// The height of a model's top over the ground as its draw says it, in
-    /// whole metres from 1 to 4095: `top` is the z of the maximum of the
-    /// model's box, in tile space, of a model at `latitude` in a tile of
-    /// `zoom`. 0 is a height not known.
-    pub fn draw_height(top: f32, latitude: f64, zoom: u32) -> u32 {
+    /// The place on the Z-order curve of the cell in `column` and `row` of
+    /// the grid, both counted from the tile's corner at (0, 0) of tile
+    /// space: the bits of the two taken in turn, the column's lowest.
+    pub fn cell_order(column: u32, row: u32) -> usize {
+        let mut order = 0;
+        for bit in 0..16 {
+            order |= ((column >> bit) & 1) << (2 * bit) | ((row >> bit) & 1) << (2 * bit + 1);
+        }
+        order as usize
+    }
+
+    /// The height of a model's top over the ground as its vertices say it,
+    /// in whole metres from 1 to 4095, which model-tile.wgsl shades its walls
+    /// toward the ground by: `top` is the z of the maximum of the model's
+    /// box, in tile space, of a model at `latitude` in a tile of `zoom`. 0 is
+    /// a height not known.
+    pub fn model_height(top: f32, latitude: f64, zoom: u32) -> u32 {
         const EQUATOR_METERS: f64 = 40_075_016.686;
         let meters_per_unit = EQUATOR_METERS * latitude.to_radians().cos() / (f64::from(ModelTileContents::TILE_EXTENT) * 2f64.powi(zoom as i32));
         let meters = f64::from(top) * meters_per_unit;
@@ -310,9 +361,20 @@ impl CompactTile {
         for bytes in pieces {
             read.push(Piece::read(bytes)?);
         }
+        // The models in the order of their cells, each cell's as they came.
+        let cells_per_side = Self::cells_per_side(zoom);
+        let cell_of = |piece: &Piece| {
+            let along = |axis: usize| {
+                let middle = (f64::from(piece.minimum[axis]) + f64::from(piece.maximum[axis])) / 2.0;
+                ((middle / f64::from(ModelTileContents::TILE_EXTENT) * f64::from(cells_per_side)).floor().max(0.0) as u32).min(cells_per_side - 1)
+            };
+            Self::cell_order(along(0), along(1))
+        };
+        let mut read: Vec<(usize, Piece)> = read.into_iter().map(|piece| (cell_of(&piece), piece)).collect();
+        read.sort_by_key(|(cell, _)| *cell);
         let mut minimum = [f32::INFINITY; 3];
         let mut maximum = [f32::NEG_INFINITY; 3];
-        for piece in &read {
+        for (_, piece) in &read {
             for axis in 0..3 {
                 minimum[axis] = minimum[axis].min(piece.minimum[axis]);
                 maximum[axis] = maximum[axis].max(piece.maximum[axis]);
@@ -321,19 +383,40 @@ impl CompactTile {
         if read.is_empty() {
             (minimum, maximum) = ([0.0; 3], [0.0; 3]);
         }
-        let vertex_count = read.iter().map(|piece| piece.vertex_count).sum::<usize>();
-        let index_count = read.iter().map(|piece| piece.index_count).sum::<usize>();
+        let vertex_count = read.iter().map(|(_, piece)| piece.vertex_count).sum::<usize>();
+        let index_count = read.iter().map(|(_, piece)| piece.index_count).sum::<usize>();
+        if u32::try_from(vertex_count).is_err() {
+            return Err(malformed("the tile has more vertices than an index counts"));
+        }
         let mut vertices = vec![0; vertex_count * Self::VERTEX_STRIDE];
         let mut indices = Vec::with_capacity(index_count);
         let mut models = Vec::with_capacity(read.len());
         let mut shadow_vertices = Vec::new();
         let mut shadow_indices = Vec::new();
         let mut first_vertex = 0;
-        for piece in read {
+        let mut cells: Vec<TileCell> = Vec::with_capacity((cells_per_side * cells_per_side) as usize);
+        let nothing = |first_index| TileCell { first_index, index_count: 0, bounds_minimum: [0.0; 3], bounds_maximum: [0.0; 3] };
+        for (cell, piece) in read {
             let first_index = indices.len();
             let end = first_vertex + piece.vertex_count;
             piece.vertices(minimum, maximum, &mut vertices[first_vertex * Self::VERTEX_STRIDE..end * Self::VERTEX_STRIDE])?;
-            piece.indices(&mut indices)?;
+            let height = (Self::model_height(piece.maximum[2], piece.latitude, zoom) as u16).to_le_bytes();
+            for vertex in vertices[first_vertex * Self::VERTEX_STRIDE..end * Self::VERTEX_STRIDE].as_chunks_mut::<{ Self::VERTEX_STRIDE }>().0 {
+                vertex[Self::HEIGHT_OFFSET..Self::HEIGHT_OFFSET + 2].copy_from_slice(&height);
+            }
+            piece.indices(first_vertex as u32, &mut indices)?;
+            while cells.len() <= cell {
+                cells.push(nothing(first_index));
+            }
+            let own = &mut cells[cell];
+            if own.index_count == 0 {
+                (own.bounds_minimum, own.bounds_maximum) = (piece.minimum, piece.maximum);
+            }
+            for axis in 0..3 {
+                own.bounds_minimum[axis] = own.bounds_minimum[axis].min(piece.minimum[axis]);
+                own.bounds_maximum[axis] = own.bounds_maximum[axis].max(piece.maximum[axis]);
+            }
+            own.index_count += piece.index_count;
             let first_shadow_index = shadow_indices.len();
             match &piece.shadow {
                 None => {}
@@ -344,16 +427,14 @@ impl CompactTile {
                         shadow_vertices.extend_from_slice(&vertex[..6]);
                         shadow_vertices.extend_from_slice(&[0, 0]);
                     }
-                    shadow_indices.extend(indices[first_index..].iter().map(|index| first + u32::from(*index)));
+                    shadow_indices.extend(indices[first_index..].iter().map(|index| first + (*index - first_vertex as u32)));
                 }
                 Some(shadow) => {
                     let first = shadow_vertices.len() / Self::SHADOW_VERTEX_STRIDE;
                     shadow_vertices.resize((first + shadow.vertex_count) * Self::SHADOW_VERTEX_STRIDE, 0);
                     let out = shadow_vertices[first * Self::SHADOW_VERTEX_STRIDE..].as_chunks_mut::<{ Self::SHADOW_VERTEX_STRIDE }>().0;
                     positions(shadow.vertex_columns, shadow.vertex_count, piece.minimum, piece.maximum, minimum, maximum, out);
-                    let mut own = Vec::with_capacity(shadow.index_count);
-                    read_indices(piece.id, shadow.index_columns, shadow.index_count, shadow.vertex_count, &mut own)?;
-                    shadow_indices.extend(own.into_iter().map(|index| first as u32 + u32::from(index)));
+                    read_indices(piece.id, shadow.index_columns, shadow.index_count, shadow.vertex_count, first as u32, &mut shadow_indices)?;
                 }
             }
             models.push(DecodedModel {
@@ -373,7 +454,10 @@ impl CompactTile {
             });
             first_vertex = end;
         }
-        Ok(CompactTile { zoom, x, y, models, bounds_minimum: minimum, bounds_maximum: maximum, vertices, indices, shadow_vertices, shadow_indices })
+        while cells.len() < (cells_per_side * cells_per_side) as usize {
+            cells.push(nothing(indices.len()));
+        }
+        Ok(CompactTile { zoom, x, y, models, cells_per_side, cells, bounds_minimum: minimum, bounds_maximum: maximum, vertices, indices, shadow_vertices, shadow_indices })
     }
 
     /// A stored position into tile space, column-major
@@ -719,8 +803,9 @@ fn positions<const N: usize>(columns: &[u8], count: usize, minimum: [f32; 3], ma
     }
 }
 
-/// The indices out of their columns, counted from their mesh's first vertex, added to `out`.
-fn read_indices(id: &str, columns: &[u8], index_count: usize, vertex_count: usize, out: &mut Vec<u16>) -> Result<(), ModelTileFormatError> {
+/// The indices out of their columns, added to `out` counted from `first`
+/// before their mesh's first vertex.
+fn read_indices(id: &str, columns: &[u8], index_count: usize, vertex_count: usize, first: u32, out: &mut Vec<u32>) -> Result<(), ModelTileFormatError> {
     let (low, high) = columns.split_at(index_count);
     let mut next = 0usize;
     for (low, high) in low.iter().zip(high) {
@@ -728,7 +813,7 @@ fn read_indices(id: &str, columns: &[u8], index_count: usize, vertex_count: usiz
         if step > next || (step == 0 && next >= vertex_count) {
             return Err(malformed(format!("model {id}: an index names a vertex there is not")));
         }
-        out.push((next - step) as u16);
+        out.push(first + (next - step) as u32);
         next += usize::from(step == 0);
     }
     Ok(())
@@ -827,6 +912,7 @@ impl<'a> Piece<'a> {
             vertex[CompactTile::LIGHT_OFFSET] = light;
         }
         // A piece without the columns leaves the eight bytes as they came, zero.
+        // The four after them are the decoder's (`CompactTile::decode`).
         if self.windowed {
             for axis in 0..2 {
                 let (low, high) = (column(11 + axis * 2), column(12 + axis * 2));
@@ -847,9 +933,10 @@ impl<'a> Piece<'a> {
         Ok(())
     }
 
-    /// The indices, counted from the model's first vertex, added to `out`.
-    fn indices(&self, out: &mut Vec<u16>) -> Result<(), ModelTileFormatError> {
-        read_indices(self.id, self.index_columns, self.index_count, self.vertex_count, out)
+    /// The indices, added to `out` counted from the tile's first vertex:
+    /// `first` is the model's own first vertex of the tile's.
+    fn indices(&self, first: u32, out: &mut Vec<u32>) -> Result<(), ModelTileFormatError> {
+        read_indices(self.id, self.index_columns, self.index_count, self.vertex_count, first, out)
     }
 }
 

@@ -14,7 +14,7 @@
 //!
 //! `compact` is version 7 of the format, for models of plain colours: no
 //! textures, each model a piece of its own that a tile is put together from
-//! without touching its geometry. Both versions are read, told apart by
+//! without touching its geometry, decoded into one mesh for the tile. Both versions are read, told apart by
 //! `format_version`.
 
 pub mod astc;
@@ -27,7 +27,7 @@ mod vertex;
 pub mod writer;
 
 pub use byte_writer::ByteWriter;
-pub use compact::{CompactModel, CompactShadow, CompactTile, CompactVertex};
+pub use compact::{CompactModel, CompactShadow, CompactTile, CompactVertex, TileCell};
 pub use contents::{ModelTileContents, ReplacedBuilding};
 pub use element::ModelTileElement;
 pub use error::ModelTileFormatError;

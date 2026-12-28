@@ -85,7 +85,7 @@ fn a_model_with_an_empty_shadow_mesh_casts_by_the_mesh_it_is_drawn_by() {
     assert_eq!((statue.first_shadow_index, statue.shadow_index_count), (0, 9));
     assert_eq!(read.shadow_vertices.len(), 7 * CompactTile::SHADOW_VERTEX_STRIDE);
     for i in 0..9 {
-        let drawn = position(&read, statue.first_vertex + usize::from(read.indices[statue.first_index + i]));
+        let drawn = position(&read, read.indices[statue.first_index + i] as usize);
         assert_eq!(shadow_position(&read, read.shadow_indices[i] as usize), drawn);
     }
 }
@@ -134,7 +134,7 @@ fn a_tile_comes_back_as_it_was_written() {
     for (m, at) in [0.0, 100.0].into_iter().enumerate() {
         let source = model("", at);
         for (i, index) in source.indices.iter().enumerate() {
-            let vertex = read.models[m].first_vertex + usize::from(read.indices[read.models[m].first_index + i]);
+            let vertex = read.indices[read.models[m].first_index + i] as usize;
             let given = source.vertices[*index as usize];
             for (a, b) in position(&read, vertex).into_iter().zip(given.position) {
                 assert!((a - b).abs() < 0.002, "{a} and {b}");
@@ -144,8 +144,43 @@ fn a_tile_comes_back_as_it_was_written() {
             let shaded = source.colours[usize::from(given.colour)].map(|c| (f32::from(c) * f32::from(given.shade) / 255.0).round() as u8);
             assert_eq!(&stored[8..11], &shaded);
             assert_eq!(stored[11], given.light);
+            // How tall its model is, and nothing after it.
+            let height = CompactTile::model_height(20.0, 55.75, 14) as u16;
+            assert_eq!(&stored[CompactTile::HEIGHT_OFFSET..], &[height.to_le_bytes(), [0, 0]].concat());
         }
     }
+}
+
+/// A model of one triangle whose box's middle is at `x` and `y`.
+fn model_at(id: &str, x: f32, y: f32) -> CompactModel {
+    let vertex = |dx: f32, dy: f32| CompactVertex { position: [x + dx, y + dy, 10.0], normal: [0.0, 0.0, 1.0], colour: 0, shade: 255, light: 255, wall: [0, 0], window: 0, glass: [0; 3] };
+    CompactModel { vertices: vec![vertex(-5.0, -5.0), vertex(5.0, -5.0), vertex(5.0, 5.0)], indices: vec![0, 1, 2], colours: vec![[1, 2, 3]], ..model(id, 0.0) }
+}
+
+#[test]
+fn the_models_come_out_in_the_order_of_their_cells() {
+    // A tile of zoom 14 has four cells a side, 1024 of tile space each. The
+    // models are given against the curve, and one lies past the tile's edge.
+    let given = [model_at("east", 3000.0, 100.0), model_at("south", 100.0, 1100.0), model_at("first", 100.0, 100.0), model_at("beside", 1100.0, 100.0), model_at("out", 5000.0, -50.0), model_at("second", 200.0, 200.0)];
+    let read = CompactTile::decode(&tile(&given)).unwrap();
+    assert_eq!((read.cells_per_side, read.cells.len()), (4, 16));
+    assert_eq!(read.models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["first", "second", "beside", "south", "east", "out"]);
+    // The curve: the column's bit first, then the row's.
+    assert_eq!([(0, 0), (1, 0), (0, 1), (1, 1), (2, 0), (3, 0), (3, 3)].map(|(column, row)| CompactTile::cell_order(column, row)), [0, 1, 2, 3, 4, 5, 15]);
+    // The cells' runs follow one another over every index, an empty cell's of none.
+    let mut next = 0;
+    for cell in &read.cells {
+        assert_eq!(cell.first_index, next);
+        next += cell.index_count;
+    }
+    assert_eq!(next, read.indices.len());
+    assert_eq!(read.cells.iter().map(|cell| cell.index_count).collect::<Vec<_>>(), [6, 3, 3, 0, 3, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    // A cell's box is its models', past the tile's edge too.
+    assert_eq!((read.cells[0].bounds_minimum, read.cells[0].bounds_maximum), ([95.0, 95.0, 10.0], [205.0, 205.0, 10.0]));
+    assert_eq!((read.cells[5].bounds_minimum, read.cells[5].bounds_maximum), ([4995.0, -55.0, 10.0], [5005.0, -45.0, 10.0]));
+    // The indices count from the tile's first vertex.
+    assert_eq!(read.indices, (0..18).collect::<Vec<u32>>());
+    assert_eq!([13, 14, 15, 16, 20].map(CompactTile::cells_per_side), [8, 4, 2, 2, 2]);
 }
 
 #[test]
@@ -194,6 +229,9 @@ fn what_no_tile_can_hold_is_refused_when_written() {
     assert!(large(65_538).piece().unwrap_err().to_string().contains("65538 vertices, and 65535 is the most"));
     let whole = assemble(14, 0, 0, [large(65_535).piece().unwrap().as_slice()]);
     assert_eq!(CompactTile::decode(&whole).unwrap().indices.last(), Some(&65_534));
+    // Two such models in a tile: the second's indices count on past 65535.
+    let two = assemble(14, 0, 0, [large(65_535).piece().unwrap().as_slice(), large(65_535).piece().unwrap().as_slice()]);
+    assert_eq!(CompactTile::decode(&two).unwrap().indices.last(), Some(&131_069));
 }
 
 #[test]
@@ -218,16 +256,15 @@ fn a_wall_with_drawn_windows_comes_back_and_a_piece_without_them_is_as_before() 
     let windows = |vertex: usize| {
         let at = vertex * CompactTile::VERTEX_STRIDE;
         let short = |offset: usize| u16::from_le_bytes([read.vertices[at + offset], read.vertices[at + offset + 1]]);
-        let glass = <[u8; 3]>::try_from(&read.vertices[at + CompactTile::GLASS_OFFSET..at + CompactTile::VERTEX_STRIDE]).unwrap();
+        let glass = <[u8; 3]>::try_from(&read.vertices[at + CompactTile::GLASS_OFFSET..at + CompactTile::GLASS_OFFSET + 3]).unwrap();
         (read.vertices[at + CompactTile::LIGHT_OFFSET], [short(CompactTile::WALL_OFFSET), short(CompactTile::WALL_OFFSET + 2)], read.vertices[at + CompactTile::WINDOW_OFFSET], glass)
     };
     assert!((0..7).all(|vertex| windows(vertex) == (windows(vertex).0, [0, 0], 0, [0; 3])));
-    let first = read.models[1].first_vertex;
-    let corners: Vec<_> = read.indices[9..15].iter().map(|index| windows(first + usize::from(*index))).collect();
+    let corners: Vec<_> = read.indices[9..15].iter().map(|index| windows(*index as usize)).collect();
     let corner = |bay, storey| (2, [bay, storey], window, glass);
     assert_eq!(corners, [corner(64, 0), corner(1344, 0), corner(1344, 768), corner(64, 0), corner(1344, 768), corner(64, 768)]);
     // The other face of the model has none.
-    assert!(read.indices[15..18].iter().all(|index| windows(first + usize::from(*index)) == (3, [0, 0], 0, [0; 3])));
+    assert!(read.indices[15..18].iter().all(|index| windows(*index as usize) == (3, [0, 0], 0, [0; 3])));
 
     // The window's byte: half a bay wide, six tenths of a storey tall, arched.
     assert_eq!(window, 8 | 4 << 4 | 1 << 7);
@@ -244,14 +281,14 @@ fn no_bytes_make_it_read_past_them() {
     let mut longer = bytes.clone();
     longer.push(0);
     assert!(CompactTile::decode(&longer).is_err());
-    // Any byte changed is another tile or an error, and an index never names a vertex past its model's.
+    // Any byte changed is another tile or an error, and an index never names a vertex outside its model's.
     for at in 0..bytes.len() {
         for value in [0, 1, 127, 128, 255] {
             let mut changed = bytes.clone();
             changed[at] = value;
             if let Ok(tile) = CompactTile::decode(&changed) {
                 for m in &tile.models {
-                    assert!(tile.indices[m.first_index..m.first_index + m.index_count].iter().all(|i| usize::from(*i) < m.vertex_count));
+                    assert!(tile.indices[m.first_index..m.first_index + m.index_count].iter().all(|i| (m.first_vertex..m.first_vertex + m.vertex_count).contains(&(*i as usize))));
                 }
             }
         }
