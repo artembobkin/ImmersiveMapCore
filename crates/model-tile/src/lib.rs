@@ -16,8 +16,12 @@
 //! textures, each model a piece of its own that a tile is put together from
 //! without touching its geometry, decoded into one mesh for the tile. Both versions are read, told apart by
 //! `format_version`.
+//!
+//! `building_tile` is the models of a place carried in the building tile of
+//! the place, one tile for both.
 
 pub mod astc;
+pub mod building_tile;
 mod byte_writer;
 pub mod compact;
 pub mod contents;

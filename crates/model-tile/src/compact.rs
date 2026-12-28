@@ -211,8 +211,8 @@ pub struct DecodedModel {
     pub bounds_maximum: [f32; 3],
 }
 
-/// A cell of the grid over a decoded tile: the models whose boxes' middles
-/// lie in it, as one run of the tile's indices.
+/// A cell of the grid over a decoded tile: the models whose origins lie in
+/// it, as one run of the tile's indices.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TileCell {
     pub first_index: usize,
@@ -238,7 +238,11 @@ pub struct CompactTile {
     /// The grid's cells, `cells_per_side` squared, along the Z-order curve
     /// (`cell_order`): the cells one after another are the tile's indices one
     /// after another, so cells next to each other on the curve draw as one
-    /// run, and the four cells of a quarter are four in a row.
+    /// run, and the cells of a quarter are a run of their own. A model lies
+    /// in the cell of its origin, as it lies in the tile of its origin, so
+    /// the cells over the ground of a finer tile hold that tile's models and
+    /// no others: a tile gives a finer one its ground by leaving those cells
+    /// out. From zoom 15 down a cell is the ground of a tile of zoom 16.
     pub cells: Vec<TileCell>,
     /// The box of every model, in tile space: what the vertices' positions
     /// are shares of.
@@ -323,7 +327,20 @@ impl CompactTile {
 
     /// The place on the Z-order curve of the cell in `column` and `row` of
     /// the grid, both counted from the tile's corner at (0, 0) of tile
-    /// space: the bits of the two taken in turn, the column's lowest.
+    /// space, its south-west: the bits of the two taken in turn, the
+    /// column's lowest.
+    /// The cell of the grid of the tile `zoom`/`x`/`y` a model with its
+    /// origin at `latitude` and `longitude` lies in, as its place on the
+    /// curve. An origin outside the tile is in the cell nearest to it.
+    pub fn cell_of_origin(latitude: f64, longitude: f64, zoom: u32, x: u32, y: u32) -> usize {
+        let cells = Self::cells_per_side(zoom);
+        let tiles = 2f64.powi(zoom as i32);
+        let east = (longitude + 180.0) / 360.0 * tiles - f64::from(x);
+        let south = (1.0 - latitude.to_radians().tan().asinh() / std::f64::consts::PI) / 2.0 * tiles - f64::from(y);
+        let place = |share: f64| ((share * f64::from(cells)).floor().max(0.0) as u32).min(cells - 1);
+        Self::cell_order(place(east), place(1.0 - south))
+    }
+
     pub fn cell_order(column: u32, row: u32) -> usize {
         let mut order = 0;
         for bit in 0..16 {
@@ -363,13 +380,7 @@ impl CompactTile {
         }
         // The models in the order of their cells, each cell's as they came.
         let cells_per_side = Self::cells_per_side(zoom);
-        let cell_of = |piece: &Piece| {
-            let along = |axis: usize| {
-                let middle = (f64::from(piece.minimum[axis]) + f64::from(piece.maximum[axis])) / 2.0;
-                ((middle / f64::from(ModelTileContents::TILE_EXTENT) * f64::from(cells_per_side)).floor().max(0.0) as u32).min(cells_per_side - 1)
-            };
-            Self::cell_order(along(0), along(1))
-        };
+        let cell_of = |piece: &Piece| Self::cell_of_origin(piece.latitude, piece.longitude, zoom, x, y);
         let mut read: Vec<(usize, Piece)> = read.into_iter().map(|piece| (cell_of(&piece), piece)).collect();
         read.sort_by_key(|(cell, _)| *cell);
         let mut minimum = [f32::INFINITY; 3];

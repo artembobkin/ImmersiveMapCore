@@ -1,0 +1,141 @@
+// Copyright (c) 2025-2026 Artem Bobkin.
+// SPDX-License-Identifier: MIT
+
+//! The models of a place inside the building tile of the place: one tile and
+//! one request for the buildings and the models that stand in for them.
+//!
+//! A building tile is a Mapbox Vector Tile, a protobuf message of repeated
+//! layers. The models ride in it as one more field of that message,
+//! `MODELS_FIELD`, of the numbers the vector tile's specification leaves to
+//! extensions (16 to 8191): its bytes are a model tile of version 7 whole,
+//! header and pieces (`crate::compact`), of the same zoom, x and y. A reader
+//! of vector tiles that knows nothing of the field passes over it, and a
+//! tile with no models is the building tile as it was, byte for byte.
+//!
+//! So a tile is put together by copying bytes (`with_models`), and an engine
+//! reads the buildings out of the whole tile and the models out of the field
+//! (`models_of`). A building that names a model the same tile carries is not
+//! drawn as a box: its model is there to draw. One that names a model the
+//! tile does not carry, a zoom the model has no piece for, is a box like any
+//! other.
+
+use crate::ModelTileFormatError;
+use crate::error::malformed;
+
+/// The field of the vector tile's message the models are in, length-delimited.
+pub const MODELS_FIELD: u32 = 16;
+
+const VARINT: u8 = 0;
+const FIXED64: u8 = 1;
+const LENGTH_DELIMITED: u8 = 2;
+const FIXED32: u8 = 5;
+
+/// The building tile `buildings` with `models`, a model tile of version 7,
+/// in it. Empty `models` add nothing, and empty `buildings` give a tile of
+/// models alone. A field of models already there is left out.
+pub fn with_models(buildings: &[u8], models: &[u8]) -> Result<Vec<u8>, ModelTileFormatError> {
+    let mut out = Vec::with_capacity(buildings.len() + models.len() + 8);
+    for field in (Fields { data: buildings }) {
+        let field = field?;
+        if field.number != MODELS_FIELD {
+            out.extend_from_slice(field.whole);
+        }
+    }
+    if !models.is_empty() {
+        write_varint(&mut out, u64::from(MODELS_FIELD) << 3 | u64::from(LENGTH_DELIMITED));
+        write_varint(&mut out, models.len() as u64);
+        out.extend_from_slice(models);
+    }
+    Ok(out)
+}
+
+/// The model tile a building tile carries, `None` for a tile with none. The
+/// last one, if the tile has the field more than once, as protobuf reads a
+/// field said twice.
+pub fn models_of(tile: &[u8]) -> Result<Option<&[u8]>, ModelTileFormatError> {
+    let mut models = None;
+    for field in (Fields { data: tile }) {
+        let field = field?;
+        if field.number == MODELS_FIELD {
+            if field.wire_type != LENGTH_DELIMITED {
+                return Err(malformed("the building tile's models are not bytes"));
+            }
+            models = Some(field.payload).filter(|bytes| !bytes.is_empty());
+        }
+    }
+    Ok(models)
+}
+
+/// A field of the tile's message: all of its bytes, and what it holds after
+/// its key and its length.
+struct Field<'a> {
+    number: u32,
+    wire_type: u8,
+    whole: &'a [u8],
+    payload: &'a [u8],
+}
+
+/// The fields of a message one after another, each checked to be there.
+struct Fields<'a> {
+    data: &'a [u8],
+}
+
+impl<'a> Iterator for Fields<'a> {
+    type Item = Result<Field<'a>, ModelTileFormatError>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.data.is_empty() {
+            return None;
+        }
+        let field = self.field();
+        if field.is_err() {
+            self.data = &[];
+        }
+        Some(field)
+    }
+}
+
+impl<'a> Fields<'a> {
+    fn field(&mut self) -> Result<Field<'a>, ModelTileFormatError> {
+        let start = self.data;
+        let mut rest = self.data;
+        let key = read_varint(&mut rest)?;
+        let wire_type = (key & 7) as u8;
+        let number = u32::try_from(key >> 3).map_err(|_| malformed("the building tile has a field of no number"))?;
+        let length = match wire_type {
+            VARINT => {
+                let mut after = rest;
+                read_varint(&mut after)?;
+                rest.len() - after.len()
+            }
+            FIXED64 => 8,
+            FIXED32 => 4,
+            LENGTH_DELIMITED => usize::try_from(read_varint(&mut rest)?).map_err(|_| ModelTileFormatError::Truncated)?,
+            _ => return Err(malformed("the building tile has a field of an unknown wire type")),
+        };
+        let (payload, after) = rest.split_at_checked(length).ok_or(ModelTileFormatError::Truncated)?;
+        self.data = after;
+        Ok(Field { number, wire_type, whole: &start[..start.len() - after.len()], payload })
+    }
+}
+
+fn read_varint(data: &mut &[u8]) -> Result<u64, ModelTileFormatError> {
+    let mut value = 0u64;
+    for shift in (0..64).step_by(7) {
+        let (byte, rest) = data.split_first().ok_or(ModelTileFormatError::Truncated)?;
+        *data = rest;
+        value |= u64::from(byte & 0x7F) << shift;
+        if byte & 0x80 == 0 {
+            return Ok(value);
+        }
+    }
+    Err(malformed("the building tile has a number longer than ten bytes"))
+}
+
+fn write_varint(out: &mut Vec<u8>, mut value: u64) {
+    while value >= 0x80 {
+        out.push(value as u8 | 0x80);
+        value >>= 7;
+    }
+    out.push(value as u8);
+}

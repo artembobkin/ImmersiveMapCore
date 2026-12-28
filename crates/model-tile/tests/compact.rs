@@ -151,20 +151,28 @@ fn a_tile_comes_back_as_it_was_written() {
     }
 }
 
-/// A model of one triangle whose box's middle is at `x` and `y`.
-fn model_at(id: &str, x: f32, y: f32) -> CompactModel {
+/// A model of one triangle about `x` and `y` of tile space, its origin in
+/// the middle of the cell in `column` and `row` of the grid of the tile
+/// 14/9904/5121, four cells a side, counted from the tile's south-west.
+fn model_at(id: &str, column: f64, row: f64, x: f32, y: f32) -> CompactModel {
     let vertex = |dx: f32, dy: f32| CompactVertex { position: [x + dx, y + dy, 10.0], normal: [0.0, 0.0, 1.0], colour: 0, shade: 255, light: 255, wall: [0, 0], window: 0, glass: [0; 3] };
-    CompactModel { vertices: vec![vertex(-5.0, -5.0), vertex(5.0, -5.0), vertex(5.0, 5.0)], indices: vec![0, 1, 2], colours: vec![[1, 2, 3]], ..model(id, 0.0) }
+    let tiles = 16384.0;
+    let longitude = (9904.0 + (column + 0.5) / 4.0) / tiles * 360.0 - 180.0;
+    let south = 5121.0 + 1.0 - (row + 0.5) / 4.0;
+    let latitude = (std::f64::consts::PI * (1.0 - 2.0 * south / tiles)).sinh().atan().to_degrees();
+    CompactModel { latitude, longitude, vertices: vec![vertex(-5.0, -5.0), vertex(5.0, -5.0), vertex(5.0, 5.0)], indices: vec![0, 1, 2], colours: vec![[1, 2, 3]], ..model(id, 0.0) }
 }
 
 #[test]
 fn the_models_come_out_in_the_order_of_their_cells() {
-    // A tile of zoom 14 has four cells a side, 1024 of tile space each. The
-    // models are given against the curve, and one lies past the tile's edge.
-    let given = [model_at("east", 3000.0, 100.0), model_at("south", 100.0, 1100.0), model_at("first", 100.0, 100.0), model_at("beside", 1100.0, 100.0), model_at("out", 5000.0, -50.0), model_at("second", 200.0, 200.0)];
+    // A tile of zoom 14 has four cells a side. The models are given against
+    // the curve. A model lies in the cell of its origin wherever its mesh is:
+    // one's origin is past the tile's edge, in the cell nearest to it, and
+    // its mesh past the edge too.
+    let given = [model_at("east", 2.0, 0.0, 3000.0, 100.0), model_at("north", 0.0, 1.0, 100.0, 1100.0), model_at("first", 0.0, 0.0, 100.0, 100.0), model_at("beside", 1.0, 0.0, 1100.0, 100.0), model_at("out", 5.0, -1.0, 5000.0, -50.0), model_at("second", 0.0, 0.0, 200.0, 200.0)];
     let read = CompactTile::decode(&tile(&given)).unwrap();
     assert_eq!((read.cells_per_side, read.cells.len()), (4, 16));
-    assert_eq!(read.models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["first", "second", "beside", "south", "east", "out"]);
+    assert_eq!(read.models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["first", "second", "beside", "north", "east", "out"]);
     // The curve: the column's bit first, then the row's.
     assert_eq!([(0, 0), (1, 0), (0, 1), (1, 1), (2, 0), (3, 0), (3, 3)].map(|(column, row)| CompactTile::cell_order(column, row)), [0, 1, 2, 3, 4, 5, 15]);
     // The cells' runs follow one another over every index, an empty cell's of none.
@@ -175,6 +183,7 @@ fn the_models_come_out_in_the_order_of_their_cells() {
     }
     assert_eq!(next, read.indices.len());
     assert_eq!(read.cells.iter().map(|cell| cell.index_count).collect::<Vec<_>>(), [6, 3, 3, 0, 3, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    assert_eq!(CompactTile::cell_of_origin(given[1].latitude, given[1].longitude, 14, 9904, 5121), 2);
     // A cell's box is its models', past the tile's edge too.
     assert_eq!((read.cells[0].bounds_minimum, read.cells[0].bounds_maximum), ([95.0, 95.0, 10.0], [205.0, 205.0, 10.0]));
     assert_eq!((read.cells[5].bounds_minimum, read.cells[5].bounds_maximum), ([4995.0, -55.0, 10.0], [5005.0, -45.0, 10.0]));
@@ -296,4 +305,36 @@ fn no_bytes_make_it_read_past_them() {
     let mut old = bytes;
     old[4] = 6;
     assert_eq!(CompactTile::decode(&old).unwrap_err(), ModelTileFormatError::UnsupportedVersion(6));
+}
+
+#[test]
+fn a_building_tile_carries_its_models() {
+    use model_tile::building_tile::{MODELS_FIELD, models_of, with_models};
+    // A vector tile of one layer, the field 3, and a field no reader knows.
+    let buildings = [0x1A, 0x03, b'a', b'b', b'c', 0x28, 0xAC, 0x02];
+    let models = tile(&[model("west", 0.0)]);
+    assert_eq!(MODELS_FIELD, 16);
+    assert_eq!(models_of(&buildings).unwrap(), None);
+    assert_eq!(with_models(&buildings, &[]).unwrap(), buildings, "a tile with no models is as it was");
+
+    let whole = with_models(&buildings, &models).unwrap();
+    assert_eq!(&whole[..buildings.len()], &buildings, "the buildings are copied");
+    assert_eq!(&whole[buildings.len()..buildings.len() + 2], &[0x82, 0x01], "the field 16 of bytes");
+    assert_eq!(models_of(&whole).unwrap(), Some(models.as_slice()));
+    assert_eq!(CompactTile::decode(models_of(&whole).unwrap().unwrap()).unwrap().models[0].id, "west");
+
+    // Other models take the place of the ones there, and none take them out.
+    let other = tile(&[model("east", 100.0)]);
+    assert_eq!(models_of(&with_models(&whole, &other).unwrap()).unwrap(), Some(other.as_slice()));
+    assert_eq!(with_models(&whole, &[]).unwrap(), buildings);
+    // Models alone are a tile too.
+    assert_eq!(models_of(&with_models(&[], &models).unwrap()).unwrap(), Some(models.as_slice()));
+
+    // No bytes make it read past them.
+    for length in 0..whole.len() {
+        let cut = models_of(&whole[..length]);
+        assert!(cut.is_err() || cut == Ok(None), "cut to {length}");
+    }
+    assert!(models_of(&[0x83, 0x01]).is_err(), "a group is no field of a vector tile");
+    assert!(models_of(&[0x80, 0x01, 0x05]).is_err(), "the models are bytes, not a number");
 }

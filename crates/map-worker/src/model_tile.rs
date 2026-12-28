@@ -335,7 +335,10 @@ mod tests {
         assert_eq!((prepared.vertices.len(), prepared.indices.as_slice()), (6 * CompactTile::VERTEX_STRIDE, [0, 1, 2, 3, 4, 5].as_slice()));
         assert_eq!((prepared.shadow_vertices.len(), prepared.shadow_indices.as_slice()), (3 * CompactTile::SHADOW_VERTEX_STRIDE, [0, 1, 2].as_slice()));
         let meta = &prepared.meta;
-        assert!(meta.starts_with(r#"{"zoom":14,"x":9904,"y":5121,"vertexCount":6,"indexCount":6,"shadowVertexCount":3,"shadowIndexCount":3,"boundsMinimum":[10,20,5],"boundsMaximum":[110,220,5],"positionMatrix":[100,0,0,0,0,200,0,0,0,0,0,0,10,20,5,1],"cellsPerSide":4,"cells":[{"firstIndex":0,"indexCount":6,"boundsMinimum":[10,20,5],"boundsMaximum":[110,220,5]},{"firstIndex":6,"indexCount":0,"boundsMinimum":[0,0,0],"boundsMaximum":[0,0,0]},"#), "{meta}");
+        assert!(meta.starts_with(r#"{"zoom":14,"x":9904,"y":5121,"vertexCount":6,"indexCount":6,"shadowVertexCount":3,"shadowIndexCount":3,"boundsMinimum":[10,20,5],"boundsMaximum":[110,220,5],"positionMatrix":[100,0,0,0,0,200,0,0,0,0,0,0,10,20,5,1],"cellsPerSide":4,"cells":[{"firstIndex":0,"indexCount":0,"boundsMinimum":[0,0,0],"boundsMaximum":[0,0,0]},"#), "{meta}");
+        // The models' origin is in the first column of the tile and the row above its middle, the ninth cell of the curve.
+        assert_eq!(meta.matches(r#""indexCount":0,"boundsMinimum":[0,0,0]"#).count(), 15, "{meta}");
+        assert!(meta.contains(r#"{"firstIndex":0,"indexCount":6,"boundsMinimum":[10,20,5],"boundsMaximum":[110,220,5]},{"firstIndex":6,"indexCount":0,"#), "{meta}");
         assert!(meta.contains(r#""models":[{"id":"a","firstVertex":0,"firstIndex":0,"indexCount":3,"firstShadowIndex":0,"shadowIndexCount":0,"#), "{meta}");
         assert!(meta.contains(r#"{"id":"b","firstVertex":3,"firstIndex":3,"indexCount":3,"firstShadowIndex":0,"shadowIndexCount":3,"boundsMinimum":[10,20,5],"boundsMaximum":[110,220,5],"latitude":55.7602,"longitude":37.6186,"altitudeMeters":1.5}"#), "{meta}");
         assert_eq!(prepare_compact(&bytes, 14, 9904, 5122).err().unwrap().to_string(), "the tile says it is 14/9904/5121");
