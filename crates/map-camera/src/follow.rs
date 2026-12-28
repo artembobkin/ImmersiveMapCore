@@ -7,11 +7,13 @@
 
 use std::f64::consts::PI;
 
-use map_geo::projection::{clamp_normalized_world_y, latitude_from_normalized_world_y, wrap_normalized_world_x};
+use map_geo::projection::{clamp_normalized_world_y, wrap_normalized_world_x};
 
 use crate::flight::normalized_bearing;
+use crate::presentation::{Presentation, SurfaceMode};
+use crate::render_camera::RenderCamera;
 use crate::settings::CameraSettings;
-use crate::surface_scale::{proximity_distance_factor, surface_scale};
+use crate::surface_scale::eye_distance_in_render_units;
 
 /// The longest step a follow or an inertia takes at once, seconds: a frame after a stall does not jump.
 pub const MAXIMUM_DELTA_TIME: f64 = 0.05;
@@ -124,17 +126,14 @@ pub fn constrained_pitch(pitch: f64, settings: &CameraSettings, zoom: f64) -> f6
 
 /// What a zoom about a point of the screen is compensated from.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct ZoomAnchorInput {
+pub struct ZoomAnchorInput<'a> {
     /// The point the zoom is about, in points from the viewport's top left.
     pub anchor_point: [f64; 2],
     pub viewport_size: [f64; 2],
-    pub center_world_mercator: [f64; 2],
-    pub zoom_before: f64,
-    pub zoom_after: f64,
-    pub bearing: f64,
-    pub transition_before: f64,
-    pub transition_after: f64,
-    pub globe_radius_scale: f64,
+    /// The view before the zoom, and after it with its centre still the old
+    /// one. A zoom can also constrain the pitch and the bearing.
+    pub before: &'a Presentation,
+    pub after: &'a Presentation,
     /// How much of the compensation is applied, 1 for all of it.
     pub anchor_factor: f64,
     /// Where the point the camera looks at is drawn from the middle of
@@ -143,35 +142,56 @@ pub struct ZoomAnchorInput {
     pub center_offset: [f64; 2],
 }
 
-fn normalized_world_units_per_point(zoom: f64, transition: f64, latitude: f64, viewport_height: f64, globe_radius_scale: f64) -> f64 {
-    let camera_distance = crate::surface_scale::eye_distance_in_render_units(zoom);
-    let render_map_size = 2.0 * PI * globe_radius_scale * 2f64.powf(zoom.floor());
-    (2.0 * camera_distance * proximity_distance_factor(latitude, transition, zoom) * (PI / 8.0).tan()) / (viewport_height * render_map_size * surface_scale(latitude, transition))
+/// Where the ray through a point of the screen, `x` right and `y` up from
+/// the point the camera looks at, meets the plane: from that point, in
+/// normalized Mercator, x east and y south. `None` at the horizon and above it.
+fn ground_offset(view: &Presentation, viewport_height: f64, x: f64, y: f64) -> Option<[f64; 2]> {
+    let state = &view.camera_state;
+    // In the camera's own axes the eye is at (0, -d sin(pitch), d cos(pitch)).
+    let (sin_pitch, cos_pitch) = (state.pitch.sin(), state.pitch.cos());
+    let ray_scale = 2.0 * (RenderCamera::VERTICAL_FOV_RADIANS / 2.0).tan() / viewport_height;
+    let denominator = cos_pitch - y * ray_scale * sin_pitch;
+    if !(denominator > 1e-6) {
+        return None;
+    }
+    let scale = eye_distance_in_render_units(state.zoom) * ray_scale / (view.flat.render_map_size * denominator);
+    if !scale.is_finite() {
+        return None;
+    }
+    let (right, forward) = (x * cos_pitch * scale, y * scale);
+    // Turned by the bearing, and north flipped to Mercator's south.
+    let (sin, cos) = (state.bearing.sin(), state.bearing.cos());
+    Some([right * cos - forward * sin, -right * sin - forward * cos])
 }
 
-/// The centre that keeps the world point under the anchor under it after a zoom.
-pub fn zoom_anchor_center(input: &ZoomAnchorInput) -> [f64; 2] {
+/// The centre that keeps the world point under the anchor under it after a
+/// zoom. On the plane the anchor's ray meets the ground exactly, under any
+/// pitch. On the globe and through its morph `globe_center` finds the centre
+/// by the projection the engine draws with, `None` for an anchor off the
+/// globe. An anchor off the map leaves the centre where it is.
+pub fn zoom_anchor_center(input: &ZoomAnchorInput<'_>, globe_center: impl FnOnce() -> Option<[f64; 2]>) -> [f64; 2] {
     let [width, height] = input.viewport_size;
-    let center = input.center_world_mercator;
-    if !(width > 0.0) || !(height > 0.0) || !(input.anchor_factor > 0.0) || input.zoom_before == input.zoom_after {
+    let (before, after) = (input.before, input.after);
+    let center = before.camera_state.center_world_mercator;
+    if !(width > 0.0) || !(height > 0.0) || !(input.anchor_factor > 0.0) || before.camera_state.zoom == after.camera_state.zoom {
         return center;
     }
     // From the point the camera looks at, the middle moved by the padding, y up.
-    let anchor_x = input.anchor_point[0] - width * 0.5 - input.center_offset[0];
-    let anchor_y = height * 0.5 + input.center_offset[1] - input.anchor_point[1];
-    if anchor_x == 0.0 && anchor_y == 0.0 {
+    let x = input.anchor_point[0] - width * 0.5 - input.center_offset[0];
+    let y = height * 0.5 + input.center_offset[1] - input.anchor_point[1];
+    if !x.is_finite() || !y.is_finite() || (x == 0.0 && y == 0.0) {
         return center;
     }
-    let (sin_bearing, cos_bearing) = (input.bearing.sin(), input.bearing.cos());
-    let world_x = anchor_x * cos_bearing - anchor_y * sin_bearing;
-    let world_y = anchor_x * sin_bearing + anchor_y * cos_bearing;
-    let latitude = latitude_from_normalized_world_y(center[1]);
-    let delta = normalized_world_units_per_point(input.zoom_before, input.transition_before, latitude, height, input.globe_radius_scale) - normalized_world_units_per_point(input.zoom_after, input.transition_after, latitude, height, input.globe_radius_scale);
-    if !delta.is_finite() || delta == 0.0 {
-        return center;
-    }
-    let shift = delta * input.anchor_factor;
-    [wrap_normalized_world_x(center[0] + world_x * shift), clamp_normalized_world_y(center[1] - world_y * shift)]
+    let shift = if before.surface_mode == SurfaceMode::Flat && after.surface_mode == SurfaceMode::Flat {
+        let (Some(from), Some(to)) = (ground_offset(before, height, x, y), ground_offset(after, height, x, y)) else { return center };
+        [from[0] - to[0], from[1] - to[1]]
+    } else {
+        let Some(target) = globe_center() else { return center };
+        // The short way across the antimeridian.
+        let dx = target[0] - center[0];
+        [dx - dx.round(), target[1] - center[1]]
+    };
+    [wrap_normalized_world_x(center[0] + shift[0] * input.anchor_factor), clamp_normalized_world_y(center[1] + shift[1] * input.anchor_factor)]
 }
 
 fn speed(velocity: [f64; 2]) -> f64 {
@@ -205,6 +225,9 @@ pub fn pan_inertia_decayed_velocity(velocity: [f64; 2], delta_time: f64, half_li
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::presentation::PresentationSettings;
+    use crate::render_camera::CameraFrame;
+    use crate::state::CameraState;
 
     #[test]
     fn a_follow_covers_half_the_way_in_a_half_life() {
@@ -227,21 +250,62 @@ mod tests {
         assert_eq!(globe_maximum_absolute_bearing(2.0, 0.2, 0.0, Some(1.0)), 1.0);
     }
 
+    /// A view of the plane, or of the globe under zoom 5.
+    fn view(center: [f64; 2], zoom: f64, bearing: f64, pitch: f64) -> Presentation {
+        let settings = PresentationSettings { automatic_transition_start_zoom: 5.0, automatic_transition_span: 1.0, globe_radius_scale: 0.14, is_globe_enabled: true, air_handover_start: 0.3, air_handover_end: 0.8 };
+        Presentation::resolve(&CameraState::new(center, zoom, bearing, pitch), &settings, None)
+    }
+
+    fn no_globe() -> Option<[f64; 2]> {
+        panic!("the plane needs no search")
+    }
+
     #[test]
     fn a_zoom_about_a_point_keeps_the_point_and_one_about_the_centre_keeps_the_centre() {
-        let input = ZoomAnchorInput { anchor_point: [900.0, 300.0], viewport_size: [1200.0, 800.0], center_world_mercator: [0.5, 0.4], zoom_before: 12.0, zoom_after: 12.5, bearing: 0.0, transition_before: 1.0, transition_after: 1.0, globe_radius_scale: 0.14, anchor_factor: 1.0, center_offset: [0.0, 0.0] };
-        let moved = zoom_anchor_center(&input);
+        let (before, after) = (view([0.5, 0.4], 12.0, 0.0, 0.0), view([0.5, 0.4], 12.5, 0.0, 0.0));
+        let input = ZoomAnchorInput { anchor_point: [900.0, 300.0], viewport_size: [1200.0, 800.0], before: &before, after: &after, anchor_factor: 1.0, center_offset: [0.0, 0.0] };
+        let moved = zoom_anchor_center(&input, no_globe);
         assert!(moved[0] > 0.5 && moved[1] < 0.4, "toward the anchor, east and north of the centre");
-        assert_eq!(zoom_anchor_center(&ZoomAnchorInput { anchor_point: [600.0, 400.0], ..input }), input.center_world_mercator);
-        assert_eq!(zoom_anchor_center(&ZoomAnchorInput { zoom_after: 12.0, ..input }), input.center_world_mercator);
+        assert_eq!(zoom_anchor_center(&ZoomAnchorInput { anchor_point: [600.0, 400.0], ..input }, no_globe), [0.5, 0.4]);
+        assert_eq!(zoom_anchor_center(&ZoomAnchorInput { after: &before, ..input }, no_globe), [0.5, 0.4]);
         // With a padding the still point is the padded centre, not the viewport's middle.
         let padded = ZoomAnchorInput { anchor_point: [600.0, 300.0], center_offset: [0.0, -100.0], ..input };
-        assert_eq!(zoom_anchor_center(&padded), input.center_world_mercator);
-        assert_ne!(zoom_anchor_center(&ZoomAnchorInput { anchor_point: [600.0, 400.0], ..padded }), input.center_world_mercator);
-        // The world point under the anchor is the same before and after.
-        let latitude = latitude_from_normalized_world_y(0.4);
-        let under = |center: [f64; 2], zoom: f64| center[0] + 300.0 * normalized_world_units_per_point(zoom, 1.0, latitude, 800.0, 0.14);
-        assert!((under(input.center_world_mercator, 12.0) - under(moved, 12.5)).abs() < 1e-12);
+        assert_eq!(zoom_anchor_center(&padded, no_globe), [0.5, 0.4]);
+        assert_ne!(zoom_anchor_center(&ZoomAnchorInput { anchor_point: [600.0, 400.0], ..padded }, no_globe), [0.5, 0.4]);
+    }
+
+    /// Checked with the camera the frames draw with, not with the anchor's own ray.
+    #[test]
+    fn a_tilted_zoom_keeps_the_ground_point_through_a_pitch_clamp() {
+        let size = [800.0, 600.0];
+        let screen = |view: &Presentation, place: [f64; 2]| {
+            let camera = CameraFrame::resolve(&view.camera_state, view.transition, size[0], size[1]).unwrap();
+            let (center, map) = (view.camera_state.center_world_mercator, view.flat.render_map_size);
+            let (x, y, m) = ((place[0] - center[0]) * map, (center[1] - place[1]) * map, camera.projection_view);
+            let w = m[3] * x + m[7] * y + m[15];
+            [((m[0] * x + m[4] * y + m[12]) / w + 1.0) * 0.5 * size[0], (1.0 - (m[1] * x + m[5] * y + m[13]) / w) * 0.5 * size[1]]
+        };
+        for (zooms, bearing, pitches) in [([15.3, 15.6], 0.0, [0.8, 0.8]), ([16.1, 15.7], 0.7, [1.1, 1.0]), ([15.8, 16.2], -1.3, [0.9, 0.9])] {
+            let before = view([0.6, 0.31], zooms[0], bearing, pitches[0]);
+            let place = [0.6 + 3e-6, 0.31 - 4e-6];
+            let anchor_point = screen(&before, place);
+            let after = view([0.6, 0.31], zooms[1], bearing, pitches[1]);
+            let center = zoom_anchor_center(&ZoomAnchorInput { anchor_point, viewport_size: size, before: &before, after: &after, anchor_factor: 1.0, center_offset: [0.0, 0.0] }, no_globe);
+            let moved = screen(&view(center, zooms[1], bearing, pitches[1]), place);
+            assert!((moved[0] - anchor_point[0]).abs() < 1e-3 && (moved[1] - anchor_point[1]).abs() < 1e-3, "{anchor_point:?} {moved:?}");
+        }
+        // Above the horizon there is no ground to hold.
+        let (before, after) = (view([0.6, 0.31], 17.0, 0.0, 1.35), view([0.6, 0.31], 18.0, 0.0, 1.35));
+        assert_eq!(zoom_anchor_center(&ZoomAnchorInput { anchor_point: [650.0, 10.0], viewport_size: size, before: &before, after: &after, anchor_factor: 1.0, center_offset: [0.0, 0.0] }, no_globe), [0.6, 0.31]);
+    }
+
+    #[test]
+    fn a_zoom_of_the_globe_goes_the_short_way_to_the_centre_found() {
+        let (before, after) = (view([0.99, 0.4], 2.0, 0.0, 0.0), view([0.99, 0.4], 2.5, 0.0, 0.0));
+        let input = ZoomAnchorInput { anchor_point: [900.0, 300.0], viewport_size: [1200.0, 800.0], before: &before, after: &after, anchor_factor: 0.5, center_offset: [0.0, 0.0] };
+        let moved = zoom_anchor_center(&input, || Some([0.03, 0.38]));
+        assert!((moved[0] - 0.01).abs() < 1e-12 && (moved[1] - 0.39).abs() < 1e-12, "{moved:?}");
+        assert_eq!(zoom_anchor_center(&input, || None), [0.99, 0.4]);
     }
 
     #[test]
