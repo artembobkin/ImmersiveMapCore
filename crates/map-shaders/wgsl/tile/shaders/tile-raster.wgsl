@@ -1,6 +1,6 @@
 // Copyright (c) 2025-2026 Artem Bobkin.
 // SPDX-License-Identifier: MIT
-// requires: tile-shading.wgsl tile-water.wgsl ../../ground-fog/shaders/ground-fog.wgsl ../../shadows/shaders/shadow.wgsl ../../shadows/shaders/ground-shadow-receiver.wgsl ../relief/shaders/ground-relief.wgsl
+// requires: ../../ground-fog/shaders/ground-fog.wgsl ../../shadows/shaders/shadow.wgsl ../../shadows/shaders/ground-shadow-receiver.wgsl ../relief/shaders/ground-relief.wgsl
 
 // The raster tiles' draw on the plane (RasterTileRenderSubsystem): the
 // tile's texture on a grid in the tile's place, opaque, at a depth half a
@@ -49,8 +49,6 @@ struct TileDraw {
 }
 
 @group(0) @binding(0) var<uniform> camera: Camera;
-// The frame's uniforms, read by the water's entry alone.
-@group(0) @binding(1) var<uniform> overviewFade: OverviewFade;
 @group(0) @binding(2) var<uniform> groundFog: GroundFog;
 @group(1) @binding(0) var<storage, read> draws: array<TileDraw>;
 @group(2) @binding(0) var raster: texture_2d<f32>;
@@ -109,13 +107,4 @@ fn tileRasterFlatFragment(in: TileRasterVertexOut) -> @location(0) vec4f {
         shadowMultiplier = tileGroundShadowMultiplier(in.position);
     }
     return vec4f(applyGroundFog(rgb * shadowMultiplier, in.worldPosition, groundFog), 1.0);
-}
-
-// The plane in a frame whose water takes the sky (tile-water.wgsl): the
-// texture's alpha is how much of the pixel is water, baked for such a frame
-// (tile-raster-bake.wgsl, kTileBakeWater). Never on the relief.
-@fragment
-fn tileRasterFlatWaterFragment(in: TileRasterVertexOut) -> @location(0) vec4f {
-    let color = textureSampleBias(raster, rasterSampler, in.uv, kTileRasterMipLevelBias);
-    return vec4f(tileWaterPlane(in.worldPosition, color.rgb, color.a, in.position), 1.0);
 }

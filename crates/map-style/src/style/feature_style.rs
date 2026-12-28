@@ -300,8 +300,6 @@ impl LinePass {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FillStyle {
     pub key: u8,
-    /// A water surface, independent of the palette's current RGB.
-    pub is_water: bool,
     /// The fill's colour, a place in the style's palette (`Palette`), which
     /// holds it as a curve of the camera zoom.
     pub color: ColorId,
@@ -335,7 +333,6 @@ impl FillStyle {
     pub const fn new(key: u8, color: ColorId) -> Self {
         FillStyle {
             key,
-            is_water: false,
             color,
             zoom_fade: ZoomFade::NONE,
             splits_complex_holes: false,

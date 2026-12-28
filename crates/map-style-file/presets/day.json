@@ -1789,11 +1789,7 @@
         1,
         -0.19,
         -1
-      ],
-      "waterSkyMix": {
-        "0": 0
-      },
-      "waterSkyFalloff": 3
+      ]
     },
     "modelLighting": {
       "darkness": 0,

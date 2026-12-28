@@ -28,9 +28,9 @@ pub struct ProtomapsBasemapDefaultMapStyle {
 }
 
 impl ProtomapsBasemapDefaultMapStyle {
-    // The water fills are marked, the trees keep quarters at the deepest
-    // zoom and name their infill, and a building may carry a tone.
-    pub const IMPLEMENTATION_REVISION: u32 = 39;
+    // The trees keep quarters at the deepest zoom and name their infill,
+    // and a building may carry a tone.
+    pub const IMPLEMENTATION_REVISION: u32 = 40;
 
     /// The style draws what the tile carries and adds no zoom gate of its
     /// own: the basemap already thins every layer per tile level, so a
@@ -143,7 +143,7 @@ impl ProtomapsBasemapDefaultMapStyle {
     /// A fill in a colour of the palette (`BasemapColor`), which holds it
     /// as a curve of the camera zoom.
     pub fn fill(&self, key: u8, color: BasemapColor) -> FillStyle {
-        FillStyle { is_water: color == BasemapColor::Water, ..FillStyle::new(key, self.color(color)) }
+        FillStyle::new(key, self.color(color))
     }
 
     /// A fill (`fill`) that fades with the camera zoom.

@@ -1701,18 +1701,17 @@ message SceneSettings {
   // How the models of a model archive look in the evening and at night
   // (`ModelLightingSettings`).
   optional ModelLightingSettings model_lighting = 13;
-  // The daylight on the plain buildings and the water of the flat map
+  // The daylight on the plain buildings of the flat map
   // (`CityLightingSettings`).
   optional CityLightingSettings city_lighting = 14;
 }
 
 // The daylight of a city on the flat map without relief: the plain
 // extruded buildings differ a little in tone, their roofs are lighter,
-// their walls warmer toward the sun and cooler away from it, and the water
-// takes the sky's colour toward the horizon. Every strength is a curve of
-// the camera zoom and zero in the day's file and the night's: at zero
-// nothing of it is drawn or computed. The models and the flat footprints
-// keep their own colours.
+// their walls warmer toward the sun and cooler away from it. Every
+// strength is a curve of the camera zoom and zero in the day's file and
+// the night's: at zero nothing of it is drawn or computed. The models and
+// the flat footprints keep their own colours.
 message CityLightingSettings {
   // How far a building's brightness may differ from its style's fill, as
   // a share of it. Each building keeps one of eight tones by its own
@@ -1730,13 +1729,6 @@ message CityLightingSettings {
   // The colour shift of a wall facing the sun at a tint of one, a
   // channel each: red up and blue down for a warm sunny side.
   optional Vector3 wall_tint_axis = 5 [(apply) = APPLY_FRAME];
-  // The share of the sky's colour the water takes where the eye looks
-  // along it. Nothing looking straight down. The sky is the ground fog's,
-  // so there is none with the fog off.
-  optional ZoomCurve water_sky_mix = 6 [(apply) = APPLY_FRAME, (range) = { min: 0, max: 1 }];
-  // How fast the sky leaves the water as the eye looks down at it: the
-  // power of one minus the sine of the angle of the view to the water.
-  optional double water_sky_falloff = 7 [(apply) = APPLY_FRAME, (range) = { min: 0.1, max: 16 }];
 }
 
 message SpaceSettings {

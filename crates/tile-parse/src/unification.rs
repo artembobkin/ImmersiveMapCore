@@ -146,11 +146,7 @@ impl BakedStyle {
             zoom_fade: fill.zoom_fade,
             ..map_style::style::LinePass::new(fill.key, fill.color, map_style::style::LineGeometryStyle::new(Self::FILL_RIBBON_WIDTH))
         };
-        let mut style = Self::from_pass(&pass, palette);
-        if fill.is_water {
-            style.entry.flags |= TilePolygonStyle::WATER_FLAG;
-        }
-        style
+        Self::from_pass(&pass, palette)
     }
 
     pub fn from_extrusion(extrusion: &map_style::style::ExtrusionStyle, palette: &Palette) -> BakedStyle {

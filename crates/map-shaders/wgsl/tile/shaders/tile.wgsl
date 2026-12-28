@@ -1,7 +1,7 @@
 // Copyright (c) 2025-2026 Artem Bobkin.
 // SPDX-License-Identifier: MIT
 
-// requires: tile-shading.wgsl tile-water.wgsl ../../ground-fog/shaders/ground-fog.wgsl ../../shadows/shaders/shadow.wgsl ../../shadows/shaders/ground-shadow-receiver.wgsl ../relief/shaders/ground-relief.wgsl
+// requires: tile-shading.wgsl ../../ground-fog/shaders/ground-fog.wgsl ../../shadows/shaders/shadow.wgsl ../../shadows/shaders/ground-shadow-receiver.wgsl ../relief/shaders/ground-relief.wgsl
 // The flat map's tile geometry: the ground fills, the ground's line ribbons,
 // the road buckets and the bridge overlay. A port of the Swift engine's
 // Tile.metal. Prepended with tile-shading.wgsl.
@@ -11,9 +11,6 @@
 // by the ground shadow mask (ground-shadow-receiver.wgsl), or on the relief
 // by the shadow map's windows at its raised point, and fogged.
 
-/// The fills of a frame whose water takes the sky (tile-water.wgsl), on the
-/// plane alone. The plain fills carry nothing of it.
-override kTileWater: bool = false;
 /// The pass carries the analytic line fields (the ribbons class, the road
 /// buckets and the bridge overlay). The fills classes carry a resolved colour.
 override kTileLineFields: bool = false;
@@ -115,8 +112,6 @@ struct VertexOut {
     @location(2) @interpolate(flat) styleIndex: u32,
     @location(3) lineDistance: f32,
     @location(4) lineParameterRaw: f32,
-    // The fills of a frame with the water's sky say here whether they are
-    // water, 1 or 0 (kTileWater): a fill has no deferred edge.
     @location(5) @interpolate(flat) deferredEdgePx: f32,
     @location(6) widthAxis: vec2f,
     @location(7) @interpolate(flat) drawIndex: u32,
@@ -256,13 +251,9 @@ fn tileVertex(in: VertexIn, @builtin(instance_index) drawIndex: u32) -> VertexOu
         }
     } else if (!kTileLineFields) {
         // The fills fold the zoom fade into the colour here.
-        let style = styles[in.styleIndex];
-        var color = palette[style.paletteIndex];
+        var color = palette[styles[in.styleIndex].paletteIndex];
         color.a *= tileStyleFade(styleZoomFades[in.styleIndex], overviewFade.cameraZoom);
         out.color = color;
-        if (kTileWater) {
-            out.deferredEdgePx = tileStyleIsWater(style);
-        }
     }
     return out;
 }
@@ -304,9 +295,6 @@ fn tileShadowMultiplier(in: VertexOut) -> vec3f {
 fn tileFragment(in: VertexOut) -> @location(0) vec4f {
     let color = tileFragmentColor(in);
     var rgb = color.rgb;
-    if (kTileWater) {
-        return vec4f(tileWaterPlane(in.worldPos, rgb, in.deferredEdgePx, in.position), color.a);
-    }
     if (kTileGroundRelief && !kTileLineFields) {
         rgb = groundReliefHillshade(rgb, in.reliefUV, in.worldPos);
         rgb = groundReliefOcclude(rgb, in.reliefUV);
