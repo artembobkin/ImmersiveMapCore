@@ -127,10 +127,10 @@ pub fn prepare_compact(bytes: &[u8], z: u32, x: u32, y: u32) -> Result<PreparedC
     let mut instances = Vec::new();
     let mut instance_meta = String::new();
     if let Some(parts) = parts.and_then(|data| Instances::decode(data, &tile).ok()) {
-        let runs = parts.runs.iter().map(|r| {
+        let ranges = |shadow| parts.runs.iter().filter(|r| r.shadow == shadow).map(|r| {
             format!("[{},{},{},{},{},{}]", r.model.start, r.model.end, r.indices.start, r.indices.end, r.instances.start, r.instances.end)
-        }).collect::<Vec<_>>();
-        instance_meta = format!(r#","instances":{{"vertexBytes":{},"indexBytes":{},"runs":[{}]}}"#, parts.vertices.len(), parts.indices.len(), runs.join(","));
+        }).collect::<Vec<_>>().join(",");
+        instance_meta = format!(r#","instances":{{"vertexBytes":{},"indexBytes":{},"runs":[{}],"shadowRuns":[{}]}}"#, parts.vertices.len(), parts.indices.len(), ranges(false), ranges(true));
         instances.reserve(parts.vertices.len() + parts.indices.len() + parts.storage.len());
         instances.extend_from_slice(&parts.vertices);
         instances.extend_from_slice(&parts.indices);

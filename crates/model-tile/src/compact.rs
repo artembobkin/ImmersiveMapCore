@@ -111,6 +111,10 @@
 //! tangent-space normal in RGB. Otherwise the colour layer supplies RGB.
 //! Unknown layers fall back to plain paint. No image is in the tile.
 //!
+//! 0x30 identifies a modelled pane. Its first argument is the painted
+//! window shape. Its base colour is the glass and the cell identifies the
+//! same room as at the painted levels, including for the light lottery.
+//!
 //! The bay and the storey run evenly between the corners of a face, so a
 //! fragment knows which window's cell it is in and where in the cell, and a
 //! window stands in the middle of its cell. A face over five windows and
@@ -316,6 +320,9 @@ impl CompactTile {
     pub const HEIGHT_OFFSET: usize = 20;
     /// A face mapped from the renderer's shared material library.
     pub const SHARED_SURFACE: u8 = 0x20;
+    /// A physical pane lit by the room at the given wall coordinates.
+    /// The first glass byte is its corresponding drawn window's shape.
+    pub const MODELLED_PANE: u8 = 0x30;
     /// The steps of a window's cell a wall's coordinate counts in.
     pub const WALL_STEPS: f32 = 256.0;
     pub const MOST_VERTICES: usize = 65_535;

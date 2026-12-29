@@ -268,6 +268,16 @@ fn instancedModelTileVertex(@location(0) position: vec3f, @location(1) normalAnd
 // tile's, and a caster nearer than the fitted near plane is pancaked onto
 // it (the Metal depth clamp).
 @vertex
+fn instancedModelTileShadowVertex(@location(0) position: vec3f, @builtin(instance_index) index: u32) -> @builtin(position) vec4f {
+    let count = arrayLength(&modelParts.parts);
+    let part = modelParts.parts[index % count];
+    let tile = part.origin + turnedPart(position * part.scale, part.turn);
+    let unit = (tile - modelParts.minimum.xyz) * modelParts.inverseSize.xyz;
+    let clip = modelTileDraws[index / count].model * vec4f(unit, 1.0);
+    return vec4f(clip.xy, clamp(clip.z, 0.0, clip.w), clip.w);
+}
+
+@vertex
 fn modelTileShadowVertex(@location(0) position: vec4f, @builtin(instance_index) drawIndex: u32) -> @builtin(position) vec4f {
     let clip = modelTileDraws[drawIndex].model * vec4f(position.xyz, 1.0);
     return vec4f(clip.xy, clamp(clip.z, 0.0, clip.w), clip.w);
@@ -711,6 +721,14 @@ fn compactModelTileFragment(in: CompactModelTileFragmentIn) -> @location(0) vec4
         let dark = saturate(1.0 - max(modelTileLighting.wall.x, max(modelTileLighting.wall.y, modelTileLighting.wall.z)));
         if (shape == kUplight) {
             color = wallUplight(color, drawnWindowGlass(in.window), in.cell.y, dark);
+        } else if (shape == 0x30u) {
+            // Match the cell and glass of the same room on the painted wall.
+            let pane = ((in.window >> 8u) & 255u) | (pack4x8unorm(vec4f(0.0, in.color)) & 0xffffff00u);
+            color += (in.color * kDrawnWindowNightGlass + kDrawnWindowNightSky) * dark;
+            let light = drawnWindowLight(in.light, in.cell, pane);
+            if (light.w > 0.0) {
+                color = select(light.xyz, in.color * light.xyz, light.w > 1.5);
+            }
         } else if (drawsWindows) {
             // The wall does not burn: its windows do, each by its own light,
             // and the others keep a little of the night sky.

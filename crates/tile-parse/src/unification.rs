@@ -44,7 +44,9 @@ use crate::prepared_labels::{PreparedLabels, TileLabelsMeta};
 /// one style for all of them.
 /// 9: a road has no edge lines: a road layer's indices are the bodies of its
 /// roads alone, and the tile states no boundary in them.
-pub const PREPARED_FORMAT_VERSION: u32 = 9;
+/// 10: from zoom 12 the building tiles own the buildings. A tile of
+/// version 9 still has their footprints at that zoom.
+pub const PREPARED_FORMAT_VERSION: u32 = 10;
 
 pub const ARENA_SPAN_ALIGNMENT: usize = 256;
 

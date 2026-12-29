@@ -48,11 +48,7 @@ pub fn instances_of(tile: &[u8]) -> Result<Option<&[u8]>, ModelTileFormatError> 
 pub fn model_fields(tile: &[u8]) -> Result<Option<Vec<u8>>, ModelTileFormatError> {
     let Some(models) = models_of(tile)? else { return Ok(None) };
     let Some(instances) = instances_of(tile)? else { return Ok(Some(models.to_vec())) };
-    let mut out = with_models(&[], models)?;
-    write_varint(&mut out, u64::from(INSTANCES_FIELD) << 3 | u64::from(LENGTH_DELIMITED));
-    write_varint(&mut out, instances.len() as u64);
-    out.extend_from_slice(instances);
-    Ok(Some(out))
+    with_models_and_instances(&[], models, instances).map(Some)
 }
 
 const VARINT: u8 = 0;
@@ -62,19 +58,31 @@ const FIXED32: u8 = 5;
 
 /// The building tile `buildings` with `models`, a model tile of version 7,
 /// in it. Empty `models` add nothing, and empty `buildings` give a tile of
-/// models alone. A field of models already there is left out.
+/// models alone. Replacing models also clears their old placements.
 pub fn with_models(buildings: &[u8], models: &[u8]) -> Result<Vec<u8>, ModelTileFormatError> {
-    let mut out = Vec::with_capacity(buildings.len() + models.len() + 8);
+    with_models_and_instances(buildings, models, &[])
+}
+
+/// Attach the compact owners and their optional placements together.
+/// Stale placements must not survive a new version of the same model id.
+pub fn with_models_and_instances(buildings: &[u8], models: &[u8], instances: &[u8]) -> Result<Vec<u8>, ModelTileFormatError> {
+    if models.is_empty() && !instances.is_empty() {
+        return Err(malformed("instances without compact models"));
+    }
+    let mut out = Vec::with_capacity(buildings.len() + models.len() + instances.len() + 16);
     for field in (Fields { data: buildings }) {
         let field = field?;
-        if field.number != MODELS_FIELD {
+        let placements = field.number == INSTANCES_FIELD && field.wire_type == LENGTH_DELIMITED && field.payload.starts_with(b"IMSI");
+        if field.number != MODELS_FIELD && !placements {
             out.extend_from_slice(field.whole);
         }
     }
-    if !models.is_empty() {
-        write_varint(&mut out, u64::from(MODELS_FIELD) << 3 | u64::from(LENGTH_DELIMITED));
-        write_varint(&mut out, models.len() as u64);
-        out.extend_from_slice(models);
+    for (number, payload) in [(MODELS_FIELD, models), (INSTANCES_FIELD, instances)] {
+        if !payload.is_empty() {
+            write_varint(&mut out, u64::from(number) << 3 | u64::from(LENGTH_DELIMITED));
+            write_varint(&mut out, payload.len() as u64);
+            out.extend_from_slice(payload);
+        }
     }
     Ok(out)
 }
