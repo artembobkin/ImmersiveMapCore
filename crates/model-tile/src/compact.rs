@@ -253,7 +253,8 @@ pub struct CompactTile {
     /// in the cell of its origin, as it lies in the tile of its origin, so
     /// the cells over the ground of a finer tile hold that tile's models and
     /// no others: a tile gives a finer one its ground by leaving those cells
-    /// out. From zoom 15 down a cell is the ground of a tile of zoom 16.
+    /// out. From zoom 15 down to 12 a cell is the ground of a tile of zoom 16,
+    /// and in a deeper tile the ground of a tile a zoom deeper than it.
     pub cells: Vec<TileCell>,
     /// The box of every model, in tile space: what the vertices' positions
     /// are shares of.
@@ -332,7 +333,8 @@ impl CompactTile {
 
     /// The cells a side of the grid over a tile of `zoom`: more in a coarser
     /// tile, which is more ground, so a cell is some 600 metres of the
-    /// equator from zoom 15 down and half that at 16. A power of two.
+    /// equator from zoom 15 down to 12, half that at 16 and a quarter at 17.
+    /// Under zoom 12 the grid stays 16 a side. A power of two.
     pub fn cells_per_side(zoom: u32) -> u32 {
         match zoom {
             0..=12 => 16,

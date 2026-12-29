@@ -13,7 +13,7 @@ use map_style::adaptation::{GlyphCoverage, TileLabelDecisions};
 use map_style::style::default::{ProtomapsBasemapMapStyle, ProtomapsBasemapTheme};
 use map_style::style::{AnyMapStyle, MapStyleRuntime};
 use map_style::support::{LabelFallbackPolicy, LabelLanguage};
-use tile_parse::buildings::DEEPEST_ZOOM;
+use tile_parse::buildings::{COARSEST_ZOOM, DEEPEST_ZOOM};
 use tile_parse::buildings::packing::BUILDING_TILE_FORMAT_VERSION;
 use tile_parse::buildings::roofs::BuildingRoofs;
 use tile_parse::buildings::tile_parser::{BuildingTileParser, PreparedBuildingTile, read_building};
@@ -178,11 +178,13 @@ fn encode_tile(layers: &[(&str, &[Spec])]) -> Vec<u8> {
 
 // MARK: The parsers
 
-const COARSEST: Tile = Tile { z: 12, x: 2477, y: 1285 };
+const COARSEST: Tile = Tile { z: 11, x: 1238, y: 642 };
+const LAYERED: Tile = Tile { z: 12, x: 2477, y: 1285 };
 const BLOCK: Tile = Tile { z: 13, x: 4954, y: 2570 };
 const MERGED: Tile = Tile { z: 14, x: 9908, y: 5140 };
 const APART: Tile = Tile { z: 15, x: 19816, y: 10280 };
-const DEEPEST: Tile = Tile { z: 16, x: 39632, y: 20560 };
+const NEAR: Tile = Tile { z: 16, x: 39632, y: 20560 };
+const DEEPEST: Tile = Tile { z: 17, x: 79264, y: 41120 };
 
 fn runtime(theme: ProtomapsBasemapTheme) -> MapStyleRuntime {
     MapStyleRuntime::new(&AnyMapStyle::new(&ProtomapsBasemapMapStyle::new(theme)))
@@ -259,7 +261,7 @@ fn a_model_takes_its_outline_and_its_parts_at_every_zoom() {
         Spec::building(2, 600, 600, 200, 300).tag("kind", Tag::Text("building_part")).tag("min_height", Tag::UInt(10)).tag("model", Tag::Text("tower")),
         Spec::building(3, 1400, 400, 200, 30),
     ];
-    for tile in [COARSEST, BLOCK, MERGED, APART, DEEPEST] {
+    for tile in [COARSEST, LAYERED, BLOCK, MERGED, APART, NEAR, DEEPEST] {
         let parsed = parse(&features, tile).unwrap();
         assert_eq!(parsed.meta.model_ranges.keys().collect::<Vec<_>>(), ["tower"], "zoom {}", tile.z);
         let hidden = &parsed.meta.model_ranges["tower"];
@@ -286,7 +288,7 @@ fn a_model_takes_its_outline_and_its_parts_at_every_zoom() {
 /// A building across the middle of a merged tile is cut at its quarters, and every piece is the model's.
 #[test]
 fn a_model_across_the_quarters_takes_every_piece() {
-    let tile = parse(&[Spec::building(1, 1548, 1548, 1000, 40).tag("model", Tag::Text("mall"))], COARSEST).unwrap();
+    let tile = parse(&[Spec::building(1, 1548, 1548, 1000, 40).tag("model", Tag::Text("mall"))], LAYERED).unwrap();
     assert_eq!(tile.meta.model_ranges["mall"].len(), 4);
     assert_eq!(tile.meta.building_anchors.len(), 4);
     for (quarter, &(start, end)) in tile.meta.model_ranges["mall"].iter().enumerate() {
@@ -365,13 +367,14 @@ fn every_volume_has_an_ordinal_and_an_anchor_at_its_footprints_centre() {
 
 // MARK: The map's own tiles
 
-/// No building of the map's from zoom 12 on, raised or flat, and the house
-/// numbers of the same layer as before. Under it the footprints stay a fill.
+/// No building of the map's from the building tiles' coarsest zoom on,
+/// raised or flat, and the house numbers of the same layer as before. Under
+/// it the footprints stay a fill.
 #[test]
 fn the_maps_own_tiles_keep_the_numbers_and_drop_the_buildings() {
     let number = Spec { id: 2, points: vec![(1200, 1200)], tags: vec![("kind", Tag::Text("address")), ("addr_housenumber", Tag::Text("7/2"))] };
     let building = Spec::building(1, 1024, 1024, 512, 30);
-    for tile in [COARSEST, BLOCK, MERGED, APART] {
+    for tile in [COARSEST, LAYERED, BLOCK, MERGED, APART] {
         let with = parse_map(&[("buildings", &[building.clone(), number.clone()])], tile, 14);
         let without = parse_map(&[("buildings", std::slice::from_ref(&number))], tile, 14);
         assert_eq!(with.arena, without.arena, "no footprint at zoom {}", tile.z);
@@ -380,9 +383,9 @@ fn the_maps_own_tiles_keep_the_numbers_and_drop_the_buildings() {
     assert_eq!(labels.result.text_labels.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(), ["7/2"]);
     assert_eq!(labels.meta.labels.text.placement_inputs[0].building_feature_id, 2, "the number names its element, and the frame finds the roof");
 
-    let coarse = Tile::new(11, 1238, 642);
+    let coarse = Tile::new(COARSEST_ZOOM - 1, 619, 321);
     let triangles = |features: &[Spec]| parse_map(&[("buildings", features)], coarse, 14).result.polygon_by_style.values().flatten().map(|p| p.indices.len()).sum::<usize>();
-    assert!(triangles(&[building]) > triangles(&[]), "a flat fill under zoom 12");
+    assert!(triangles(&[building]) > triangles(&[]), "a flat fill under zoom {COARSEST_ZOOM}");
 }
 
 /// The map's tile plants its trees knowing nothing of the buildings, and at zoom 14 at the coarsest.

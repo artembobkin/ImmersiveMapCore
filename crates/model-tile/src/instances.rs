@@ -25,7 +25,8 @@
 //! * UV offset xy and UV scale xy
 //!
 //! Local axes are right, up, forward (+Z south before the clockwise turn).
-//! Prototype normals already account for the proportions of the shape.
+//! A prototype's normals are of the shape unscaled: the vertex stage takes
+//! them through the inverse transpose of the placement's scale.
 //! Material codes are the same as compact vertices. No images ride here.
 
 use crate::error::malformed;

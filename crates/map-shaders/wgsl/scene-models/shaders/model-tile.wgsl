@@ -254,7 +254,11 @@ fn instancedModelTileVertex(@location(0) position: vec3f, @location(1) normalAnd
     var out: CompactModelTileVertexOut;
     out.position = camera.matrix * vec4f(drawnPosition, 1.0);
     out.worldPosition = worldPosition.xyz;
-    out.worldNormal = normalize(turnedPart(normalAndBlend.xyz, part.turn));
+    // A form is stretched to its place, unevenly. For positive scales the
+    // cofactor is the inverse transpose up to a common factor, which
+    // normalize removes.
+    let normal = normalAndBlend.xyz * part.scale.yzx * part.scale.zxy;
+    out.worldNormal = normalize(turnedPart(normal, part.turn));
     out.color = mix(unpack4x8unorm(part.colorLight).rgb, unpack4x8unorm(part.tint).rgb, normalAndBlend.w);
     out.light = part.colorLight >> 24u;
     out.cell = part.uv.xy + uv * part.uv.zw;
@@ -374,6 +378,11 @@ fn isCurtainWindow(window: u32) -> bool {
 // a positive width. On this solid face RGB is the strength-scaled tint and
 // the vertical coordinate is in 64ths of the wash height (cells use 256).
 const kUplight: u32 = 16u;
+// The other zero-width codes of a face (`CompactTile::SHARED_SURFACE`,
+// `MODELLED_PANE`): a surface of the shared library, and a modelled pane
+// lit as the painted window of its room.
+const kSharedSurface: u32 = 0x20u;
+const kModelledPane: u32 = 0x30u;
 
 fn wallUplight(base: vec3f, tint: vec3f, height: f32, dark: f32) -> vec3f {
     let fade = saturate(1.0 - height * 4.0);
@@ -673,7 +682,7 @@ fn compactModelTileFragment(in: CompactModelTileFragmentIn) -> @location(0) vec4
     let drawsWindows = (shape & 15u) != 0u;
     var normal = geometric;
     var base = in.color;
-    if (shape == 0x20u) {
+    if (shape == kSharedSurface) {
         let albedo = (in.window >> 8u) & 255u;
         let relief = (in.window >> 16u) & 255u;
         let strength = f32(in.window >> 24u) / 255.0;
@@ -721,7 +730,7 @@ fn compactModelTileFragment(in: CompactModelTileFragmentIn) -> @location(0) vec4
         let dark = saturate(1.0 - max(modelTileLighting.wall.x, max(modelTileLighting.wall.y, modelTileLighting.wall.z)));
         if (shape == kUplight) {
             color = wallUplight(color, drawnWindowGlass(in.window), in.cell.y, dark);
-        } else if (shape == 0x30u) {
+        } else if (shape == kModelledPane) {
             // Match the cell and glass of the same room on the painted wall.
             let pane = ((in.window >> 8u) & 255u) | (pack4x8unorm(vec4f(0.0, in.color)) & 0xffffff00u);
             color += (in.color * kDrawnWindowNightGlass + kDrawnWindowNightSky) * dark;
