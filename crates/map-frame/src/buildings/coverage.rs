@@ -291,6 +291,6 @@ mod tests {
 
     #[test]
     fn the_coarsest_zoom_that_rises() {
-        assert_eq!([12.0, 14.9, 15.0, 17.0, f64::INFINITY].map(coarsest_raised_zoom), [12, 14, 15, 16, 16]);
+        assert_eq!([12.0, 14.9, 15.0, 17.0, f64::INFINITY].map(coarsest_raised_zoom), [12, 14, 15, 17, 17]);
     }
 }

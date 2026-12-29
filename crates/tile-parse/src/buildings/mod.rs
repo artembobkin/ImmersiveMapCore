@@ -39,6 +39,6 @@ pub const DEEPEST_LAYERED_ZOOM: i32 = 12;
 /// with a model. In the finer ones each building is a shape of its own.
 pub const DEEPEST_MERGED_ZOOM: i32 = 14;
 /// The deepest zoom. A closer camera draws the tiles of this one.
-pub const DEEPEST_ZOOM: i32 = 16;
+pub const DEEPEST_ZOOM: i32 = 17;
 /// The one layer of a building tile.
 pub const LAYER_NAME: &str = "buildings";
