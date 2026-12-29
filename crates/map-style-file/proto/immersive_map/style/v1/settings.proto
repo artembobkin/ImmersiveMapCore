@@ -63,7 +63,7 @@ message Settings {
   // `ImmersiveMapTileGridController` is attached (`ImmersiveMap.tileGrid`).
   // See `TileGridSettings`.
   optional TileGridSettings tile_grid = 15;
-  // The tiles the map's buildings come from at zoom 12 and deeper, apart
+  // The tiles the map's buildings come from at zoom 11 and deeper, apart
   // from the map's own tiles, and how they load. With no source named the
   // map draws no building there. See `BuildingTilesSettings`.
   optional BuildingTilesSettings building_tiles = 16;
@@ -1770,8 +1770,8 @@ message SceneLightSettings {
 message ShadowSettings {
   optional bool is_enabled = 1;
   // How dark the shadows are, 0 to 1, by the camera zoom: nothing up to zoom
-  // 12.5 and 0.22 from zoom 13 on in the day's file, the buildings' first zoom
-  // (`ExtrusionSettings.buildingsMinimumZoom`), rising smoothly between the two stops
+  // 12.5 and 0.22 from zoom 13 on in the day's file. The shadow strength
+  // rises smoothly between the two stops
   // so the shadows never appear at one frame. Where the curve is zero no
   // shadow pass runs. From an overview the shadows of the mountains and the
   // buildings read as stains on the map, and the hillshade carries the
@@ -2120,7 +2120,7 @@ message GroundFogSettings {
 message ExtrusionSettings {
   // The camera zoom the extruded buildings draw from. Below it the map is
   // flat, and reaching it they rise out of the ground. The buildings' tiles
-  // begin at zoom 12, so a zoom below that raises none sooner. 12 in the
+  // begin at zoom 11, so a zoom below that raises none sooner. 11 in the
   // day's file.
   optional double buildings_minimum_zoom = 1 [(apply) = APPLY_TILES, (range) = { min: 0, max: 24 }];
   // How long a layer takes to rise out of the ground when the camera reaches
@@ -2656,10 +2656,10 @@ message ModelArchiveSettings {
   reserved 8, 9, 10;
 }
 
-// Where the map's buildings come from: tiles of their own, zooms 12 to 16,
+// Where the map's buildings come from: tiles of their own, zooms 11 to 16,
 // asked for apart from the map's tiles and from the models'. At those zooms
 // and deeper the buildings of the map's own tiles are never drawn, so with
-// neither address named the map stands no building there. Under zoom 12 the
+// neither address named the map stands no building there. Under zoom 11 the
 // map's tiles still paint theirs flat.
 //
 // A tile is MVT with one layer, `buildings`, of polygons: `kind`

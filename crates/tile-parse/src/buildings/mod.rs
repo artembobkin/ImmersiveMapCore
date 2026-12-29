@@ -1,7 +1,7 @@
 // Copyright (c) 2025-2026 Artem Bobkin.
 // SPDX-License-Identifier: MIT
 
-//! The buildings the map stands from zoom 12 on. They come in tiles of
+//! The buildings the map stands from zoom 11 on. They come in tiles of
 //! their own, apart from the map's tiles and from the models', and none of
 //! the three waits for another.
 //!
@@ -31,7 +31,10 @@ pub mod tile_parser;
 
 /// The coarsest zoom of the building tiles, the one the map's own buildings
 /// end at.
-pub const COARSEST_ZOOM: i32 = 12;
+pub const COARSEST_ZOOM: i32 = 11;
+/// The coarsest tiles are already resolved into storeys of whole blocks.
+/// Individual marked buildings can occur beside them at zoom 12.
+pub const DEEPEST_LAYERED_ZOOM: i32 = 12;
 /// The last zoom whose tiles merge the buildings of a block, except the ones
 /// with a model. In the finer ones each building is a shape of its own.
 pub const DEEPEST_MERGED_ZOOM: i32 = 14;

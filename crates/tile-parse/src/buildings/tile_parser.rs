@@ -25,7 +25,7 @@ use super::candidate::BuildingExtrusionCandidate;
 use super::packing::{BuildingTileMeta, pack, write_building_arena};
 use super::reader::{self, PartInfo};
 use super::roofs::{BuildingRoofLookup, BuildingRoofs};
-use super::{DEEPEST_ZOOM, LAYER_NAME};
+use super::{DEEPEST_LAYERED_ZOOM, DEEPEST_MERGED_ZOOM, DEEPEST_ZOOM, LAYER_NAME};
 use crate::coordinate_space::TILE_EXTENT;
 use crate::layer_geometry::LayerGeometry;
 use crate::parse_polygon::ParsePolygon;
@@ -113,8 +113,13 @@ impl BuildingTileParser {
                     (feature, attributes, facts, model_id)
                 })
                 .collect();
-            let part_info = PartInfo::new(geometry, features.iter().map(|(feature, _, facts, _)| (feature, facts)));
+            // Part identities are ignored on merged tiles.
             let no_parts = PartInfo::default();
+            let part_info = if tile.z <= DEEPEST_MERGED_ZOOM {
+                PartInfo::default()
+            } else {
+                PartInfo::new(geometry, features.iter().map(|(feature, _, facts, _)| (feature, facts)))
+            };
             for (feature, attributes, facts, model_id) in &features {
                 let schema = SchemaFeature::new(layer.name, to_style_tile(tile), feature.geometry_type, attributes);
                 let (extrusion, facts, parts) = match self.style.make_style(&schema, &FeatureFacts::Building(*facts)) {
@@ -157,15 +162,19 @@ impl BuildingTileParser {
         }
 
         // Only once every feature is read: an outline can come after its parts.
-        let (volumes, meshes_by_style) = reader::extruded_meshes(&candidates);
-        let mesh = pack(&meshes_by_style, &styles, keeps_quarters);
-        if mesh.indices.is_empty() {
-            return Ok(None);
-        }
         let mut tops: BTreeMap<u64, f32> = BTreeMap::new();
         for c in &candidates {
             let top = tops.entry(c.building_id).or_insert(0.0);
             *top = top.max(c.top_height);
+        }
+        let (volumes, meshes_by_style) = if tile.z <= DEEPEST_LAYERED_ZOOM && !is_flat {
+            reader::layered_meshes(candidates)
+        } else {
+            reader::extruded_meshes(&candidates)
+        };
+        let mesh = pack(&meshes_by_style, &styles, keeps_quarters);
+        if mesh.indices.is_empty() {
+            return Ok(None);
         }
         let (arena, meta) = write_building_arena(mesh, is_flat);
         Ok(Some(PreparedBuildingTile { arena, meta, roofs: BuildingRoofs::new(tops, outline_ids, BuildingRoofLookup::new(&volumes)) }))

@@ -131,11 +131,27 @@ pub fn candidate(polygon: &Polygon, geometry: &ParsedGeometry, style_key: u8, ex
 /// quarter: the pieces of one footprint share its id, its signature and its
 /// heights, and would otherwise go as one another's duplicates.
 pub fn extruded_meshes(candidates: &[BuildingExtrusionCandidate]) -> (Vec<BuildingExtrusionCandidate>, BTreeMap<u8, Vec<ParsedExtrudedMesh>>) {
-    let resolved: Vec<BuildingExtrusionCandidate> = if candidates.iter().any(|c| c.quarter.is_some()) {
+    meshes(resolve(candidates))
+}
+
+/// The server has already resolved each band of blocks, including the
+/// holes for individual buildings. Only those buildings have parts to
+/// match. One band can contain thousands of polygons with the same id.
+pub(super) fn layered_meshes(candidates: Vec<BuildingExtrusionCandidate>) -> (Vec<BuildingExtrusionCandidate>, BTreeMap<u8, Vec<ParsedExtrudedMesh>>) {
+    let (mut blocks, individual): (Vec<_>, Vec<_>) = candidates.into_iter().partition(|c| c.model_id.is_none());
+    blocks.extend(resolve(&individual));
+    meshes(blocks)
+}
+
+fn resolve(candidates: &[BuildingExtrusionCandidate]) -> Vec<BuildingExtrusionCandidate> {
+    if candidates.iter().any(|c| c.quarter.is_some()) {
         (0..quarters::COUNT).flat_map(|q| resolver::resolve_exterior(candidates.iter().filter(|c| c.quarter == Some(q)).cloned().collect())).collect()
     } else {
         resolver::resolve_exterior(candidates.to_vec())
-    };
+    }
+}
+
+fn meshes(resolved: Vec<BuildingExtrusionCandidate>) -> (Vec<BuildingExtrusionCandidate>, BTreeMap<u8, Vec<ParsedExtrudedMesh>>) {
     let mut meshes_by_style: BTreeMap<u8, Vec<ParsedExtrudedMesh>> = BTreeMap::new();
     for c in &resolved {
         if let Some(mut mesh) = mesh_builder::build(&c.clipped_exterior, &c.clipped_interiors, &c.roof, c.base_height, c.top_height, c.edge_radius, c.edge_detail, TILE_EXTENT, c.quarter, &c.covered_edges) {

@@ -46,7 +46,9 @@ use crate::prepared_labels::{PreparedLabels, TileLabelsMeta};
 /// roads alone, and the tile states no boundary in them.
 /// 10: from zoom 12 the building tiles own the buildings. A tile of
 /// version 9 still has their footprints at that zoom.
-pub const PREPARED_FORMAT_VERSION: u32 = 10;
+/// 11: the building tiles now own zoom 11 as well. Discard the old
+/// basemap footprints under the blocks.
+pub const PREPARED_FORMAT_VERSION: u32 = 11;
 
 pub const ARENA_SPAN_ALIGNMENT: usize = 256;
 
