@@ -25,6 +25,36 @@ use crate::error::malformed;
 /// The field of the vector tile's message the models are in, length-delimited.
 pub const MODELS_FIELD: u32 = 16;
 
+/// Optional IMSI geometry for some of the models in field 16. Old engines
+/// use their compact pieces, which are also the shapes for the shadow pass.
+pub const INSTANCES_FIELD: u32 = 17;
+
+/// The optional instancing stream. An unknown version can be ignored
+/// independently of the compact tile.
+pub fn instances_of(tile: &[u8]) -> Result<Option<&[u8]>, ModelTileFormatError> {
+    let mut instances = None;
+    for field in (Fields { data: tile }) {
+        let field = field?;
+        if field.number == INSTANCES_FIELD && field.wire_type == LENGTH_DELIMITED {
+            instances = Some(field.payload).filter(|bytes| bytes.starts_with(b"IMSI\x01\0\0\0"));
+        }
+    }
+    Ok(instances)
+}
+
+/// Retain only the model fields in the worker cache, without copying the
+/// building layers. A tile without instances keeps the original IMMT cache
+/// representation.
+pub fn model_fields(tile: &[u8]) -> Result<Option<Vec<u8>>, ModelTileFormatError> {
+    let Some(models) = models_of(tile)? else { return Ok(None) };
+    let Some(instances) = instances_of(tile)? else { return Ok(Some(models.to_vec())) };
+    let mut out = with_models(&[], models)?;
+    write_varint(&mut out, u64::from(INSTANCES_FIELD) << 3 | u64::from(LENGTH_DELIMITED));
+    write_varint(&mut out, instances.len() as u64);
+    out.extend_from_slice(instances);
+    Ok(Some(out))
+}
+
 const VARINT: u8 = 0;
 const FIXED64: u8 = 1;
 const LENGTH_DELIMITED: u8 = 2;

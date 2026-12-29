@@ -63,7 +63,7 @@ message Settings {
   // `ImmersiveMapTileGridController` is attached (`ImmersiveMap.tileGrid`).
   // See `TileGridSettings`.
   optional TileGridSettings tile_grid = 15;
-  // The tiles the map's buildings come from at zoom 13 and deeper, apart
+  // The tiles the map's buildings come from at zoom 12 and deeper, apart
   // from the map's own tiles, and how they load. With no source named the
   // map draws no building there. See `BuildingTilesSettings`.
   optional BuildingTilesSettings building_tiles = 16;
@@ -881,7 +881,7 @@ message FeatureStyles {
   optional double building_edge_radius = 4 [(range) = { min: 0 }];
   // The tile zooms an extruded building's edges are rounded at, and how
   // much of the rounding a tile of each zoom is built with. A building's
-  // tiles are of zooms 13 to 16, the finest under the eye and a zoom coarser
+  // tiles are of zooms 12 to 16, the finest under the eye and a zoom coarser
   // for each doubling of the distance, so the rounding can be kept for the
   // near buildings, where it is seen, and left out of the far ones, where it
   // is most of their triangles. The detail of a zoom is 1, the rim of the
@@ -2120,7 +2120,7 @@ message GroundFogSettings {
 message ExtrusionSettings {
   // The camera zoom the extruded buildings draw from. Below it the map is
   // flat, and reaching it they rise out of the ground. The buildings' tiles
-  // begin at zoom 13, so a zoom below that raises none sooner. 13 in the
+  // begin at zoom 12, so a zoom below that raises none sooner. 12 in the
   // day's file.
   optional double buildings_minimum_zoom = 1 [(apply) = APPLY_TILES, (range) = { min: 0, max: 24 }];
   // How long a layer takes to rise out of the ground when the camera reaches
@@ -2586,16 +2586,16 @@ message ControlsSettings {
 // own building once it is loaded, and the models of the tiles left behind are
 // released when the memory budget is passed.
 //
-// There are model tiles at zooms 13 to 16, lighter in the coarser ones. The
+// There are model tiles at zooms 12 to 16, lighter in the coarser ones. The
 // models follow the map's rings, as the buildings do: ground the map shows in
 // tiles of a zoom shows the models of the model tiles of that zoom, so they
-// get lighter toward the horizon and end where the rings pass zoom 13. A
+// get lighter toward the horizon and end where the rings pass zoom 12. A
 // camera closer than zoom 16 sees the zoom 16 tiles. No zoom shows another's
 // tiles: where a zoom has no tile there are no models at that zoom. While a
 // tile is on its way, the models that stood on its ground stay.
 message ModelArchiveSettings {
   // The tiles by address: a URL over HTTP(S) with `{z}`, `{x}` and `{y}` in
-  // it, in the XYZ scheme, asked for at zooms 13 to 16. Null, for none. Read
+  // it, in the XYZ scheme, asked for at zooms 12 to 16. Null, for none. Read
   // unless `archiveURL` names an archive. HTTP 204 is a tile with no models.
   // A tile may change under its address, and its ETag changes with it. A
   // query string is sent as written, so a key can live there. The hosted
@@ -2641,7 +2641,7 @@ message ModelArchiveSettings {
   // The camera zoom the models draw from. Below it they are not drawn and
   // stand in for no building, and reaching it they rise out of the ground
   // (`ExtrusionSettings.riseSeconds`). There are no model tiles under zoom
-  // 13. 13 in the day's file, the buildings' zoom. Applies live.
+  // 12. 12 in the day's file, the buildings' zoom. Applies live.
   optional double minimum_zoom = 7 [(range) = { min: 0, max: 24 }];
   // How many zooms coarser the models' tiles are for each doubling of their
   // distance from the camera's eye, counted from the camera's zoom at the
@@ -2649,17 +2649,17 @@ message ModelArchiveSettings {
   // size on the screen. More drops it sooner, where far models shimmer or
   // cost too much, less keeps it farther, and 0 leaves the zooms of the
   // map's rings. The rings bound it: no tile is finer than theirs. The
-  // coarsest is zoom 13. Applies live.
+  // coarsest is zoom 12. Applies live.
   optional double distance_zoom_drop = 13 [(range) = { min: 0, max: 8 }];
   // medium_detail_zoom, high_detail_zoom, detail_switch_margin: the rings
   // and the distance choose a tile's zoom.
   reserved 8, 9, 10;
 }
 
-// Where the map's buildings come from: tiles of their own, zooms 13 to 16,
+// Where the map's buildings come from: tiles of their own, zooms 12 to 16,
 // asked for apart from the map's tiles and from the models'. At those zooms
 // and deeper the buildings of the map's own tiles are never drawn, so with
-// neither address named the map stands no building there. Under zoom 13 the
+// neither address named the map stands no building there. Under zoom 12 the
 // map's tiles still paint theirs flat.
 //
 // A tile is MVT with one layer, `buildings`, of polygons: `kind`

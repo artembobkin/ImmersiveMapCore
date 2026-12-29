@@ -88,6 +88,25 @@ struct ModelTileLighting {
 
 // The fragment's alone: the casters have no group 3.
 @group(3) @binding(0) var<uniform> modelTileLighting: ModelTileLighting;
+@group(3) @binding(1) var sharedSurfaces: texture_2d_array<f32>;
+@group(3) @binding(2) var sharedSurfaceSampler: sampler;
+
+// A draw of a prototype across all visible owners. The first two bindings
+// of group 2 belong to version 6, unused by this pipeline.
+struct ModelPart {
+    origin: vec3f, meters: f32,
+    scale: vec3f, colorLight: u32,
+    turn: vec2f, material: u32, tint: u32,
+    uv: vec4f,
+}
+
+struct ModelParts {
+    minimum: vec4f,
+    inverseSize: vec4f,
+    parts: array<ModelPart>,
+}
+
+@group(2) @binding(2) var<storage, read> modelParts: ModelParts;
 
 // The 16-byte vertex of a model tile, read through the formats WebGPU has:
 // the position as three of four unsigned normalized shorts (the fourth the
@@ -213,6 +232,34 @@ fn compactModelTileVertex(in: CompactModelTileVertexIn, @builtin(instance_index)
     out.cell = vec2f(in.cell) / 256.0;
     out.window = in.windowAndGlass.x | (in.windowAndGlass.y << 8u) | (in.windowAndGlass.z << 16u) | (in.windowAndGlass.w << 24u);
     out.modelMeters = select(f32(modelMeters), kWallUnknownMeters, modelMeters == 0u);
+    out.groundClip[0] = select(1.0, worldPosition.z, kModelTileClipsBelowGround); // clip-distances
+    return out;
+}
+
+fn turnedPart(v: vec3f, turn: vec2f) -> vec3f {
+    return vec3f(v.x * turn.x - v.z * turn.y, -v.x * turn.y - v.z * turn.x, v.y);
+}
+
+@vertex
+fn instancedModelTileVertex(@location(0) position: vec3f, @location(1) normalAndBlend: vec4f,
+                            @location(2) uv: vec2f, @builtin(instance_index) index: u32) -> CompactModelTileVertexOut {
+    // firstInstance = draw record * table length + first placement.
+    let count = arrayLength(&modelParts.parts);
+    let draw = modelTileDraws[index / count];
+    let part = modelParts.parts[index % count];
+    let tile = part.origin + turnedPart(position * part.scale, part.turn);
+    let unit = (tile - modelParts.minimum.xyz) * modelParts.inverseSize.xyz;
+    let worldPosition = draw.model * vec4f(unit, 1.0);
+    let drawnPosition = worldPosition.xyz + (camera.eye - worldPosition.xyz) * draw.depthBias;
+    var out: CompactModelTileVertexOut;
+    out.position = camera.matrix * vec4f(drawnPosition, 1.0);
+    out.worldPosition = worldPosition.xyz;
+    out.worldNormal = normalize(turnedPart(normalAndBlend.xyz, part.turn));
+    out.color = mix(unpack4x8unorm(part.colorLight).rgb, unpack4x8unorm(part.tint).rgb, normalAndBlend.w);
+    out.light = part.colorLight >> 24u;
+    out.cell = part.uv.xy + uv * part.uv.zw;
+    out.window = part.material;
+    out.modelMeters = select(part.meters, kWallUnknownMeters, part.meters == 0.0);
     out.groundClip[0] = select(1.0, worldPosition.z, kModelTileClipsBelowGround); // clip-distances
     return out;
 }
@@ -610,13 +657,42 @@ fn compactModelTileFragment(in: CompactModelTileFragmentIn) -> @location(0) vec4
     let placeDx = dpdx(in.worldPosition);
     let placeDy = dpdy(in.worldPosition);
     if (kModelTileClipsBelowGround && in.worldPosition.z < 0.0) { discard; } // no-clip-distances
-    let normal = normalize(in.worldNormal);
-    let shadowFactor = sampleShadowFactor(shadow, shadowMap, shadowSampler, in.worldPosition, normal);
-    let faceLight = modelTileFaceLight(normal, shadow.lightDirection.xyz);
-    let lit = faceLight * shadowColorMultiplier(shadow, shadowFactor) * modelTileLighting.wall.xyz * modelWallShade(normal, in.worldPosition.z, in.modelMeters);
+    let geometric = normalize(in.worldNormal);
+    let shadowFactor = sampleShadowFactor(shadow, shadowMap, shadowSampler, in.worldPosition, geometric);
     let shape = in.window & 255u;
     let drawsWindows = (shape & 15u) != 0u;
+    var normal = geometric;
     var base = in.color;
+    if (shape == 0x20u) {
+        let albedo = (in.window >> 8u) & 255u;
+        let relief = (in.window >> 16u) & 255u;
+        let strength = f32(in.window >> 24u) / 255.0;
+        let layers = textureNumLayers(sharedSurfaces);
+        if (albedo < layers) {
+            let texel = textureSampleGrad(sharedSurfaces, sharedSurfaceSampler, in.cell, i32(albedo), cellDx, cellDy);
+            base *= select(texel.rgb, texel.aaa, albedo == relief);
+            if (relief < layers && strength > 0.0) {
+                var map = texel.rgb;
+                if (albedo != relief) {
+                    map = textureSampleGrad(sharedSurfaces, sharedSurfaceSampler, in.cell, i32(relief), cellDx, cellDy).rgb;
+                }
+                // Recover the tangent frame from UVs, including mirrored
+                // faces and pitched roofs. Skip collapsed UVs.
+                let side = sign(cellDx.x * cellDy.y - cellDx.y * cellDy.x);
+                let du = (placeDx * cellDy.y - placeDy * cellDx.y) * side;
+                let dv = (placeDy * cellDx.x - placeDx * cellDy.x) * side;
+                let t = du - geometric * dot(geometric, du);
+                let b = dv - geometric * dot(geometric, dv);
+                let delta = map * 2.0 - 1.0;
+                if (min(dot(t,t), dot(b,b)) > 1e-30) {
+                    normal = normalize(geometric * max(0.001, delta.z) +
+                        (normalize(t) * delta.x + normalize(b) * delta.y) * strength);
+                }
+            }
+        }
+    }
+    let faceLight = modelTileFaceLight(normal, shadow.lightDirection.xyz);
+    let lit = faceLight * shadowColorMultiplier(shadow, shadowFactor) * modelTileLighting.wall.xyz * modelWallShade(geometric, in.worldPosition.z, in.modelMeters);
     var glassShare = 0.0;
     if (drawsWindows) {
         // Gradient lengths are independent of screen rotation. The box and

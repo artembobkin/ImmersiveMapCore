@@ -104,6 +104,13 @@
 //!     u8 x 3  the glass, red, green, blue: three columns
 //! ```
 //!
+//! A window code of 0x20 (width zero) selects a shared surface instead.
+//! The two wall coordinates are repeat UVs in 256ths, and the glass bytes
+//! are the colour layer, normal layer (255 for none), and strength / 255.
+//! Equal layer numbers name a packed layer with the tint in alpha and the
+//! tangent-space normal in RGB. Otherwise the colour layer supplies RGB.
+//! Unknown layers fall back to plain paint. No image is in the tile.
+//!
 //! The bay and the storey run evenly between the corners of a face, so a
 //! fragment knows which window's cell it is in and where in the cell, and a
 //! window stands in the middle of its cell. A face over five windows and
@@ -307,6 +314,8 @@ impl CompactTile {
     pub const WINDOW_OFFSET: usize = 16;
     pub const GLASS_OFFSET: usize = 17;
     pub const HEIGHT_OFFSET: usize = 20;
+    /// A face mapped from the renderer's shared material library.
+    pub const SHARED_SURFACE: u8 = 0x20;
     /// The steps of a window's cell a wall's coordinate counts in.
     pub const WALL_STEPS: f32 = 256.0;
     pub const MOST_VERTICES: usize = 65_535;
@@ -319,7 +328,8 @@ impl CompactTile {
     /// equator from zoom 15 down and half that at 16. A power of two.
     pub fn cells_per_side(zoom: u32) -> u32 {
         match zoom {
-            0..=13 => 8,
+            0..=12 => 16,
+            13 => 8,
             14 => 4,
             _ => 2,
         }

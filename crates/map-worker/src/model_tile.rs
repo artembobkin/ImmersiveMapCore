@@ -10,6 +10,8 @@ use std::fmt::{self, Write};
 use std::ops::Range;
 
 use model_tile::astc::{decode_rgba8, rgba8_layer_byte_count};
+use model_tile::building_tile::{instances_of, models_of};
+use model_tile::instances::Instances;
 use model_tile::{CompactTile, ModelTileContents, ModelTileFormatError};
 
 /// What the worker asks of the texture.
@@ -74,6 +76,8 @@ pub struct PreparedCompactTile {
     /// none of whose models casts one.
     pub shadow_vertices: Vec<u8>,
     pub shadow_indices: Vec<u32>,
+    /// Prototype vertices, indices and placement storage in that order.
+    pub instances: Vec<u8>,
 }
 
 /// Decodes and checks a tile of version 7 fetched for z/x/y. Its meta is
@@ -84,7 +88,14 @@ pub struct PreparedCompactTile {
 /// `cells`, each cell's run of the tile's indices and the box of its models,
 /// along the Z-order curve (`CompactTile::cells`).
 pub fn prepare_compact(bytes: &[u8], z: u32, x: u32, y: u32) -> Result<PreparedCompactTile, ModelTileFormatError> {
-    let tile = CompactTile::decode(bytes)?;
+    // The worker cache holds either a plain v7 tile or the two model
+    // fields together. A damaged optional stream leaves the fallback intact.
+    let (models, parts) = if bytes.starts_with(b"IMMT") {
+        (bytes, None)
+    } else {
+        (models_of(bytes)?.ok_or(ModelTileFormatError::BadMagic)?, instances_of(bytes)?)
+    };
+    let tile = CompactTile::decode(models)?;
     if (tile.zoom, tile.x, tile.y) != (z, x, y) {
         return Err(ModelTileFormatError::Malformed(format!("the tile says it is {}/{}/{}", tile.zoom, tile.x, tile.y)));
     }
@@ -113,8 +124,20 @@ pub fn prepare_compact(bytes: &[u8], z: u32, x: u32, y: u32) -> Result<PreparedC
         .iter()
         .map(|cell| format!(r#"{{"firstIndex":{},"indexCount":{},"boundsMinimum":{},"boundsMaximum":{}}}"#, cell.first_index, cell.index_count, vector(&cell.bounds_minimum), vector(&cell.bounds_maximum)))
         .collect();
+    let mut instances = Vec::new();
+    let mut instance_meta = String::new();
+    if let Some(parts) = parts.and_then(|data| Instances::decode(data, &tile).ok()) {
+        let runs = parts.runs.iter().map(|r| {
+            format!("[{},{},{},{},{},{}]", r.model.start, r.model.end, r.indices.start, r.indices.end, r.instances.start, r.instances.end)
+        }).collect::<Vec<_>>();
+        instance_meta = format!(r#","instances":{{"vertexBytes":{},"indexBytes":{},"runs":[{}]}}"#, parts.vertices.len(), parts.indices.len(), runs.join(","));
+        instances.reserve(parts.vertices.len() + parts.indices.len() + parts.storage.len());
+        instances.extend_from_slice(&parts.vertices);
+        instances.extend_from_slice(&parts.indices);
+        instances.extend_from_slice(&parts.storage);
+    }
     let meta = format!(
-        r#"{{"zoom":{},"x":{},"y":{},"vertexCount":{},"indexCount":{},"shadowVertexCount":{},"shadowIndexCount":{},"boundsMinimum":{},"boundsMaximum":{},"positionMatrix":{},"cellsPerSide":{},"cells":[{}],"models":[{}]}}"#,
+        r#"{{"zoom":{},"x":{},"y":{},"vertexCount":{},"indexCount":{},"shadowVertexCount":{},"shadowIndexCount":{},"boundsMinimum":{},"boundsMaximum":{},"positionMatrix":{},"cellsPerSide":{},"cells":[{}],"models":[{}]{instance_meta}}}"#,
         tile.zoom,
         tile.x,
         tile.y,
@@ -129,7 +152,7 @@ pub fn prepare_compact(bytes: &[u8], z: u32, x: u32, y: u32) -> Result<PreparedC
         cells.join(","),
         models.join(","),
     );
-    Ok(PreparedCompactTile { meta, vertices: tile.vertices, indices: tile.indices, shadow_vertices: tile.shadow_vertices, shadow_indices: tile.shadow_indices })
+    Ok(PreparedCompactTile { meta, instances, vertices: tile.vertices, indices: tile.indices, shadow_vertices: tile.shadow_vertices, shadow_indices: tile.shadow_indices })
 }
 
 /// A float as JSON: its shortest exact decimal, `null` for what JSON has

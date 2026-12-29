@@ -27,6 +27,12 @@ pub mod compact;
 pub mod contents;
 mod element;
 mod error;
+pub mod instances;
+
+/// The shared material layers for compact and instanced models. IMSF v1:
+/// magic, version byte, layer count byte, then raw DEFLATE of RGBA8 UNORM,
+/// one 256x256 to 1x1 mip pyramid per layer, largest first. Never in a tile.
+pub static SURFACES: &[u8] = include_bytes!("../surfaces-v1.bin");
 mod vertex;
 pub mod writer;
 
