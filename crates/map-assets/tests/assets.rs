@@ -23,6 +23,25 @@ fn the_overview_is_the_archive_its_readme_records() {
     assert_recorded(include_str!("../overview/README.md"), &map_assets::OVERVIEW);
 }
 
+/// The cloud mask is the cube its README describes: KTX 1, one channel, six
+/// faces of 512 with every mip, each level's rows padded to four bytes.
+#[test]
+fn the_cloud_mask_is_the_cube_its_readme_records() {
+    let asset = &map_assets::CLOUD_MASK;
+    assert_recorded(include_str!("../clouds/README.md"), asset);
+    let bytes = asset.bytes;
+    let word = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+    assert_eq!(&bytes[..12], b"\xABKTX 11\xBB\r\n\x1A\n");
+    assert_eq!([word(12), word(28), word(36), word(40), word(52), word(56), word(60)], [0x0403_0201, 0x8229, 512, 512, 6, 10, 0]);
+    let mut at = 64;
+    for level in 0..10 {
+        let side = 512usize >> level;
+        assert_eq!(word(at) as usize, side * side.next_multiple_of(4), "level {level}");
+        at += 4 + 6 * word(at) as usize;
+    }
+    assert_eq!(at, bytes.len());
+}
+
 #[test]
 fn the_label_images_are_the_files_their_readme_records() {
     let readme = include_str!("../labels/README.md");

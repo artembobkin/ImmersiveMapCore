@@ -7,7 +7,8 @@
 //! the labels are drawn from ([`TEXT_ATLAS`] and [`THIN_TEXT_ATLAS`] with
 //! their metrics, [`POI_SPRITES`] with its layout), and the trees the woods
 //! and the parks stand ([`TREE_MODEL`] and the kinds beside it, each with
-//! its brush, and [`TREE_ZONES`], which says where each stands). Where the files live, their bake
+//! its brush, and [`TREE_ZONES`], which says where each stands), and the clouds of the
+//! globe ([`CLOUD_MASK`]). Where the files live, their bake
 //! lives too: `overview/bake`, `labels/bake`, `trees/bake`.
 //!
 //! The renderers do not depend on this crate: a host hands them the bytes
@@ -102,5 +103,10 @@ pub static ACACIA_TREE_BRUSH: Asset = Asset { name: "tree_acacia_brush.ktx", byt
 /// `map_frame::trees::TreeZones`). Baked by `trees/bake/bake_tree_zones.py`.
 pub static TREE_ZONES: Asset = Asset { name: "tree_zones.imtz", bytes: include_bytes!("../trees/tree_zones.imtz") };
 
+/// The clouds of the globe's cloud layer: the cover of the whole planet as a
+/// cube of 512×512 faces, one channel with every mip, as KTX 1, sampled as a
+/// density by `clouds.wgsl` (`clouds/README.md`). From NASA's Blue Marble.
+pub static CLOUD_MASK: Asset = Asset { name: "blue_marble_clouds.ktx", bytes: include_bytes!("../clouds/blue_marble_clouds.ktx") };
+
 /// Every asset, the list a port's sync writes.
-pub static ASSETS: &[Asset] = &[OVERVIEW, TEXT_ATLAS, TEXT_ATLAS_METRICS, THIN_TEXT_ATLAS, THIN_TEXT_ATLAS_METRICS, POI_SPRITES, POI_SPRITES_LAYOUT, TREE_MODEL, PALM_TREE_MODEL, CONIFER_TREE_MODEL, UMBRELLA_PINE_TREE_MODEL, ACACIA_TREE_MODEL, TREE_BRUSH, PALM_TREE_BRUSH, CONIFER_TREE_BRUSH, UMBRELLA_PINE_TREE_BRUSH, ACACIA_TREE_BRUSH, TREE_ZONES];
+pub static ASSETS: &[Asset] = &[OVERVIEW, TEXT_ATLAS, TEXT_ATLAS_METRICS, THIN_TEXT_ATLAS, THIN_TEXT_ATLAS_METRICS, POI_SPRITES, POI_SPRITES_LAYOUT, TREE_MODEL, PALM_TREE_MODEL, CONIFER_TREE_MODEL, UMBRELLA_PINE_TREE_MODEL, ACACIA_TREE_MODEL, TREE_BRUSH, PALM_TREE_BRUSH, CONIFER_TREE_BRUSH, UMBRELLA_PINE_TREE_BRUSH, ACACIA_TREE_BRUSH, TREE_ZONES, CLOUD_MASK];

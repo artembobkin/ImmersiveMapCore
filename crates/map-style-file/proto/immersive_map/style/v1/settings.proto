@@ -2533,6 +2533,18 @@ message PostProcessingSettings {
   // the narrower one under it. 0 keeps a tight halo around each light, 1
   // only the widest haze.
   optional double bloom_scatter = 6 [(range) = { min: 0, max: 1 }];
+  // Clouds drifting over the globe, under the labels and the pins: the
+  // archived cloud cover of NASA's Blue Marble, not the weather of today,
+  // turning slowly round the pole axis, lit by the globe's light and
+  // leaving a faint shadow on the ground. They fade as the camera nears
+  // the surface and are gone before the globe unrolls, so the flat map has
+  // none. On in the day's file and the night's. One pass over the frame
+  // while the globe shows, which redraws as the clouds drift.
+  optional bool clouds_enabled = 7;
+  // How much of the sky the clouds cover, 0 to 1: 0 is a clear sky and
+  // nothing is drawn, 1 the densest cover the picture holds. 0.5 in the
+  // day's file.
+  optional double cloud_coverage = 8 [(range) = { min: 0, max: 1 }];
 }
 
 // Reuse of dismantled map views. When a screen with a map goes away, its

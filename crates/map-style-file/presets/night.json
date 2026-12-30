@@ -2407,7 +2407,9 @@
     "bloomEnabled": false,
     "bloomThreshold": 0.6,
     "bloomIntensity": 0.8,
-    "bloomScatter": 0.6
+    "bloomScatter": 0.6,
+    "cloudsEnabled": true,
+    "cloudCoverage": 0.5
   },
   "viewReuse": {
     "isEnabled": true,
