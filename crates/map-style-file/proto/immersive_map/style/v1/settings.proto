@@ -888,7 +888,8 @@ message FeatureStyles {
   // has 2), or 2, the rim and a bevel down every corner (about 7). A greater
   // number is 2: the files' 3 was a step that is no more. A zoom left out
   // keeps the sharp
-  // boxes, and so does a detail of 0. Read with `buildingEdgeRadius`, which
+  // boxes, and so does a detail of 0, which is what the day's file and the
+  // night's have. Read with `buildingEdgeRadius`, which
   // is how wide the rounding is. Baked into the prepared tiles, so a change
   // re-parses them.
   optional NumberMap building_edge_detail_by_tile_zoom = 5;
@@ -2494,7 +2495,7 @@ message ImmersiveMapAttributionCreditList {
 }
 
 message PostProcessingSettings {
-  // FXAA over the finished frame, off in the day's file: the engine renders at one
+  // FXAA over the finished frame, off in the day's file and the night's: the engine renders at one
   // sample per pixel with the ground lines antialiased analytically in the
   // tile shaders, and FXAA is the optional extra smoothing of geometry
   // silhouettes (building edges most visibly), at the price of one
@@ -2534,7 +2535,7 @@ message PostProcessingSettings {
   // turning slowly round the pole axis, lit by the globe's light and
   // leaving a faint shadow on the ground. They fade as the camera nears
   // the surface and are gone before the globe unrolls, so the flat map has
-  // none. On in the day's file and the night's. One pass over the frame
+  // none. Off in the day's file and the night's. One pass over the frame
   // while the globe shows, which redraws as the clouds drift.
   optional bool clouds_enabled = 7;
   // How much of the sky the clouds cover, 0 to 1: 0 is a clear sky and
