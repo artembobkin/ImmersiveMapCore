@@ -1094,7 +1094,7 @@
         "buildingEdgeDetailByTileZoom": {
           "16": 3
         },
-        "buildingTones": false
+        "buildingTones": true
       },
       "roadMetrics": {
         "symbolWidthPoints": {

@@ -51,18 +51,16 @@ fn with_other_tones(theme: &ProtomapsBasemapTheme) -> ProtomapsBasemapTheme {
 
 /// The night is its own palette over the day's tiles: past the country view
 /// a dark land and water, light grey labels, the biomes sunk into the dark,
-/// with the day's metrics and visibility. Past the tones of the buildings it
-/// changes colours alone, which the frame reads, so with the day's tones the
-/// tiles' identity is the day's.
+/// with the day's metrics and visibility. It changes colours alone, which
+/// the frame reads, so the tiles' identity is the day's and the switch
+/// between the two prepares no tile again.
 #[test]
 fn the_night_palette_is_dark_over_the_days_tiles() {
     let day = support::day_theme();
     let night = support::night_theme();
     let rgb = |curve: &RgbCurve| curve.value(STREETS);
     let rgba = |curve: &RgbaCurve| curve.value(STREETS);
-    let mut in_the_days_tones = night.clone();
-    in_the_days_tones.features.building_tones = day.features.building_tones;
-    assert_eq!(in_the_days_tones.cache_fingerprint(), day.cache_fingerprint());
+    assert_eq!(night.cache_fingerprint(), day.cache_fingerprint());
     assert!(rgba(&night.layers.land).iter().take(3).sum::<f32>() < 0.5);
     assert!(rgba(&night.layers.water)[1] < rgba(&day.layers.water)[1]);
     let (city, town) = (rgb(&night.labels.city.fill_color), rgb(&night.labels.town.fill_color));

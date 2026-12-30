@@ -896,7 +896,9 @@ message FeatureStyles {
   // Whether the tiles give each plain extruded building one of eight tones
   // by its own identity, which `CityLightingSettings.buildingVariation`
   // draws. Off, the tiles are as they are without it. Baked into the
-  // prepared tiles, so a change re-parses them.
+  // prepared tiles, so a change re-parses them: looks switched on an open
+  // map hold one value here, and one that wants no tones sets
+  // `buildingVariation` to 0.
   optional bool building_tones = 6;
 }
 
