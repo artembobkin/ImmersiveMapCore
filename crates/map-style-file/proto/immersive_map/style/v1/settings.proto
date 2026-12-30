@@ -881,8 +881,8 @@ message FeatureStyles {
   optional double building_edge_radius = 4 [(range) = { min: 0 }];
   // The tile zooms an extruded building's edges are rounded at, and how
   // much of the rounding a tile of each zoom is built with. A building's
-  // tiles are of zooms 11 to 17, the finest under the eye and a zoom coarser
-  // for each doubling of the distance, so the rounding can be kept for the
+  // tiles are of zooms 11 to 17, each of the zoom of the map's ring it
+  // stands in, finer near the camera, so the rounding can be kept for the
   // near buildings, where it is seen, and left out of the far ones, where it
   // is most of their triangles. The detail of a zoom is 1, the rim of the
   // roof alone (about 4 triangles to a footprint edge, where a sharp box
@@ -2132,15 +2132,10 @@ message ExtrusionSettings {
   // the ground to their height, the models of a model archive come up out of
   // it whole, from `ModelArchiveSettings.minimumZoom`.
   optional double rise_seconds = 2 [(range) = { min: 0 }];
-  // How many zooms coarser the buildings' tiles are for each doubling of
-  // their distance from the camera's eye, counted from the camera's zoom at
-  // the point it looks at. 1, as in the day's file, keeps the detail the
-  // same size on the screen. More drops it sooner, where far buildings
-  // shimmer or cost too much, less keeps it farther, and 0 leaves the zooms
-  // of the map's rings. The rings bound it: no tile is finer than theirs,
-  // and none is coarser than the zoom the buildings begin to stand at
-  // (`buildingsMinimumZoom`). Applies live.
-  optional double buildings_distance_zoom_drop = 3 [(range) = { min: 0, max: 8 }];
+  // buildings_distance_zoom_drop: the map's rings alone choose the zoom of
+  // a building tile, it no longer gets coarser with the distance from the
+  // camera's eye.
+  reserved 3;
   // The colours of the extruded buildings by the height of their roofs.
   // An empty list keeps `buildingFillColor`. The colours blend smoothly
   // between the heights and hold past the first and the last. The flat
@@ -2658,17 +2653,9 @@ message ModelArchiveSettings {
   // (`ExtrusionSettings.riseSeconds`). There are no model tiles under zoom
   // 12. 12 in the day's file, a zoom over the buildings' first. Applies live.
   optional double minimum_zoom = 7 [(range) = { min: 0, max: 24 }];
-  // How many zooms coarser the models' tiles are for each doubling of their
-  // distance from the camera's eye, counted from the camera's zoom at the
-  // point it looks at. 1, as in the day's file, keeps the detail the same
-  // size on the screen. More drops it sooner, where far models shimmer or
-  // cost too much, less keeps it farther, and 0 leaves the zooms of the
-  // map's rings. The rings bound it: no tile is finer than theirs. The
-  // coarsest is zoom 12. Applies live.
-  optional double distance_zoom_drop = 13 [(range) = { min: 0, max: 8 }];
-  // medium_detail_zoom, high_detail_zoom, detail_switch_margin: the rings
-  // and the distance choose a tile's zoom.
-  reserved 8, 9, 10;
+  // medium_detail_zoom, high_detail_zoom, detail_switch_margin,
+  // distance_zoom_drop: the map's rings alone choose a tile's zoom.
+  reserved 8, 9, 10, 13;
 }
 
 // Where the map's buildings come from: tiles of their own, zooms 11 to 17,
@@ -3020,11 +3007,9 @@ message RoadArchiveSettings {
   // The camera zoom the roads draw from. There are no road tiles under zoom
   // 13. Applies live.
   optional double minimum_zoom = 9 [(range) = { min: 0, max: 24 }];
-  // How many zooms coarser the roads' tiles are for each doubling of their
-  // distance from the camera's eye, as the models'
-  // (`ModelArchiveSettings.distanceZoomDrop`). The coarsest is zoom 13.
-  // Applies live.
-  optional double distance_zoom_drop = 10 [(range) = { min: 0, max: 8 }];
+  // distance_zoom_drop: the map's rings alone choose a road tile's zoom, as
+  // they do a model tile's.
+  reserved 10;
   // The colour of each material a road tile names. Applies live.
   optional RoadMaterialColors materials = 11;
   // The colour of each paint a marking names. Applies live.
