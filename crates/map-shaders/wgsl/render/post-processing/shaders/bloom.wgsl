@@ -7,9 +7,9 @@
 // that keeps only what is brighter than the threshold (`bloomPrefilterFragment`).
 // That picture is halved twice (`bloomDownFragment`), and the three are
 // mixed back from the smallest up (`bloomUpFragment`), each wider blur with
-// the narrower one under it. The result is added over the world as it is
-// carried onto the screen's picture (`bloomCompositeFragment`, or
-// `bloomAddFragment` after FXAA), before the overlay, so the labels stay sharp.
+// the narrower one under it. The result is added over the picture the
+// post-processing has carried into the frame's target (`bloomAddFragment`),
+// before the overlay, so the labels stay sharp.
 //
 // Everything but the first read and the last add runs on pictures of a
 // sixteenth of the frame's pixels and less, about a sixth of the frame in
@@ -100,17 +100,6 @@ fn widerBlur(uv: vec2f) -> vec3f {
 fn bloomUpFragment(in: BloomVertexOut) -> @location(0) vec4f {
     let narrow = textureSampleLevel(source, sourceSampler, in.uv, 0.0).rgb;
     return vec4f(mix(narrow, widerBlur(in.uv), bloom.scatter), 1.0);
-}
-
-// The world with the glow over it, onto the screen's picture, in a frame
-// without FXAA: `source` is the world as it was drawn and `wider` the
-// finished glow, a quarter of its size. One draw with no blending, five
-// reads a pixel. The alpha is the world's: with transparent space it is the
-// map's coverage, which a glow does not change.
-@fragment
-fn bloomCompositeFragment(in: BloomVertexOut) -> @location(0) vec4f {
-    let world = textureSampleLevel(source, sourceSampler, in.uv, 0.0);
-    return vec4f(world.rgb + widerBlur(in.uv) * bloom.intensity, world.a);
 }
 
 // The glow over a frame FXAA has carried across, drawn with the blend that
