@@ -1916,7 +1916,10 @@ message ShadowSettings {
   // How much each of the ground shade's three bands weighs, 0 for none of
   // it: the narrow one at the wall itself, the close one a few metres wide,
   // and the wide one that fills a street. A larger weight darkens its band
-  // and saturates sooner between walls. 0.9, 1.3 and 1.4 in the day's file.
+  // and saturates sooner between walls. The two at the wall are as dark
+  // under a house as under a tower, and the wide one darkens with the
+  // height, so the day's file has 0.2, 0.3 and 2.4: a house's foot is shaded
+  // lightly, and a street between towers as much as before.
   optional double ground_shade_contact = 14 [(range) = { min: 0, max: 8 }];
   optional double ground_shade_close = 15 [(range) = { min: 0, max: 8 }];
   optional double ground_shade_wide = 16 [(range) = { min: 0, max: 8 }];
