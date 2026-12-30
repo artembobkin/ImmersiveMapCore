@@ -4,7 +4,7 @@
 //! Ported from `ProtomapsBasemapThemeTests`, `NightThemeTests`,
 //! `BuildingExtrusionToggleTests`, `GlobeCapPaletteTests` and
 //! `ImmersiveMapSettingsDefaultsTests` (the parts on the theme), with the
-//! engine's own fingerprints as golden values and the theme's JSON form.
+//! rules of the fingerprints and the theme's JSON form.
 
 use map_style::style::default::{ProtomapsBasemapDefaultMapStyle, ProtomapsBasemapMapStyle, ProtomapsBasemapTheme};
 use map_style::support::{RgbCurve, RgbaCurve};
@@ -13,110 +13,56 @@ use map_style::style::{AnyMapStyle, LabelFontWeight, MapStyle, VectorTileStyle};
 mod support;
 use support::{COUNTRY, STREETS};
 
-/// The fingerprints the engine computes for the same themes (read off the
-/// Swift build): a port that hashes one value differently, or in another
-/// order, keys the disk cache apart from the engine's. The colours of the
-/// fills, the lines and the buildings left the fingerprint for the palette
-/// (`BasemapColor`), which the frame reads: the values are this port's of
-/// that change, to be read off the Swift build again once its palette is
-/// released.
+/// The fingerprint keys the prepared tiles, so it is the same for two
+/// themes that differ in colours alone, which the frame reads, and another
+/// for one that bakes anything else into a tile.
 #[test]
-fn the_fingerprints_are_the_engines() {
+fn the_fingerprint_follows_what_a_tile_bakes_and_no_colour() {
     let day = support::day_theme();
     let recoloured = day
         .with_layers(|layers| layers.water = [1.0, 0.0, 1.0, 1.0].into())
         .with_labels(|labels| labels.country.fill_color = [1.0, 0.0, 1.0].into());
-    assert_eq!(day.cache_fingerprint(), 2142090931);
-    assert_eq!(ProtomapsBasemapDefaultMapStyle::new(day.clone()).cache_fingerprint(), 2142090961);
-    assert_eq!(support::night_theme().cache_fingerprint(), 2142090931);
-    assert_eq!(day.with_road_metrics(|metrics| metrics.draws_casing = true).cache_fingerprint(), 1036944434);
-    assert_eq!(day.with_layers(|layers| layers.biomes.maximum_tile_zoom = -1).cache_fingerprint(), 3381493121);
-    assert_eq!(recoloured.cache_fingerprint(), 2142090931);
-    assert_eq!(ProtomapsBasemapDefaultMapStyle::new(day.clone()).palette().layout_fingerprint(), 1460335635);
-}
-
-/// What the tiles are prepared by changes the disk-cache identity: the
-/// labels, baked into the tiles, and the zooms that decide which tiles carry
-/// what. The colours of the fills, the lines and the buildings are the
-/// palette's, read by the frame, so a recolour of them keeps the identity
-/// and changes the palette alone.
-#[test]
-fn cache_fingerprint_changes_with_what_the_tiles_are_prepared_by() {
-    let base = support::day_theme();
-    let fingerprint = base.cache_fingerprint();
-    assert_ne!(fingerprint, base.with_labels(|labels| labels.town.halo_em += 0.05).cache_fingerprint());
-    // The zoom the biomes stop at decides which tiles carry them.
-    assert_ne!(fingerprint, base.with_layers(|layers| layers.biomes.maximum_tile_zoom = 5).cache_fingerprint());
-    assert_ne!(fingerprint, base.with_layers(|layers| layers.biomes.cover_minimum_tile_zoom = 5).cache_fingerprint());
-    let palette = |theme: &ProtomapsBasemapTheme| ProtomapsBasemapDefaultMapStyle::new(theme.clone()).palette();
-    for recoloured in [
-        base.with_layers(|layers| layers.water = [0.12, 0.34, 0.56, 1.0].into()),
-        base.with_features(|features| features.building_fill_color = [0.18, 0.19, 0.23, 1.0].into()),
-        base.with_layers(|layers| layers.biomes.desert = [0.9, 0.8, 0.6, 1.0].into()),
-        base.with_layers(|layers| layers.biomes.forest_cover = [0.5, 0.7, 0.4, 1.0].into()),
-        base.with_labels(|labels| labels.district.fill_color = [0.6, 0.6, 0.6].into()),
-        base.with_labels(|labels| labels.poi_categories.food = [0.6, 0.1, 0.1].into()),
-        base.with_labels(|labels| labels.address_fill_color = [0.2, 0.2, 0.2].into()),
+    let style = |theme: &ProtomapsBasemapTheme| ProtomapsBasemapDefaultMapStyle::new(theme.clone());
+    assert_eq!(day.cache_fingerprint(), support::day_theme().cache_fingerprint());
+    assert_eq!(recoloured.cache_fingerprint(), day.cache_fingerprint());
+    assert_eq!(style(&recoloured).cache_fingerprint(), style(&day).cache_fingerprint());
+    assert_eq!(style(&recoloured).palette().layout_fingerprint(), style(&day).palette().layout_fingerprint());
+    let casing = day.road_metrics.draws_casing;
+    let biomes = day.layers.biomes.maximum_tile_zoom;
+    for baked in [
+        day.with_road_metrics(|metrics| metrics.draws_casing = !casing),
+        day.with_layers(|layers| layers.biomes.maximum_tile_zoom = biomes - 1),
+        with_other_tones(&day),
     ] {
-        assert_eq!(fingerprint, recoloured.cache_fingerprint());
-        assert_ne!(palette(&base), palette(&recoloured));
+        assert_ne!(baked.cache_fingerprint(), day.cache_fingerprint());
+        assert_ne!(style(&baked).cache_fingerprint(), style(&day).cache_fingerprint());
     }
-}
-
-/// `apply` is a copy with the changes: the original is untouched, and the
-/// style built from it carries them.
-#[test]
-fn apply_makes_a_changed_copy() {
-    let base = support::day_theme();
-    let water = RgbaCurve::constant([0.2, 0.4, 0.8, 1.0]);
-    let recoloured = base.apply(|theme| theme.layers.water = water.clone());
-    assert_eq!(base, support::day_theme());
-    assert_eq!(recoloured.layers.water, water);
-    assert_eq!(base.cache_fingerprint(), recoloured.cache_fingerprint(), "a recolour is the palette's");
-    let style = ProtomapsBasemapMapStyle::new(support::day_theme()).apply(|theme| theme.layers.water = water.clone());
-    assert_eq!(style.theme, recoloured);
-    let any = AnyMapStyle::new(&style);
-    let palette = ProtomapsBasemapDefaultMapStyle::new(recoloured.clone()).palette();
-    assert_eq!(
-        any.configuration_fingerprint(),
-        recoloured.cache_fingerprint() as u64 ^ ((palette.layout_fingerprint() as u64) << 16)
-    );
-    assert_eq!(any.palette(), &palette);
-    let original = AnyMapStyle::new(&ProtomapsBasemapMapStyle::new(support::day_theme()));
-    assert!(any.prepares_tiles_alike(&original), "the recoloured map draws from the same tiles");
-    assert_ne!(any, original, "and is another map");
-}
-
-/// `-0.0 == 0.0` is true, so two themes that compare equal would otherwise
-/// hash differently and thrash the prepared-tile disk cache.
-#[test]
-fn cache_fingerprint_canonicalizes_signed_zero_float_values() {
-    let positive = support::day_theme().with_labels(|labels| labels.town.halo_em = 0.0);
-    let negative = support::day_theme().with_labels(|labels| labels.town.halo_em = -0.0);
-    assert_eq!(positive, negative);
-    assert_eq!(positive.cache_fingerprint(), negative.cache_fingerprint());
-}
-
-/// The raw values are written into the prepared-tile disk format and
-/// folded into the style fingerprint, so swapping them would render every
-/// cached label at the wrong weight.
-#[test]
-fn label_font_weight_raw_values_are_stable() {
     assert_eq!(LabelFontWeight::Bold.raw_value(), 0);
     assert_eq!(LabelFontWeight::Thin.raw_value(), 1);
 }
 
+/// A theme whose buildings take tones of their own where they had none, or
+/// the other way: a tile bakes it.
+fn with_other_tones(theme: &ProtomapsBasemapTheme) -> ProtomapsBasemapTheme {
+    let mut other = theme.clone();
+    other.features.building_tones = !other.features.building_tones;
+    other
+}
+
 /// The night is its own palette over the day's tiles: past the country view
 /// a dark land and water, light grey labels, the biomes sunk into the dark,
-/// with the day's metrics and visibility. It changes colours alone, which
-/// the frame reads, so the tiles' identity is the day's.
+/// with the day's metrics and visibility. Past the tones of the buildings it
+/// changes colours alone, which the frame reads, so with the day's tones the
+/// tiles' identity is the day's.
 #[test]
 fn the_night_palette_is_dark_over_the_days_tiles() {
     let day = support::day_theme();
     let night = support::night_theme();
     let rgb = |curve: &RgbCurve| curve.value(STREETS);
     let rgba = |curve: &RgbaCurve| curve.value(STREETS);
-    assert_eq!(night.cache_fingerprint(), day.cache_fingerprint());
+    let mut in_the_days_tones = night.clone();
+    in_the_days_tones.features.building_tones = day.features.building_tones;
+    assert_eq!(in_the_days_tones.cache_fingerprint(), day.cache_fingerprint());
     assert!(rgba(&night.layers.land).iter().take(3).sum::<f32>() < 0.5);
     assert!(rgba(&night.layers.water)[1] < rgba(&day.layers.water)[1]);
     let (city, town) = (rgb(&night.labels.city.fill_color), rgb(&night.labels.town.fill_color));

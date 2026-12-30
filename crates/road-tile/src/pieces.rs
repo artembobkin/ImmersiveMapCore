@@ -146,7 +146,7 @@ mod tests {
 
     #[test]
     fn an_answer_is_its_pieces_end_to_end() {
-        let (west, east) = ([RoadTile::MAGIC.as_slice(), &[1, 2, 3]].concat(), [RoadTile::MAGIC.as_slice(), &[4]].concat());
+        let (west, east) = ([RoadTile::MAGIC.as_slice(), &[1, 2, 3, 4, 5]].concat(), [RoadTile::MAGIC.as_slice(), &[4]].concat());
         let pieces = [Piece { cells: 0b0011, tile: &west }, Piece { cells: 0b1000_0000, tile: &east }];
         let joined = join(&pieces).unwrap();
         assert_eq!(joined.len(), 8 + 16 + west.len() + east.len());

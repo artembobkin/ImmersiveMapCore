@@ -143,7 +143,7 @@ impl Instances {
         if !data.0.is_empty() || first_instance != count {
             return Err(malformed("the instance runs do not fill the table"));
         }
-        for v in vertex_bytes.chunks_exact(VERTEX_STRIDE) {
+        for v in vertex_bytes.as_chunks::<VERTEX_STRIDE>().0 {
             if [0, 4, 8, 16, 20].iter().any(|&i| !float(v, i).is_finite()) || v[12..15] == [0, 0, 0] {
                 return Err(malformed("invalid prototype vertex"));
             }
@@ -162,8 +162,8 @@ impl Instances {
             previous = run.indices.clone();
             let base = end;
             let span = &index_bytes[previous.start as usize * 4..previous.end as usize * 4];
-            for bytes in span.chunks_exact(4) {
-                let index = u32::from_le_bytes(bytes.try_into().unwrap());
+            for bytes in span.as_chunks::<4>().0 {
+                let index = u32::from_le_bytes(*bytes);
                 if index < base || index >= vertices {
                     return Err(malformed("invalid prototype vertex index"));
                 }
@@ -173,7 +173,7 @@ impl Instances {
         if previous.end != indices || end != vertices {
             return Err(malformed("incomplete prototype table"));
         }
-        for p in placements.chunks_exact(INSTANCE_STRIDE) {
+        for p in placements.as_chunks::<INSTANCE_STRIDE>().0 {
             if [0, 4, 8, 12, 16, 20, 24, 32, 36, 48, 52, 56, 60].iter().any(|&i| !float(p, i).is_finite())
                 || (float(p, 32).powi(2) + float(p, 36).powi(2) - 1.0).abs() >= 0.001
                 || (p[31] != CompactTile::UNLIT && p[31] >= CompactTile::LIGHT_COUNT)

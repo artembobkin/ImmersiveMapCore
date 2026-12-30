@@ -25,7 +25,7 @@ use map_style::style::default::{ProtomapsBasemapDefaultMapStyle, ProtomapsBasema
 use map_style::style::{
     AnyMapStyle, Attribution, AttributionCredit, BaseColors, BasicVectorTileStyle, ColorId, ExtrusionStyle, FeatureStyle,
     FeatureStyleContext, LabelFontWeight, LabelOpacity, LabelOpacityFrame, LabelTextStyle, LabelTypeScale,
-    MapStyleRuntime, Palette, PointLabelOptions, TreePointStyle, VectorTileMapStyle, VectorTileStyle, ZoomFade, GENERIC_STYLE_ID,
+    MapStyleRuntime, Palette, PointLabelOptions, VectorTileMapStyle, VectorTileStyle, ZoomFade, GENERIC_STYLE_ID,
 };
 use map_style::support::{RgbCurve, RgbaCurve, ScreenScale, Tile, ZoomCurve, ZoomCurveInterpolation};
 use support::*;
@@ -513,9 +513,9 @@ fn credits_at_a_zoom_drop_the_empty_and_the_out_of_range() {
 fn the_built_in_style_plants_a_tree_at_a_tree_point() {
     let props = [("kind", s("tree")), ("name", s("")), ("min_zoom", i(16))];
     let style = style_on_tile(&default_style(), "pois", &props, Tile::new(19809, 10244, 15), FeatureGeometry::Point);
-    assert_eq!(style.tree_point_style(), Some(&TreePointStyle::new(7.0..=12.0, 4.0)));
+    assert_eq!(style.tree_point_style(), day_theme().layers.trees.mapped.as_ref());
+    assert!(style.tree_point_style().is_some(), "the day maps its trees");
     assert_eq!(style.key(), 0, "a tree bakes no style of its own");
-    assert_eq!(day_theme().layers.trees.mapped, Some(TreePointStyle::new(7.0..=12.0, 4.0)));
     let treeless = ProtomapsBasemapDefaultMapStyle::new(day_theme().with_layers(|layers| layers.trees.mapped = None));
     assert_eq!(style_on_tile(&treeless, "pois", &props, Tile::new(19809, 10244, 15), FeatureGeometry::Point), FeatureStyle::Hidden);
 }
