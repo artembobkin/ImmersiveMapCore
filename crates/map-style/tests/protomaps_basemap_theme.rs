@@ -144,7 +144,7 @@ fn the_map_style_hands_back_its_theme() {
     let night = AnyMapStyle::new(&ProtomapsBasemapMapStyle::new(support::night_theme()));
     assert_eq!(night.basemap_theme(), Some(&support::night_theme()));
     assert_ne!(night, AnyMapStyle::new(&ProtomapsBasemapMapStyle::new(support::day_theme())));
-    assert_eq!(ProtomapsBasemapMapStyle::new(support::night_theme()).schema().cache_fingerprint(), 5);
+    assert_eq!(ProtomapsBasemapMapStyle::new(support::night_theme()).schema().cache_fingerprint(), map_style::schema::default::ProtomapsBasemapSchema::CACHE_FINGERPRINT);
 }
 
 /// The theme round-trips through JSON under the engine's property names,
