@@ -318,7 +318,7 @@ mod tests {
         let input = &text["placementInputs"][0];
         assert_eq!(
             keys(input),
-            vec!["buildingFeatureId", "collisionPriority", "isLocal", "key", "labelSizePoints", "maxCameraZoom", "minCameraZoom", "sortKey", "uv"]
+            vec!["collisionPriority", "isLocal", "key", "labelSizePoints", "maxCameraZoom", "minCameraZoom", "roofMetres", "sortKey", "uv"]
         );
         assert_eq!(input["maxCameraZoom"], Value::Null, "never goes away");
         let keys_of_labels: Vec<&str> = text["placementInputs"].as_array().unwrap().iter().map(|p| p["key"].as_str().unwrap()).collect();
