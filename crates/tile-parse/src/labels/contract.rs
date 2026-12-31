@@ -35,15 +35,11 @@ pub struct ParsedTextLabel {
     /// The route signs the label draws instead of its text, `None` for a
     /// plain label.
     pub route_shields: Option<RouteShieldStyle>,
-    /// Whether the label rises to the roof of the building it names
-    /// (`PointLabelStyle::stands_on_roof`). The building is in a tile of its
-    /// own, so the frame finds the roof (`buildings::roofs::BuildingRoofs`).
-    pub stands_on_roof: bool,
-    /// The tile feature's id, `None` for a feature without one. A building
-    /// and a point made from the same OSM element share it, which is how a
-    /// label is known to name the building it stands in.
-    #[serde(serialize_with = "optional_u64_as_string")]
-    pub feature_id: Option<u64>,
+    /// The height of the roof the label stands on, in metres over the ground
+    /// (`LabelFacts::roof_height_metres`). 0 for a label on the ground: the
+    /// data gives it no roof, or the style does not lift it
+    /// (`PointLabelStyle::stands_on_roof`).
+    pub roof_metres: f32,
     /// Local detail, shown only near the camera (`PointLabelStyle::is_local`).
     pub is_local: bool,
 }
@@ -80,15 +76,14 @@ impl ParsedTextLabel {
             max_camera_zoom,
             placement,
             route_shields: None,
-            stands_on_roof: false,
-            feature_id: has_feature_id.then_some(feature_id),
+            roof_metres: 0.0,
             is_local: false,
         }
     }
 
     /// A label under a key the label policy minted, with every optional
     /// field at the Swift initializer's default: no icon, every zoom, on the
-    /// screen, no signs, not on a roof, no feature id, not local.
+    /// screen, no signs, not on a roof, not local.
     pub fn new(text: String, position: [i16; 2], key: u64, sort_key: i32, collision_priority: i32, text_style: LabelTextStyle) -> ParsedTextLabel {
         ParsedTextLabel {
             text,
@@ -102,8 +97,7 @@ impl ParsedTextLabel {
             max_camera_zoom: f32::INFINITY,
             placement: LabelPlacement::Screen,
             route_shields: None,
-            stands_on_roof: false,
-            feature_id: None,
+            roof_metres: 0.0,
             is_local: false,
         }
     }
@@ -130,11 +124,4 @@ impl ParsedRoadTextLabel {
 
 pub(crate) fn u64_as_string<S: Serializer>(value: &u64, serializer: S) -> Result<S::Ok, S::Error> {
     serializer.collect_str(value)
-}
-
-fn optional_u64_as_string<S: Serializer>(value: &Option<u64>, serializer: S) -> Result<S::Ok, S::Error> {
-    match value {
-        Some(value) => serializer.collect_str(value),
-        None => serializer.serialize_none(),
-    }
 }

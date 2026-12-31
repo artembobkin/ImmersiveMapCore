@@ -132,8 +132,14 @@ impl TileMvtParser {
             for (index, f) in layer.features.iter().enumerate() {
                 match (&f.style, f.feature.geometry_type) {
                     (FeatureStyle::Hidden, _) => {}
-                    // From this zoom on the buildings are the building tiles', raised and flat alike.
-                    (_, GeometryType::Polygon) if f.facts.building().is_some() && tile.z >= buildings::COARSEST_ZOOM => {}
+                    // From this zoom on the buildings stand from the tile's own part
+                    // of them (`buildings`), raised and flat alike. Here only the
+                    // trees keep off them.
+                    (_, GeometryType::Polygon) if f.facts.building().is_some() && tile.z >= buildings::COARSEST_ZOOM => {
+                        if self.options.carries_buildings(tile.z) {
+                            r.trees.collect_building(&layer.geometry.polygons(&f.feature), tile, &mut result);
+                        }
+                    }
                     (_, GeometryType::Polygon) => self.read_polygons(&r, &layer, index, tile, &mut parse_polygon, &mut result),
                     (style, GeometryType::LineString) => {
                         if let FeatureStyle::Road(road) = style {
@@ -158,8 +164,8 @@ impl TileMvtParser {
         }
         r.ground.finish(tile, self.options.add_test_borders, &mut result);
         result.keeps_quarters = self.options.keeps_quarters(tile.z);
-        // The trees keep off the roads and the fills that stand none, once
-        // every layer is read. The frame clears the ones under the buildings.
+        // The trees keep off the roads, the buildings and the fills that
+        // stand none, once every layer is read.
         r.trees.finish(tile, &mut result);
         result.remove_empty_buckets();
         result

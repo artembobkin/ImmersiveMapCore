@@ -16,7 +16,6 @@
 use std::collections::BTreeSet;
 
 use tile_parse::buildings::packing::{IndexRun, ModelRanges};
-use tile_parse::tile::quarters;
 
 /// The runs of a tile's `index_count` indices to draw when the buildings of
 /// `models` are left out, ascending. `None` when the tile has none of them
@@ -42,37 +41,38 @@ pub fn index_runs(model_ranges: &ModelRanges, index_count: u32, models: &BTreeSe
     Some(runs)
 }
 
-/// How a working buffer lays out the runs it keeps: each quarter's after
-/// another, or one segment for a tile kept whole. The quarters follow one
+/// How a working buffer lays out the runs it keeps: each cell's after
+/// another, or one segment for a tile kept whole. The cells follow one
 /// another without the padding Swift puts between them for Metal: WebGPU
 /// and Vulkan draw from any first index.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkingLayout {
-    /// The runs of each quarter in the tile's own indices.
+    /// The runs of each cell in the tile's own indices.
     pub segments: Vec<Vec<IndexRun>>,
-    /// Where each quarter starts in the working buffer, the count last.
-    /// Empty for a tile kept whole.
-    pub quarter_starts: Vec<u32>,
+    /// Where each cell starts in the working buffer, the count last: what
+    /// `tile_parse::buildings::cells::runs` reads in place of the tile's own
+    /// starts. Empty for a tile kept whole.
+    pub cell_starts: Vec<u32>,
     /// The indices the buffer holds. Zero when every building is hidden and
     /// the tile draws nothing.
     pub index_count: u32,
 }
 
 /// The layout of `runs` (`index_runs`) for a tile with these
-/// `BuildingTileMeta::quarter_index_starts`.
-pub fn working_layout(runs: &[IndexRun], quarter_starts: &[u32]) -> WorkingLayout {
+/// `BuildingTileMeta::cell_index_starts`.
+pub fn working_layout(runs: &[IndexRun], cell_starts: &[u32]) -> WorkingLayout {
     let count = |segment: &[IndexRun]| segment.iter().map(|(start, end)| end - start).sum::<u32>();
-    if quarter_starts.len() != quarters::COUNT + 1 {
-        return WorkingLayout { segments: vec![runs.to_vec()], quarter_starts: Vec::new(), index_count: count(runs) };
+    if cell_starts.len() < 2 {
+        return WorkingLayout { segments: vec![runs.to_vec()], cell_starts: Vec::new(), index_count: count(runs) };
     }
-    let mut layout = WorkingLayout { segments: Vec::new(), quarter_starts: Vec::new(), index_count: 0 };
-    for bounds in quarter_starts.windows(2) {
+    let mut layout = WorkingLayout { segments: Vec::new(), cell_starts: Vec::new(), index_count: 0 };
+    for bounds in cell_starts.windows(2) {
         let segment: Vec<IndexRun> = runs.iter().map(|&(start, end)| (start.max(bounds[0]), end.min(bounds[1]))).filter(|(start, end)| end > start).collect();
-        layout.quarter_starts.push(layout.index_count);
+        layout.cell_starts.push(layout.index_count);
         layout.index_count += count(&segment);
         layout.segments.push(segment);
     }
-    layout.quarter_starts.push(layout.index_count);
+    layout.cell_starts.push(layout.index_count);
     layout
 }
 
@@ -106,13 +106,13 @@ mod tests {
     }
 
     #[test]
-    fn a_tile_by_quarters_keeps_its_quarters_in_the_working_buffer() {
+    fn a_tile_by_cells_keeps_its_cells_in_the_working_buffer() {
         let layout = working_layout(&[(0, 6), (9, 30)], &[0, 9, 15, 24, 30]);
         assert_eq!(layout.segments, [vec![(0, 6)], vec![(9, 15)], vec![(15, 24)], vec![(24, 30)]]);
-        assert_eq!(layout.quarter_starts, [0, 6, 12, 21, 27]);
+        assert_eq!(layout.cell_starts, [0, 6, 12, 21, 27]);
         assert_eq!(layout.index_count, 27);
         let whole = working_layout(&[(0, 6), (9, 12)], &[]);
-        assert_eq!((whole.segments.len(), whole.quarter_starts.len(), whole.index_count), (1, 0, 9));
+        assert_eq!((whole.segments.len(), whole.cell_starts.len(), whole.index_count), (1, 0, 9));
     }
 
     #[test]

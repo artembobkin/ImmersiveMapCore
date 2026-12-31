@@ -1,8 +1,9 @@
 // Copyright (c) 2025-2026 Artem Bobkin.
 // SPDX-License-Identifier: MIT
 
-//! Turns the bytes of one building tile into its arena, its metadata and
-//! its roofs (the Swift `BuildingTileParser`).
+//! Turns the buildings of one tile into their arena and its metadata (the
+//! Swift `BuildingTileParser`): a closer building tile's bytes, or the
+//! building part of a map tile's.
 //!
 //! The format is the engine's own, so its tags are read here and by no
 //! schema. How a building draws is the map style's, asked for each feature
@@ -10,36 +11,37 @@
 //! style that answers a fill has its buildings laid flat, every footprint at
 //! one height, and any other answer leaves the building out.
 //!
-//! A tile coarser than the deepest (`DEEPEST_ZOOM`) keeps its buildings
-//! quarter by quarter, each cut at the quarters' edges as the tile's
-//! children cut theirs (`tile::quarters`).
+//! A tile coarser than the closer ones (`CLOSER_ZOOM`) keeps its buildings
+//! cell by cell, each cut at the cells' edges as the finer tiles of those
+//! squares cut theirs (`cells`).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use map_style::schema::{BuildingExtrusion, Feature as SchemaFeature, FeatureFacts, FeatureProperties};
 use map_style::style::{ExtrusionStyle, FeatureStyle, MapStyleRuntime, TilePolygonStyle};
+use mvt::geometry::Polygon;
 use mvt::{GeometryType, Value};
 
 use super::candidate::BuildingExtrusionCandidate;
 use super::packing::{BuildingTileMeta, pack, write_building_arena};
 use super::reader::{self, PartInfo};
-use super::roofs::{BuildingRoofLookup, BuildingRoofs};
-use super::{DEEPEST_LAYERED_ZOOM, DEEPEST_MERGED_ZOOM, DEEPEST_ZOOM, LAYER_NAME};
+use super::{DEEPEST_LAYERED_ZOOM, DEEPEST_MERGED_ZOOM, LAYER_NAME, cells};
 use crate::coordinate_space::TILE_EXTENT;
+use crate::geom::V2;
 use crate::layer_geometry::LayerGeometry;
 use crate::parse_polygon::ParsePolygon;
 use crate::reading::to_style_tile;
-use crate::tile::{Tile, quarters};
+use crate::tile::Tile;
 
 /// The height of the buildings a style lays flat, in tile units: one for
 /// all, so a volume inside another is found hidden and left out.
 const FLAT_HEIGHT: f32 = 64.0;
 
 /// One tone per source identity, before the feature is clipped into
-/// quarters. The same high bits of the product for every copy and zoom.
+/// cells. The same high bits of the product for every copy and zoom.
 /// The hosted tiles carry a feature id. A source that also names the
-/// parent of a part can share its tone without changing roof lookups.
+/// parent of a part shares its tone.
 fn building_tone(id: u64, props: FeatureProperties<'_, '_>) -> u8 {
     if props.keys().any(|k| matches!(k, "color" | "colour" | "building:colour" | "building:color")) {
         return 0;
@@ -52,13 +54,12 @@ fn building_tone(id: u64, props: FeatureProperties<'_, '_>) -> u8 {
     if identity == 0 { 0 } else { 1 + (identity.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 61) as u8 }
 }
 
-/// A parsed building tile: the arena the GPU takes as it is, its metadata
-/// and the roofs a frame asks.
+/// The parsed buildings of a tile: the arena the GPU takes as it is and its
+/// metadata.
 #[derive(Debug)]
 pub struct PreparedBuildingTile {
     pub arena: Vec<u8>,
     pub meta: BuildingTileMeta,
-    pub roofs: BuildingRoofs,
 }
 
 /// One parser serves every parse of a map, from any thread: it holds nothing
@@ -85,6 +86,14 @@ pub fn read_building<'t>(attributes: &[(&'t str, Value<'t>)]) -> (BuildingExtrus
     (facts, named("model").or_else(|| named("bridge")))
 }
 
+/// The cells of `depth` the polygon may have a piece in.
+fn cells_of(polygon: &Polygon, depth: i32) -> Vec<usize> {
+    let mut points = polygon.exterior.iter().map(|p| V2::new(p.x as f32, p.y as f32));
+    let Some(first) = points.next() else { return Vec::new() };
+    let (minimum, maximum) = points.fold((first, first), |(min, max), p| (V2::new(min.x.min(p.x), min.y.min(p.y)), V2::new(max.x.max(p.x), max.y.max(p.y))));
+    cells::reached(depth, minimum, maximum)
+}
+
 impl BuildingTileParser {
     pub fn new(style: MapStyleRuntime) -> BuildingTileParser {
         BuildingTileParser { style }
@@ -95,9 +104,8 @@ impl BuildingTileParser {
     pub fn parse(&self, tile: Tile, mvt_bytes: &[u8]) -> Result<Option<PreparedBuildingTile>, mvt::DecodeError> {
         let decoded = mvt::Tile::decode(mvt_bytes)?;
         let mut parse_polygon = ParsePolygon::new();
-        let keeps_quarters = tile.z < DEEPEST_ZOOM;
+        let cell_depth = cells::depth(tile.z);
         let mut candidates: Vec<BuildingExtrusionCandidate> = Vec::new();
-        let mut outline_ids: BTreeSet<u64> = BTreeSet::new();
         let mut styles: BTreeMap<u8, TilePolygonStyle> = BTreeMap::new();
         let mut is_flat = false;
 
@@ -133,28 +141,25 @@ impl BuildingTileParser {
                     _ => continue,
                 };
                 let id = feature.id.unwrap_or(0);
-                if !facts.is_part && id != 0 {
-                    outline_ids.insert(id);
-                }
                 let polygons = geometry.polygons(feature);
                 let Some(mut volume) = reader::extrusion(id, &facts, model_id.map(Arc::from), &extrusion, &polygons, parts, tile) else { continue };
                 // One table and one batched draw. The choice precedes
-                // every cut of this feature, including its quarters.
+                // every cut of this feature, including its cells.
                 if extrusion.varies_by_building && model_id.is_none() {
                     volume.tone = building_tone(volume.building_id, schema.properties);
                 }
                 let key = extrusion.key;
                 styles.entry(key).or_insert_with(|| TilePolygonStyle::new(extrusion.color, &self.style.palette));
                 for polygon in &polygons {
-                    if !keeps_quarters {
+                    if cell_depth == 0 {
                         if let Some(geometry) = parse_polygon.parse_geometry(polygon, TILE_EXTENT) {
                             candidates.extend(reader::candidate(polygon, &geometry, key, &volume, None));
                         }
                         continue;
                     }
-                    for quarter in 0..quarters::COUNT {
-                        if let Some(piece) = parse_polygon.parse_geometry_within(polygon, quarters::square(quarter)) {
-                            candidates.extend(reader::candidate(polygon, &piece, key, &volume, Some(quarter)));
+                    for cell in cells_of(polygon, cell_depth) {
+                        if let Some(piece) = parse_polygon.parse_geometry_within(polygon, cells::square(cell, cell_depth)) {
+                            candidates.extend(reader::candidate(polygon, &piece, key, &volume, Some(cell)));
                         }
                     }
                 }
@@ -162,21 +167,12 @@ impl BuildingTileParser {
         }
 
         // Only once every feature is read: an outline can come after its parts.
-        let mut tops: BTreeMap<u64, f32> = BTreeMap::new();
-        for c in &candidates {
-            let top = tops.entry(c.building_id).or_insert(0.0);
-            *top = top.max(c.top_height);
-        }
-        let (volumes, meshes_by_style) = if tile.z <= DEEPEST_LAYERED_ZOOM && !is_flat {
-            reader::layered_meshes(candidates)
-        } else {
-            reader::extruded_meshes(&candidates)
-        };
-        let mesh = pack(&meshes_by_style, &styles, keeps_quarters);
+        let meshes_by_style = reader::extruded_meshes(candidates, cell_depth, tile.z <= DEEPEST_LAYERED_ZOOM && !is_flat);
+        let mesh = pack(&meshes_by_style, &styles, cell_depth);
         if mesh.indices.is_empty() {
             return Ok(None);
         }
         let (arena, meta) = write_building_arena(mesh, is_flat);
-        Ok(Some(PreparedBuildingTile { arena, meta, roofs: BuildingRoofs::new(tops, outline_ids, BuildingRoofLookup::new(&volumes)) }))
+        Ok(Some(PreparedBuildingTile { arena, meta }))
     }
 }

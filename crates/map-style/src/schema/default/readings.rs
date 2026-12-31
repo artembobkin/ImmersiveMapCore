@@ -20,6 +20,10 @@ const ROUTE_SLOT_COUNT: usize = 6;
 /// are spelled into the stitching key.
 const DRAWING_ATTRIBUTES: [&str; 7] = ["kind", "kind_detail", "is_link", "oneway", "layer", "is_bridge", "is_tunnel"];
 
+/// The height of the roof a point stands on, in metres: a tag of the points
+/// the map's tiles name (`pois`, and the house numbers of `buildings`).
+const ROOF_HEIGHT: &str = "roof_height";
+
 impl ProtomapsBasemapSchema {
     /// A road's structure, layer, name, label, routes and stitching key.
     ///
@@ -70,13 +74,14 @@ impl ProtomapsBasemapSchema {
     }
 
     /// An address point's house number, `addr_housenumber`, as a label.
-    /// `None` for a point without one.
+    /// `None` for a point without one. `roof_height` is the roof it stands
+    /// on, in metres.
     pub fn house_number<'a>(&self, properties: &FeatureProperties<'_, 'a>) -> Option<LabelFacts<'a>> {
         let number = trim_whitespaces(properties.string("addr_housenumber")?);
         if number.is_empty() {
             return None;
         }
-        Some(LabelFacts::named(number))
+        Some(LabelFacts { roof_height_metres: properties.metres(ROOF_HEIGHT), ..LabelFacts::named(number) })
     }
 
     /// A building's heights and whether it is a part. Heights come from
@@ -110,6 +115,7 @@ impl ProtomapsBasemapSchema {
     /// string for a script the engine does not draw that way. A regional
     /// code (`zh-Hans`) is also filed under its language (`zh`) where that
     /// is free, since the map's language asks by the code before the dash.
+    /// `roof_height` is the roof the feature's label stands on, in metres.
     /// `None` for a feature that carries no name at all.
     pub fn names<'a>(&self, properties: &FeatureProperties<'_, 'a>) -> Option<LabelFacts<'a>> {
         let mut name: Option<&'a str> = None;
@@ -144,7 +150,7 @@ impl ProtomapsBasemapSchema {
         if name.is_none() && names_by_language.is_empty() {
             return None;
         }
-        Some(LabelFacts { name: name.map(Cow::Borrowed), names_by_language, names_water_body: false })
+        Some(LabelFacts { name: name.map(Cow::Borrowed), names_by_language, names_water_body: false, roof_height_metres: properties.metres(ROOF_HEIGHT) })
     }
 }
 

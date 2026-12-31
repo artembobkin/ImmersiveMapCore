@@ -624,12 +624,11 @@ pub struct PointLabelStyle {
     /// map draws its text alone: the icon, the ranks and the minimum camera
     /// zoom belong to the screen labels.
     pub placement: LabelPlacement,
-    /// Whether a screen label naming a building stands on its roof. A label
-    /// naming the building itself, the same OSM element as the building,
-    /// rises to the roof wherever the frame draws that building, or a model
-    /// in its place, and one naming something inside it stays on the
-    /// ground. On the ground where the frame draws no buildings (the globe, a zoom
-    /// coarser than the building tiles).
+    /// Whether a screen label stands on the roof of its building, as high as
+    /// the data says it is (`LabelFacts::roof_height_metres`), wherever the
+    /// frame raises its buildings. A label the data gives no roof stays on
+    /// the ground, and so does every one where the frame draws no buildings
+    /// (the globe, a coarse zoom).
     pub stands_on_roof: bool,
     /// Whether the label is local detail, shown only near the camera: the
     /// house numbers, a memorial's plaque, a ticket office, the things one

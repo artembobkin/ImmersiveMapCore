@@ -1,8 +1,9 @@
 // Copyright (c) 2025-2026 Artem Bobkin.
 // SPDX-License-Identifier: MIT
 
-//! Which tiles of a pyramid of its own, the buildings' or the models', a
-//! frame shows over the map's ground, a port of the Swift `PyramidCoverage`.
+//! Which tiles of a pyramid of its own, the roads', a frame shows over the
+//! map's ground, and which tiles stand next to the ones in view, a port of the
+//! Swift `PyramidCoverage`.
 //!
 //! The pyramid follows the map's rings (`view::coverage`): the ground of a
 //! target is shown by the pyramid's tiles of the target's own zoom, so a far
@@ -17,20 +18,84 @@
 //! distance from the camera's eye.
 //!
 //! The map may place a far ring's coarse tile partly under a nearer ring's
-//! finer ones, and its stencil keeps the finer. Buildings and models have no
-//! such order, so here each piece of ground is in one tile: a coarse tile
-//! with a finer one in it gives its ground to its children.
+//! finer ones, and its stencil keeps the finer. Roads and models have no such
+//! order, so here each piece of ground is in one tile. A tile of the map with
+//! a finer one in it stays the tile of its ground, and draws the cells of its
+//! models that hold nothing finer (`pieces`,
+//! `tile_parse::buildings::cells`). A pyramid whose tiles are not kept by
+//! cells (the roads') has the squares themselves for its tiles (`squares`):
+//! there a coarse tile gives its ground to its children.
 //!
-//! `squares_flat` and `neighbours_flat` take the same as flat `i32` arrays
-//! of z, x, y, wrap, for a host that calls across a binding.
+//! The `_flat` functions take the same as flat `i32` arrays, for a host that
+//! calls across a binding: a square is z, x, y, wrap, and a piece its square
+//! and then its tile.
 
 use std::collections::HashSet;
 use std::ops::RangeInclusive;
 
+use tile_parse::buildings::cells;
+
+use crate::ground_squares::holders;
 use crate::planner::{Slot, T};
 
-/// Ints per square of the flat arrays.
+/// Ints per square and per piece of the flat arrays.
 pub const SQUARE_STRIDE: usize = 4;
+pub const PIECE_STRIDE: usize = 8;
+
+/// A square of the ground and the tile that shows it: the square's own tile,
+/// or one over it, which shows the square by its cells.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Piece {
+    pub square: Slot,
+    pub tile: Slot,
+}
+
+impl Piece {
+    /// The cells of the tile the piece is.
+    pub fn cells(&self) -> u64 {
+        cells::mask_in(&self.square.tile.into(), &self.tile.tile.into())
+    }
+}
+
+/// The ground of the frame's targets and the tiles of the map that show it:
+/// the tile of each target, whole, or by its cells where finer ones lie in it.
+/// No two pieces share ground. Ground next to a finer tile that is less than a
+/// cell of the coarse one stays bare.
+pub fn pieces(targets: &[Slot]) -> Vec<Piece> {
+    pieces_of(disjoint(targets), targets)
+}
+
+/// The pieces next to `pieces`, in tiles of the zoom of the tile each is next
+/// to, by the bounds of `neighbours`. The map's tiles beside the view, asked
+/// for after the ones in it for the models that reach over their edges, are
+/// these of `tile_parse::buildings::ZOOMS_BESIDE_THE_VIEW`.
+pub fn piece_neighbours(pieces: &[Piece], base_zoom: i32, center: (i32, i32), reach: Option<i32>) -> Vec<Piece> {
+    let tiles: Vec<Slot> = pieces.iter().map(|piece| piece.tile).collect();
+    let mut squares: Vec<Slot> = pieces.iter().map(|piece| piece.square).collect();
+    let taken: HashSet<Slot> = squares.iter().copied().collect();
+    let ring = ring(&tiles, &taken, base_zoom, center, reach);
+    squares.extend_from_slice(&ring);
+    let mut next_to = disjoint(&squares);
+    next_to.retain(|square| !taken.contains(square));
+    pieces_of(next_to, &ring)
+}
+
+/// Squares cut from `tiles` (`disjoint`), each with its tile: a square that is
+/// none of them is of the nearest tile over it, which was cut. One finer than
+/// that tile's cells is left out.
+fn pieces_of(squares: Vec<Slot>, tiles: &[Slot]) -> Vec<Piece> {
+    let whole: HashSet<Slot> = tiles.iter().copied().collect();
+    squares
+        .into_iter()
+        .filter_map(|square| {
+            let tile = (0..=cells::DEEPEST).find_map(|depth| {
+                let tile = Slot { tile: square.tile.parent_at(square.tile.z - depth)?, wrap: square.wrap };
+                whole.contains(&tile).then_some(tile)
+            })?;
+            (square.tile.z - tile.tile.z <= cells::depth(tile.tile.z)).then_some(Piece { square, tile })
+        })
+        .collect()
+}
 
 /// The tiles over the frame's targets, in the targets' order, each once and
 /// no two on the same ground. `base_zoom` is the zoom of the frame's finest
@@ -55,24 +120,29 @@ pub fn squares(targets: &[Slot], base_zoom: i32, camera_zoom: f64, zooms: &Range
 /// `center`, `None` for no bound), so nothing stands past them.
 pub fn neighbours(squares: &[Slot], base_zoom: i32, center: (i32, i32), reach: Option<i32>) -> Vec<Slot> {
     let taken: HashSet<Slot> = squares.iter().copied().collect();
-    let is_on_taken_ground = |square: Slot| (0..=square.tile.z).any(|zoom| square.tile.parent_at(zoom).is_some_and(|tile| taken.contains(&Slot { tile, wrap: square.wrap })));
-    let mut seen = taken.clone();
-    let mut all = squares.to_vec();
-    for &square in squares {
-        for dy in -1..=1 {
-            for dx in -1..=1 {
-                let Some(neighbour) = offset(square, dx, dy) else { continue };
-                if seen.insert(neighbour) && reach.is_none_or(|reach| is_within(reach, center, base_zoom, neighbour)) && !is_on_taken_ground(neighbour) {
-                    all.push(neighbour);
-                }
-            }
-        }
-    }
+    let all = [squares, &ring(squares, &taken, base_zoom, center, reach)].concat();
     // A coarse neighbour may hold finer squares: its other children are the
     // neighbours there.
     let mut out = disjoint(&all);
     out.retain(|square| !taken.contains(square));
     out
+}
+
+/// The squares next to `tiles`, each of its tile's zoom, off the ground of the
+/// `taken` squares. One may hold some of them.
+fn ring(tiles: &[Slot], taken: &HashSet<Slot>, base_zoom: i32, center: (i32, i32), reach: Option<i32>) -> Vec<Slot> {
+    let is_on_taken_ground = |square: Slot| (0..=square.tile.z).any(|zoom| square.tile.parent_at(zoom).is_some_and(|tile| taken.contains(&Slot { tile, wrap: square.wrap })));
+    let mut seen = taken.clone();
+    let mut ring = Vec::new();
+    for &tile in tiles {
+        for (dx, dy) in (-1..=1).flat_map(|dy| (-1..=1).map(move |dx| (dx, dy))).filter(|&step| step != (0, 0)) {
+            let Some(neighbour) = offset(tile, dx, dy) else { continue };
+            if seen.insert(neighbour) && reach.is_none_or(|reach| is_within(reach, center, base_zoom, neighbour)) && !is_on_taken_ground(neighbour) {
+                ring.push(neighbour);
+            }
+        }
+    }
+    ring
 }
 
 /// The squares with every one that holds another given to its children, down
@@ -93,20 +163,6 @@ pub fn disjoint(squares: &[Slot]) -> Vec<Slot> {
         add(square, &holders, &mut seen, &mut out);
     }
     out
-}
-
-/// Every tile that holds one of `squares` and is not it.
-fn holders(squares: &[Slot]) -> HashSet<Slot> {
-    let mut holders = HashSet::new();
-    for square in squares {
-        for zoom in (0..square.tile.z).rev() {
-            let Some(tile) = square.tile.parent_at(zoom) else { break };
-            if !holders.insert(Slot { tile, wrap: square.wrap }) {
-                break;
-            }
-        }
-    }
-    holders
 }
 
 fn add_descendants(square: Slot, zoom: i32, out: &mut Vec<Slot>) {
@@ -159,8 +215,32 @@ pub fn neighbours_flat(squares: &[i32], base_zoom: i32, center_x: i32, center_y:
     write_squares(&neighbours(&read_squares(squares), base_zoom, (center_x, center_y), (reach >= 0).then_some(reach)))
 }
 
+pub(crate) fn read_pieces(flat: &[i32]) -> Vec<Piece> {
+    let slots = read_squares(flat);
+    slots.as_chunks::<2>().0.iter().map(|&[square, tile]| Piece { square, tile }).collect()
+}
+
+pub(crate) fn write_pieces(pieces: &[Piece]) -> Vec<i32> {
+    write_squares(&pieces.iter().flat_map(|piece| [piece.square, piece.tile]).collect::<Vec<Slot>>())
+}
+
+/// `pieces` over flat arrays.
+pub fn pieces_flat(targets: &[i32]) -> Vec<i32> {
+    write_pieces(&pieces(&read_squares(targets)))
+}
+
+/// `piece_neighbours` over flat arrays, the ones in tiles of the zooms
+/// `coarsest` to `deepest`. A negative `reach` is no bound.
+pub fn piece_neighbours_flat(pieces: &[i32], base_zoom: i32, center_x: i32, center_y: i32, reach: i32, coarsest: i32, deepest: i32) -> Vec<i32> {
+    let mut beside = piece_neighbours(&read_pieces(pieces), base_zoom, (center_x, center_y), (reach >= 0).then_some(reach));
+    beside.retain(|piece| (coarsest..=deepest).contains(&piece.tile.tile.z));
+    write_pieces(&beside)
+}
+
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use map_geo::FlatRenderState;
 
     use super::*;
@@ -242,6 +322,66 @@ mod tests {
         let around = neighbours(&slots(&[T { z: 13, x: 0, y: 0 }]), 13, (0, 0), None);
         assert_eq!(around.len(), 5, "none past the top");
         assert!(around.contains(&Slot { tile: T { z: 13, x: 8191, y: 0 }, wrap: -1 }));
+    }
+
+    fn assert_no_shared_ground(squares: &[Slot]) {
+        assert_eq!(disjoint(squares), squares, "no two on the same ground");
+    }
+
+    fn cells_by_tile(tiles: &[T]) -> BTreeMap<T, u64> {
+        let pieces = pieces(&slots(tiles));
+        assert_no_shared_ground(&pieces.iter().map(|piece| piece.square).collect::<Vec<_>>());
+        let mut out = BTreeMap::new();
+        for piece in pieces {
+            *out.entry(piece.tile.tile).or_default() |= piece.cells();
+        }
+        out
+    }
+
+    /// The far tile stays, and draws the cells the near one leaves it. No tile
+    /// of a zoom between is wanted.
+    #[test]
+    fn a_coarse_tile_is_shown_by_the_cells_a_finer_one_leaves_it() {
+        for near in [CELL.children()[1], CELL] {
+            for depth in 1..=3 {
+                let far = near.parent_at(near.z - depth).unwrap();
+                if far.z < 11 || cells::depth(far.z) < depth {
+                    continue;
+                }
+                let expected = BTreeMap::from([(near, cells::ALL), (far, !cells::mask_in(&near.into(), &far.into()))]);
+                assert_eq!(cells_by_tile(&[near, far]), expected, "{near:?} in {far:?}");
+            }
+        }
+
+        // Finer than the coarse tile's cells: the rest of the cell is bare.
+        let near = CELL.children()[0].children()[0];
+        let far = near.parent_at(13).unwrap();
+        let bare = near.parent_at(15).unwrap();
+        assert_eq!(cells_by_tile(&[near, far]), BTreeMap::from([(near, cells::ALL), (far, !cells::mask_in(&bare.into(), &far.into()))]));
+    }
+
+    /// The tiles of a view over Lower Manhattan: the buildings' are the map's,
+    /// tile for tile, and the ones next to the view are no finer than the tile
+    /// they are next to.
+    #[test]
+    fn the_tiles_of_the_pieces_are_the_maps_own() {
+        let targets = slots(&[
+            T { z: 14, x: 4823, y: 6159 }, T { z: 14, x: 4823, y: 6160 }, T { z: 14, x: 4823, y: 6161 },
+            T { z: 14, x: 4824, y: 6159 }, T { z: 14, x: 4824, y: 6160 },
+            T { z: 13, x: 2411, y: 3079 }, T { z: 13, x: 2412, y: 3079 }, T { z: 13, x: 2412, y: 3080 },
+            T { z: 12, x: 1205, y: 1539 }, T { z: 12, x: 1206, y: 1539 }, T { z: 12, x: 1206, y: 1540 },
+            T { z: 10, x: 301, y: 384 },
+        ]);
+        let pieces = pieces(&targets);
+        assert_eq!(pieces.iter().map(|piece| piece.tile).collect::<HashSet<_>>(), targets.iter().copied().collect::<HashSet<_>>());
+        let beside = piece_neighbours(&pieces, 14, (4823, 6160), None);
+        assert!(!beside.is_empty());
+        assert_no_shared_ground(&pieces.iter().chain(&beside).map(|piece| piece.square).collect::<Vec<_>>());
+
+        let flat = pieces_flat(&write_squares(&targets));
+        assert_eq!(read_pieces(&flat), pieces);
+        let expected: Vec<Piece> = beside.into_iter().filter(|piece| (13..=15).contains(&piece.tile.tile.z)).collect();
+        assert_eq!(read_pieces(&piece_neighbours_flat(&flat, 14, 4823, 6160, -1, 13, 15)), expected);
     }
 
     #[test]

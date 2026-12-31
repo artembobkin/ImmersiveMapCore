@@ -93,8 +93,9 @@ pub struct BuildingExtrusionCandidate {
     pub edge_radius: f32,
     /// How much of the rounding it is built with.
     pub edge_detail: EdgeDetail,
-    /// The quarter of its tile the footprint was cut to, `None` for a tile kept whole.
-    pub quarter: Option<usize>,
+    /// The cell of its tile the footprint was cut to (`cells`, at the depth
+    /// of the tile's zoom), `None` for a tile kept whole.
+    pub cell: Option<usize>,
     /// The model that stands in for the building, `None` for none.
     pub model_id: Option<Arc<str>>,
     /// The edges of its rings that stand no wall: another volume's wall

@@ -10,7 +10,7 @@
 use std::collections::BTreeMap;
 
 use crate::coordinate_space::TILE_EXTENT_F64;
-use crate::trees;
+use crate::{buildings, trees};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct TileParseOptions {
@@ -37,6 +37,10 @@ pub struct TileParseOptions {
     pub tree_minimum_source_zoom: Option<i32>,
     /// The most trees a tile keeps.
     pub tree_maximum_per_tile: i32,
+    /// Whether the map draws buildings from `buildings::COARSEST_ZOOM` on: the
+    /// tile then keeps them (`carries_buildings`), and its trees keep off
+    /// them.
+    pub buildings_enabled: bool,
 }
 
 impl TileParseOptions {
@@ -57,6 +61,7 @@ impl TileParseOptions {
         ground_relief_enabled: bool,
         tree_minimum_source_zoom: Option<i32>,
         tree_maximum_per_tile: i32,
+        buildings_enabled: bool,
     ) -> TileParseOptions {
         let clamp = |g: i32| g.clamp(*Self::GROUND_FLATTENING_GRID_RANGE.start(), *Self::GROUND_FLATTENING_GRID_RANGE.end());
         TileParseOptions {
@@ -69,12 +74,13 @@ impl TileParseOptions {
             ground_relief_enabled,
             tree_minimum_source_zoom: tree_minimum_source_zoom.map(|zoom| zoom.max(trees::COARSEST_ZOOM)),
             tree_maximum_per_tile: tree_maximum_per_tile.max(0),
+            buildings_enabled,
         }
     }
 
     /// The Swift initializer's defaults for everything after the labels.
     pub fn basic(labels_enabled: bool) -> TileParseOptions {
-        TileParseOptions::new(labels_enabled, false, None, None, 16, BTreeMap::new(), false, None, 0)
+        TileParseOptions::new(labels_enabled, false, None, None, 16, BTreeMap::new(), false, None, 0, true)
     }
 
     /// The grid a flattened tile of `tile_zoom` keeps to.
@@ -106,6 +112,13 @@ impl TileParseOptions {
         }
     }
 
+    /// Whether a tile keeps its buildings to stand them: the part of its
+    /// bytes a `buildings::tile_parser::BuildingTileParser` takes
+    /// (`model_tile::building_tile::building_part`).
+    pub fn carries_buildings(&self, tile_zoom: i32) -> bool {
+        self.buildings_enabled && tile_zoom >= buildings::COARSEST_ZOOM
+    }
+
     pub fn flattens_ground(&self, tile_zoom: i32) -> bool {
         self.ground_flattening_from_tile_zoom.is_some_and(|from| tile_zoom >= from)
     }
@@ -117,7 +130,7 @@ mod tests {
 
     #[test]
     fn the_grid_is_clamped_to_a_vertex_per_height_of_a_terrain_tile() {
-        let options = TileParseOptions::new(true, false, None, Some(10), 0, BTreeMap::from([(14, 512), (15, 1000)]), true, None, 0);
+        let options = TileParseOptions::new(true, false, None, Some(10), 0, BTreeMap::from([(14, 512), (15, 1000)]), true, None, 0, true);
         assert_eq!(options.ground_flattening_grid_for(12), 1);
         assert_eq!(options.ground_flattening_grid_for(14), 512);
         assert_eq!(options.ground_flattening_grid_for(15), 512);

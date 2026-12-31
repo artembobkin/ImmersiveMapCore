@@ -5,8 +5,10 @@
 
 use std::collections::{HashMap, HashSet};
 
+use tile_parse::buildings::cells;
 use tile_parse::buildings::mesh_builder::{EdgeDetail, ParsedExtrudedMesh, build};
 use tile_parse::geom::{V2, V3};
+use tile_parse::parse_polygon::ClipSquare;
 use tile_parse::parsed_polygon::ParsedPolygon;
 
 fn v(x: f32, y: f32) -> V2 {
@@ -21,13 +23,13 @@ fn ell() -> Vec<V2> {
     vec![v(1000.0, 1000.0), v(1300.0, 1000.0), v(1300.0, 1100.0), v(1100.0, 1100.0), v(1100.0, 1300.0), v(1000.0, 1300.0)]
 }
 
-fn mesh(exterior: &[V2], top: f32, radius: f32, quarter: Option<usize>) -> ParsedExtrudedMesh {
-    detailed_mesh(exterior, top, radius, EdgeDetail::Corners, quarter)
+fn mesh(exterior: &[V2], top: f32, radius: f32, cell: Option<ClipSquare>) -> ParsedExtrudedMesh {
+    detailed_mesh(exterior, top, radius, EdgeDetail::Corners, cell)
 }
 
-fn detailed_mesh(exterior: &[V2], top: f32, radius: f32, detail: EdgeDetail, quarter: Option<usize>) -> ParsedExtrudedMesh {
+fn detailed_mesh(exterior: &[V2], top: f32, radius: f32, detail: EdgeDetail, cell: Option<ClipSquare>) -> ParsedExtrudedMesh {
     let roof = ParsedPolygon::new(exterior.to_vec(), vec![0, 1, 2, 0, 2, 3]);
-    build(exterior, &[], &roof, 0.0, top, radius, detail, 4096.0, quarter, &[]).expect("a mesh")
+    build(exterior, &[], &roof, 0.0, top, radius, detail, 4096.0, cell, &[]).expect("a mesh")
 }
 
 type PointKey = (u32, u32, u32);
@@ -122,11 +124,11 @@ fn the_tile_edge_stays_sharp() {
 }
 
 #[test]
-fn the_quarter_edge_stays_sharp() {
+fn the_edge_of_a_cell_stays_sharp() {
     let clipped = vec![v(1800.0, 3000.0), v(2048.0, 3000.0), v(2048.0, 3200.0), v(1800.0, 3200.0)];
     let face_east = |m: &ParsedExtrudedMesh| m.vertices.iter().any(|v| (v.normal.x - 1.0).abs() < 0.01);
     assert!(face_east(&mesh(&clipped, 80.0, 10.0, None)));
-    let cut = mesh(&clipped, 80.0, 10.0, Some(0));
+    let cut = mesh(&clipped, 80.0, 10.0, Some(cells::square(0, 1)));
     assert!(!face_east(&cut));
     let rim: HashSet<(u32, u32, u32)> = cut.vertices.iter().filter(|v| v.position.z == 80.0 && v.normal.z > 0.99 && v.position.x == 2048.0).map(|v| key(v.position)).collect();
     assert_eq!(rim, HashSet::from([key(V3::new(2048.0, 3000.0, 80.0)), key(V3::new(2048.0, 3200.0, 80.0))]));

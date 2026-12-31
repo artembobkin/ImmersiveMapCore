@@ -3,9 +3,8 @@
 
 //! The trees of a tile (the Swift `TreeFeatureReader`): the fills that grow
 //! them and the roads they keep off are gathered as the layers are read, and
-//! the trees are placed once every layer is in, since the roads can come
-//! after the woods. The buildings are in tiles of their own, and the frame
-//! clears the trees under them (`map_frame::buildings`).
+//! the trees are placed once every layer is in, since the roads and the
+//! buildings can come after the woods.
 
 use map_style::style::{FillStyle, RoadLevel, RoadStyle, TreePointStyle};
 use mvt::geometry::{Point, Polygon};
@@ -25,6 +24,10 @@ pub struct TreeFeatureReader {
 
 fn render_ring(ring: &[Point]) -> Vec<V2> {
     ring.iter().map(|p| render_point(V2::new(p.x as f32, p.y as f32))).collect()
+}
+
+fn footprints(polygons: &[Polygon]) -> impl Iterator<Item = Footprint> + '_ {
+    polygons.iter().filter(|p| p.exterior.len() >= 3).map(|p| Footprint { exterior: render_ring(&p.exterior), interiors: p.interiors.iter().map(|r| render_ring(r)).collect() })
 }
 
 impl TreeFeatureReader {
@@ -53,9 +56,15 @@ impl TreeFeatureReader {
             result.tree_areas.push(Area { polygons: polygons.to_vec(), style, is_park: fill.is_park });
         }
         if fill.excludes_trees {
-            for p in polygons.iter().filter(|p| p.exterior.len() >= 3) {
-                result.tree_excluded_fills.push(Footprint { exterior: render_ring(&p.exterior), interiors: p.interiors.iter().map(|r| render_ring(r)).collect() });
-            }
+            result.tree_excluded_fills.extend(footprints(polygons));
+        }
+    }
+
+    /// A building's footprint, kept for every tree to keep off, the mapped
+    /// ones too: none grows through a roof.
+    pub fn collect_building(&self, polygons: &[Polygon], tile: Tile, result: &mut ReadingStageResult) {
+        if self.stands_trees(tile) {
+            result.tree_buildings.extend(footprints(polygons));
         }
     }
 
@@ -85,14 +94,16 @@ impl TreeFeatureReader {
         }
     }
 
-    /// Places the tile's trees over the gathered fills, off the gathered roads and excluded fills.
+    /// Places the tile's trees over the gathered fills, off the gathered
+    /// roads, buildings and excluded fills.
     pub fn finish(&self, tile: Tile, result: &mut ReadingStageResult) {
         let areas = std::mem::take(&mut result.tree_areas);
         let roads = std::mem::take(&mut result.tree_roads);
         let excluded = std::mem::take(&mut result.tree_excluded_fills);
+        let buildings = std::mem::take(&mut result.tree_buildings);
         let mapped = std::mem::take(&mut result.mapped_trees);
         if !areas.is_empty() || !mapped.is_empty() {
-            result.trees = scatter::scatter(&areas, &mapped, tile, &Obstacles { footprints: excluded, roads }, self.maximum_per_tile);
+            result.trees = scatter::scatter(&areas, &mapped, tile, &Obstacles { footprints: excluded, buildings, roads }, self.maximum_per_tile);
             if tile.z == super::COARSEST_ZOOM + 1 && self.minimum_zoom == Some(super::COARSEST_ZOOM) {
                 mark_infill(&mut result.trees, self.maximum_per_tile);
             }

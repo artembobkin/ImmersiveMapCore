@@ -438,19 +438,16 @@ fn point_labels_are_identified_in_the_styles_own_namespace() {
     assert!(keys.contains(&key("parser-provider")));
     assert!(!keys.contains(&key("protomaps")));
     let own = labels.iter().find(|l| l.key == key("parser-provider")).expect("the tile's label");
-    assert_eq!(own.feature_id, Some(1));
     assert_eq!(own.position, [2048, 2048]);
 }
 
 #[test]
-fn a_label_serializes_camel_case_with_its_ids_as_strings() {
+fn a_label_serializes_camel_case_with_its_key_as_a_string() {
     let labels = parse_water(LabelLanguage::english(), WORLD, &atlantic_layer(), GlyphCoverage::legacy_atlas_for_tests(), "generic");
     let json = serde_json::to_value(&labels[0]).expect("serializes");
     assert!(json["key"].is_string());
-    assert_eq!(json["featureId"], serde_json::json!("1"));
+    assert_eq!(json["roofMetres"], serde_json::json!(0.0));
     assert_eq!(json["position"], serde_json::json!([2048, 2048]));
     assert_eq!(json["textStyle"]["sizePoints"], serde_json::json!(12.0));
     assert_eq!(json["placement"], serde_json::json!("screen"));
-    let fallback = labels.iter().find(|l| l.feature_id.is_none()).expect("a synthesized name");
-    assert!(serde_json::to_value(fallback).expect("serializes")["featureId"].is_null());
 }

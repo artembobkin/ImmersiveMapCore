@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 //! The tile parser a worker runs: the full Swift-engine parse (`tile-parse`)
-//! behind one call that takes a tile's MVT bytes and returns its GPU arena
-//! and the metadata JSON beside it, and a second that takes a building tile
+//! behind one call that takes a tile's MVT bytes and returns its GPU arena,
+//! the metadata JSON beside it and the bytes of its buildings, and a second
+//! that takes those bytes or a closer building tile's
 //! (`TileParser::parse_buildings`). The labels are laid out with the
 //! atlases bundled in `text-layout`, or with the source of glyphs a host
 //! brings (`TileParser::with_glyph_source`).
@@ -17,6 +18,8 @@ use map_style::style::{AnyMapStyle, MapStyleRuntime};
 use map_style::support::{LabelFallbackPolicy, LabelLanguage};
 use serde::{Deserialize, Serialize};
 use text_layout::{GlyphSource, TextLayout};
+use model_tile::building_tile::building_part;
+use tile_parse::buildings::LAYER_NAME;
 use tile_parse::buildings::packing::BUILDING_TILE_FORMAT_VERSION;
 use tile_parse::buildings::tile_parser::BuildingTileParser;
 use tile_parse::options::TileParseOptions;
@@ -53,6 +56,7 @@ struct OptionsConfig {
     ground_relief_enabled: bool,
     tree_minimum_source_zoom: Option<i32>,
     tree_maximum_per_tile: i32,
+    buildings_enabled: bool,
 }
 
 impl OptionsConfig {
@@ -71,6 +75,7 @@ impl OptionsConfig {
             self.ground_relief_enabled,
             self.tree_minimum_source_zoom,
             self.tree_maximum_per_tile,
+            self.buildings_enabled,
         ))
     }
 }
@@ -97,15 +102,19 @@ pub struct TileParser {
 pub struct ParsedTile {
     pub arena: Vec<u8>,
     pub meta: String,
+    /// The tile's buildings and models, byte for byte: a building tile
+    /// (`model_tile::building_tile::building_part`) to give to
+    /// `TileParser::parse_buildings` and to the models' reader. Empty for a
+    /// tile with none, for one coarser than the buildings, and on a map that
+    /// draws none.
+    pub buildings: Vec<u8>,
 }
 
-/// A parsed building tile: the arena the GPU takes, its metadata as JSON
-/// (`BuildingTileMeta`) and its roofs as bytes (`BuildingRoofs::to_bytes`),
-/// which the frame's side reads back with `BuildingRoofs::from_bytes`.
+/// The parsed buildings of a tile: the arena the GPU takes and its metadata as
+/// JSON (`BuildingTileMeta`).
 pub struct ParsedBuildingTile {
     pub arena: Vec<u8>,
     pub meta: String,
-    pub roofs: Vec<u8>,
 }
 
 impl TileParser {
@@ -166,15 +175,17 @@ impl TileParser {
         let prepared = self.parser.parse(Tile { x, y, z }, mvt).map_err(|e| format!("{e:?}"))?;
         let meta = MetaOut { arena: &prepared.meta, ground_is_flattened: prepared.result.ground_is_flattened };
         let meta = serde_json::to_string(&meta).map_err(|e| e.to_string())?;
-        Ok(ParsedTile { arena: prepared.arena, meta })
+        let buildings = if self.parser.options().carries_buildings(z) { building_part(mvt, LAYER_NAME).map_err(|e| e.to_string())? } else { Vec::new() };
+        Ok(ParsedTile { arena: prepared.arena, meta, buildings })
     }
 
-    /// Parses the bytes of one building tile, `None` for a tile with no
-    /// building to draw.
+    /// Parses the buildings of one tile, a map tile's part of them
+    /// (`ParsedTile::buildings`) or a closer building tile's bytes, `None` for
+    /// a tile with no building to draw.
     pub fn parse_buildings(&self, mvt: &[u8], z: i32, x: i32, y: i32) -> Result<Option<ParsedBuildingTile>, String> {
         let Some(prepared) = self.building_parser.parse(Tile { x, y, z }, mvt).map_err(|e| format!("{e:?}"))? else { return Ok(None) };
         let meta = serde_json::to_string(&prepared.meta).map_err(|e| e.to_string())?;
-        Ok(Some(ParsedBuildingTile { arena: prepared.arena, meta, roofs: prepared.roofs.to_bytes() }))
+        Ok(Some(ParsedBuildingTile { arena: prepared.arena, meta }))
     }
 }
 
@@ -200,6 +211,7 @@ mod tests {
                 "groundReliefEnabled": false,
                 "treeMinimumSourceZoom": 14,
                 "treeMaximumPerTile": 100,
+                "buildingsEnabled": true,
             },
         })
         .to_string()
@@ -211,5 +223,19 @@ mod tests {
         assert!(parser.parse_buildings(&[], 13, 5353, 3502).unwrap().is_none());
         assert!(parser.parse_buildings(&[0xFF; 5], 13, 5353, 3502).is_err());
         assert_eq!(parser.building_format_version(), BUILDING_TILE_FORMAT_VERSION);
+    }
+
+    /// A map tile gives its buildings' part beside its arena, from their
+    /// coarsest zoom on and on a map that draws them.
+    #[test]
+    fn a_map_tile_gives_the_part_of_its_buildings() {
+        // Two layers with a name and a version alone.
+        let layer = |name: &str| [&[0x1A, name.len() as u8 + 4, 0x0A, name.len() as u8][..], name.as_bytes(), &[0x78, 0x02]].concat();
+        let tile = [layer("roads"), layer(LAYER_NAME)].concat();
+        let parser = TileParser::new(&config()).expect("the config is whole");
+        assert_eq!(parser.parse(&tile, 13, 5353, 3502).unwrap().buildings, layer(LAYER_NAME));
+        assert!(parser.parse(&tile, 10, 669, 437).unwrap().buildings.is_empty());
+        let without = TileParser::new(&config().replace(r#""buildingsEnabled":true"#, r#""buildingsEnabled":false"#)).expect("the config is whole");
+        assert!(without.parse(&tile, 13, 5353, 3502).unwrap().buildings.is_empty());
     }
 }

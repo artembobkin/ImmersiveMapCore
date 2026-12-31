@@ -610,7 +610,7 @@ mod tests {
             top_height,
             edge_radius: 0.0,
             edge_detail: Default::default(),
-            quarter: None,
+            cell: None,
             model_id: None,
             covered_edges: Vec::new(),
         }

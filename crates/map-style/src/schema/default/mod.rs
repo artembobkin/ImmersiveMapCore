@@ -29,8 +29,9 @@ impl ProtomapsBasemapSchema {
     /// Bumped when the reading changes: every prepared tile is prepared
     /// again under the new reading. 4: a `building_part` whose
     /// `kind_detail` is `no` is not raised. 5: a river is named along its
-    /// line, and never by the point of its fill.
-    pub const CACHE_FINGERPRINT: u32 = 5;
+    /// line, and never by the point of its fill. 6: a name and a house number
+    /// carry the height of their roof.
+    pub const CACHE_FINGERPRINT: u32 = 6;
 
     pub fn new() -> Self {
         ProtomapsBasemapSchema

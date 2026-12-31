@@ -37,8 +37,7 @@ use crate::prepared_labels::{PreparedLabels, TileLabelsMeta};
 /// 68): the frame resolves the colours.
 /// 7: no buildings, neither their slots nor their footprints from the zoom
 /// their own tiles begin at. A label names its building
-/// (`TextLabelPlacementInput::building_feature_id`) where it carried the
-/// roof's height, and the trees no longer keep off the buildings.
+/// (its feature id) where it carried the roof's height, and the trees no longer keep off the buildings.
 /// 8: the names along the lines come in runs of one look
 /// (`RoadLabels::style_runs`), the rivers' beside the streets', in place of
 /// one style for all of them.
@@ -48,7 +47,10 @@ use crate::prepared_labels::{PreparedLabels, TileLabelsMeta};
 /// version 9 still has their footprints at that zoom.
 /// 11: the building tiles now own zoom 11 as well. Discard the old
 /// basemap footprints under the blocks.
-pub const PREPARED_FORMAT_VERSION: u32 = 11;
+/// 12: a label carries the height of its roof
+/// (`TextLabelPlacementInput::roof_metres`) where it named its building, and
+/// no tree of a tile stands on the tile's own buildings.
+pub const PREPARED_FORMAT_VERSION: u32 = 12;
 
 pub const ARENA_SPAN_ALIGNMENT: usize = 256;
 
@@ -215,6 +217,8 @@ pub struct ReadingStageResult {
     /// The roads of the ground the trees keep off, and the fills no tree stands on.
     pub tree_roads: Vec<crate::trees::scatter::Road>,
     pub tree_excluded_fills: Vec<crate::trees::scatter::Footprint>,
+    /// The buildings every tree keeps off, the mapped ones too.
+    pub tree_buildings: Vec<crate::trees::scatter::Footprint>,
     pub mapped_trees: Vec<crate::trees::scatter::MappedTree>,
     /// The tile's trees, by priority, quarter by quarter on a tile that keeps quarters.
     pub trees: Vec<crate::trees::TreeInstance>,

@@ -143,7 +143,7 @@ fn default_grids() -> BTreeMap<i32, i32> {
 }
 
 fn options(flattening_from: Option<i32>, grid: i32, relief: bool) -> TileParseOptions {
-    TileParseOptions::new(true, false, Some(15), flattening_from, grid, default_grids(), relief, None, 0)
+    TileParseOptions::new(true, false, Some(15), flattening_from, grid, default_grids(), relief, None, 0, true)
 }
 
 fn parse(options: TileParseOptions, bytes: &[u8]) -> PreparedTile {

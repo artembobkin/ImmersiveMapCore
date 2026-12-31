@@ -3,8 +3,8 @@
 
 //! Packs the volumes of a building tile into the one mesh it draws (the
 //! Swift `BuildingMeshPacking`): each volume's distinct vertices once, the
-//! indices one volume after another, quarter by quarter for a tile that
-//! keeps its buildings by quarters, and beside them where each model's
+//! indices one volume after another, cell by cell for a tile that keeps its
+//! buildings by cells (`cells`), and beside them where each model's
 //! buildings lie and where each volume is anchored. Then lays the mesh out
 //! as the arena the GPU binds.
 
@@ -13,13 +13,12 @@ use std::collections::BTreeMap;
 use map_style::style::TilePolygonStyle;
 use serde::{Deserialize, Serialize};
 
+use super::cells;
 use super::mesh_builder::{ParsedExtrudedMesh, ParsedExtrudedVertex};
 use crate::geom::{clamp_i16, round};
-use crate::tile::quarters;
 use crate::unification::{ArenaSpan, ArenaWriter};
 
-/// The version of a prepared building tile, its arena, its metadata and its
-/// roofs' bytes: bumped whenever what the parser bakes changes. Its own,
+/// The version of a prepared building tile, its arena and its metadata: bumped whenever what the parser bakes changes. Its own,
 /// apart from the map tiles' (`unification::PREPARED_FORMAT_VERSION`).
 ///
 /// 3: a rounded building's bevels run down to the ground. A building of
@@ -31,7 +30,10 @@ use crate::unification::{ArenaSpan, ArenaWriter};
 ///
 /// 5: a building names what stands in for it by `bridge` too
 /// (`tile_parser::read_building`).
-pub const BUILDING_TILE_FORMAT_VERSION: u32 = 5;
+///
+/// 6: a tile is cut into cells (`cells::depth`) where it was cut into
+/// quarters, and has no roofs beside its arena.
+pub const BUILDING_TILE_FORMAT_VERSION: u32 = 6;
 
 /// Runs of a tile's extruded indices, each `(start, end)` with the end left
 /// out, counted from the first index of the tile's index span.
@@ -54,9 +56,10 @@ pub struct BuildingTileMeta {
     /// Each volume's anchor by its ordinal, the middle of its footprint's
     /// bounds in render space: where the relief lifts it from.
     pub building_anchors: Vec<[f32; 2]>,
-    /// Where each quarter's volumes start in the indices, and their count
-    /// last, for a tile coarser than the deepest. Empty for a tile kept whole.
-    pub quarter_index_starts: Vec<u32>,
+    /// Where each cell's volumes start in the indices, and their count last,
+    /// `cells::count` of the depth of the tile's zoom and one more. Empty
+    /// for a tile kept whole. `cells::runs` reads them.
+    pub cell_index_starts: Vec<u32>,
     /// The style lays the buildings flat: they draw on the ground at every
     /// zoom, cast nothing and carry no label.
     pub is_flat: bool,
@@ -73,7 +76,7 @@ pub struct ExtrudedLayer {
     pub styles: Vec<TilePolygonStyle>,
     pub model_ranges: ModelRanges,
     pub building_anchors: Vec<[f32; 2]>,
-    pub quarter_index_starts: Vec<u32>,
+    pub cell_index_starts: Vec<u32>,
 }
 
 /// 14.2 fixed point: a quarter-unit step, two tile squares of headroom.
@@ -155,16 +158,17 @@ impl std::hash::Hasher for VertexHasher {
     }
 }
 
-/// A quarter starts at an even index, so its byte offset in 16-bit indices is a multiple of four.
-fn start_quarter(indices: &mut Vec<u32>, starts: &mut Vec<u32>) {
+/// A cell starts at an even index, so its byte offset in 16-bit indices is a multiple of four.
+fn start_cell(indices: &mut Vec<u32>, starts: &mut Vec<u32>) {
     if indices.len() % 2 == 1 {
         indices.extend_from_slice(&[0, 0, 0]);
     }
     starts.push(indices.len() as u32);
 }
 
-/// Packs the meshes of `extruded_by_style`, whose table entries are `styles`.
-pub fn pack(extruded_by_style: &BTreeMap<u8, Vec<ParsedExtrudedMesh>>, styles: &BTreeMap<u8, TilePolygonStyle>, keeps_quarters: bool) -> ExtrudedLayer {
+/// Packs the meshes of `extruded_by_style`, whose table entries are `styles`,
+/// for a tile cut to cells of `cell_depth`, 0 for one kept whole.
+pub fn pack(extruded_by_style: &BTreeMap<u8, Vec<ParsedExtrudedMesh>>, styles: &BTreeMap<u8, TilePolygonStyle>, cell_depth: i32) -> ExtrudedLayer {
     let mut out = ExtrudedLayer::default();
     let keys: Vec<u8> = extruded_by_style.iter().filter(|(_, v)| !v.is_empty()).map(|(k, _)| *k).collect();
     let mut index_of = [0u8; 256];
@@ -189,17 +193,17 @@ pub fn pack(extruded_by_style: &BTreeMap<u8, Vec<ParsedExtrudedMesh>>, styles: &
             out.styles.push(TilePolygonStyle { flags: base.flags | (tone << TilePolygonStyle::BUILDING_TONE_SHIFT), ..base });
         }
     }
-    let passes: Vec<Option<usize>> = if keeps_quarters { (0..quarters::COUNT).map(Some).collect() } else { vec![None] };
+    let passes: Vec<Option<usize>> = if cell_depth > 0 { (0..cells::count(cell_depth)).map(Some).collect() } else { vec![None] };
     let mut welded = ExtrudedWeld::default();
     let mut vertex_count = 0u32;
     for pass in &passes {
         if pass.is_some() {
-            start_quarter(&mut out.indices, &mut out.quarter_index_starts);
+            start_cell(&mut out.indices, &mut out.cell_index_starts);
         }
         for key in &keys {
             let base = index_of[*key as usize];
             let tones = tone_base[*key as usize];
-            for mesh in extruded_by_style[key].iter().filter(|m| m.quarter == *pass) {
+            for mesh in extruded_by_style[key].iter().filter(|m| m.cell == *pass) {
                 let style = if tones != 0 && (1..=TONES).contains(&mesh.tone) { tones + (mesh.tone - 1) } else { base };
                 let ordinal = out.building_anchors.len().min(u16::MAX as usize) as u16;
                 if out.building_anchors.len() <= u16::MAX as usize && !mesh.vertices.is_empty() {
@@ -221,8 +225,8 @@ pub fn pack(extruded_by_style: &BTreeMap<u8, Vec<ParsedExtrudedMesh>>, styles: &
             }
         }
     }
-    if keeps_quarters {
-        out.quarter_index_starts.push(out.indices.len() as u32);
+    if cell_depth > 0 {
+        out.cell_index_starts.push(out.indices.len() as u32);
     }
     out.vertex_count = vertex_count as usize;
     out
@@ -241,7 +245,7 @@ pub fn write_building_arena(mesh: ExtrudedLayer, is_flat: bool) -> (Vec<u8>, Bui
         spans: [w.spans[0], w.spans[1], w.spans[2]],
         model_ranges: mesh.model_ranges,
         building_anchors: mesh.building_anchors,
-        quarter_index_starts: mesh.quarter_index_starts,
+        cell_index_starts: mesh.cell_index_starts,
         is_flat,
     };
     (w.bytes, meta)
@@ -261,12 +265,12 @@ mod tests {
         BTreeMap::from([(40, TilePolygonStyle::new(color, &palette))])
     }
 
-    fn building(min: f32, max: f32, radius: f32, model: Option<&str>, quarter: Option<usize>) -> ParsedExtrudedMesh {
+    fn building(min: f32, max: f32, radius: f32, model: Option<&str>, cell: Option<usize>) -> ParsedExtrudedMesh {
         let ring = vec![V2::new(min, min), V2::new(max, min), V2::new(max, max), V2::new(min, max)];
         let roof = ParsedPolygon::counter_clockwise_convex_fan(ring.clone());
-        let mut mesh = mesh_builder::build(&ring, &[], &roof, 0.0, 120.0, radius, Default::default(), 4096.0, quarter, &[]).unwrap();
+        let mut mesh = mesh_builder::build(&ring, &[], &roof, 0.0, 120.0, radius, Default::default(), 4096.0, cell.map(|cell| cells::square(cell, 1)), &[]).unwrap();
         mesh.model_id = model.map(Into::into);
-        mesh.quarter = quarter;
+        mesh.cell = cell;
         mesh
     }
 
@@ -278,7 +282,7 @@ mod tests {
     #[test]
     fn a_building_holds_each_distinct_vertex_once_and_keeps_its_triangles() {
         let rounded = building(100.0, 300.0, 10.0, None, None);
-        let ex = pack(&BTreeMap::from([(40, vec![rounded.clone(), building(100.0, 300.0, 10.0, None, None)])]), &styles(), false);
+        let ex = pack(&BTreeMap::from([(40, vec![rounded.clone(), building(100.0, 300.0, 10.0, None, None)])]), &styles(), 0);
         // Every triangle corner is the vertex the builder gave it, quantized.
         assert_eq!(ex.indices.len(), rounded.indices.len() * 2);
         for (corner, &index) in rounded.indices.iter().enumerate() {
@@ -300,16 +304,16 @@ mod tests {
         assert!(ex.indices[rounded.indices.len()..].iter().all(|&i| i as usize >= per_building));
     }
     #[test]
-    fn the_runs_of_a_model_hold_its_volumes_and_the_quarters_start_even() {
+    fn the_runs_of_a_model_hold_its_volumes_and_the_cells_start_even() {
         let meshes = vec![building(0.0, 100.0, 0.0, Some("tower"), Some(0)), building(200.0, 300.0, 0.0, None, Some(0)), building(400.0, 500.0, 0.0, Some("tower"), Some(0)), building(3000.0, 3100.0, 0.0, Some("mall"), Some(3))];
         let lengths: Vec<u32> = meshes.iter().map(|m| m.indices.len() as u32).collect();
-        let ex = pack(&BTreeMap::from([(40, meshes)]), &styles(), true);
+        let ex = pack(&BTreeMap::from([(40, meshes)]), &styles(), 1);
         let second = lengths[0] + lengths[1];
         assert_eq!(ex.model_ranges["tower"], [(0, lengths[0]), (second, second + lengths[2])]);
-        assert_eq!(ex.model_ranges["mall"], [(ex.quarter_index_starts[3], ex.quarter_index_starts[3] + lengths[3])]);
-        assert_eq!(ex.quarter_index_starts.len(), 5);
-        assert!(ex.quarter_index_starts.iter().all(|start| start % 2 == 0));
-        assert_eq!(ex.quarter_index_starts[4] as usize, ex.indices.len());
+        assert_eq!(ex.model_ranges["mall"], [(ex.cell_index_starts[3], ex.cell_index_starts[3] + lengths[3])]);
+        assert_eq!(ex.cell_index_starts.len(), 5);
+        assert!(ex.cell_index_starts.iter().all(|start| start % 2 == 0));
+        assert_eq!(ex.cell_index_starts[4] as usize, ex.indices.len());
         let (bytes, meta) = write_building_arena(ex, false);
         assert_eq!(bytes.len() % crate::unification::ARENA_SPAN_ALIGNMENT, 0);
         assert_eq!((meta.spans[0].byte_count, meta.spans[1].index_width), (meta.spans[0].element_count * 12, Some(2)));

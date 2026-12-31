@@ -68,6 +68,12 @@ impl T {
     }
 }
 
+impl From<T> for tile_parse::tile::Tile {
+    fn from(tile: T) -> Self {
+        tile_parse::tile::Tile::new(tile.z, tile.x, tile.y)
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
 pub struct Slot {
     pub tile: T,

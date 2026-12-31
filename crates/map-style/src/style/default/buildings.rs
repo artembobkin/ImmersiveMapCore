@@ -18,8 +18,8 @@ impl ProtomapsBasemapDefaultMapStyle {
     pub const BUILDING_FALLBACK_HEIGHT_METRES: f32 = 8.0;
 
     /// A footprint on every tile that ships one: flat on the basemap's
-    /// coarse tiles, and from zoom 11 on in the building tiles, flat or
-    /// raised as the engine's building coverage decides.
+    /// coarse tiles, and from zoom 11 on flat or raised as the
+    /// engine's building coverage decides.
     pub fn building_style(&self, facts: &FeatureFacts<'_>) -> FeatureStyle {
         if facts.building().is_none() {
             return FeatureStyle::Hidden;

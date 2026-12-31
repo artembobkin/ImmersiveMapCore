@@ -62,8 +62,7 @@ impl<'s> LabelFeatureReader<'s> {
                 min_camera_zoom: style.min_camera_zoom,
                 max_camera_zoom: style.max_camera_zoom,
                 placement: style.placement,
-                stands_on_roof: style.stands_on_roof && on_screen,
-                feature_id,
+                roof_metres: if style.stands_on_roof && on_screen { label.roof_height_metres.unwrap_or(0.0).max(0.0) } else { 0.0 },
                 is_local: style.is_local && on_screen,
                 ..ParsedTextLabel::new(decision.text, anchor, key, decision.priority.visibility_rank, decision.priority.collision_rank, decision.style)
             });

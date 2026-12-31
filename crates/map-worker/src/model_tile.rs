@@ -13,6 +13,8 @@ use model_tile::astc::{decode_rgba8, rgba8_layer_byte_count};
 use model_tile::building_tile::{instances_of, models_of};
 use model_tile::instances::Instances;
 use model_tile::{CompactTile, ModelTileContents, ModelTileFormatError};
+use tile_parse::buildings::cells;
+use tile_parse::tile::Tile;
 
 /// What the worker asks of the texture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,7 +88,10 @@ pub struct PreparedCompactTile {
 /// (`firstShadowIndex`, `shadowIndexCount`, 0 for a model that casts no
 /// shadow of its own), and with the grid over the tile: `cellsPerSide` and
 /// `cells`, each cell's run of the tile's indices and the box of its models,
-/// along the Z-order curve (`CompactTile::cells`).
+/// along the Z-order curve (`CompactTile::cells`). `buildingCell` is the cell
+/// of the tile's buildings the model stands in, 0 to 63
+/// (`tile_parse::buildings::cells`): a tile with finer ones in it draws the
+/// models whose bit its mask holds.
 pub fn prepare_compact(bytes: &[u8], z: u32, x: u32, y: u32) -> Result<PreparedCompactTile, ModelTileFormatError> {
     // The worker cache holds either a plain v7 tile or the two model
     // fields together. A damaged optional stream leaves the fallback intact.
@@ -99,12 +104,13 @@ pub fn prepare_compact(bytes: &[u8], z: u32, x: u32, y: u32) -> Result<PreparedC
     if (tile.zoom, tile.x, tile.y) != (z, x, y) {
         return Err(ModelTileFormatError::Malformed(format!("the tile says it is {}/{}/{}", tile.zoom, tile.x, tile.y)));
     }
+    let place = Tile::new(z as i32, x as i32, y as i32);
     let models: Vec<String> = tile
         .models
         .iter()
         .map(|model| {
             format!(
-                r#"{{"id":{},"firstVertex":{},"firstIndex":{},"indexCount":{},"firstShadowIndex":{},"shadowIndexCount":{},"boundsMinimum":{},"boundsMaximum":{},"latitude":{},"longitude":{},"altitudeMeters":{}}}"#,
+                r#"{{"id":{},"firstVertex":{},"firstIndex":{},"indexCount":{},"firstShadowIndex":{},"shadowIndexCount":{},"boundsMinimum":{},"boundsMaximum":{},"latitude":{},"longitude":{},"altitudeMeters":{},"buildingCell":{}}}"#,
                 string(&model.id),
                 model.first_vertex,
                 model.first_index,
@@ -116,6 +122,7 @@ pub fn prepare_compact(bytes: &[u8], z: u32, x: u32, y: u32) -> Result<PreparedC
                 Number(model.latitude),
                 Number(model.longitude),
                 number(model.altitude_meters),
+                cells::cell_of(&place, model.latitude, model.longitude),
             )
         })
         .collect();
@@ -363,7 +370,7 @@ mod tests {
         assert_eq!(meta.matches(r#""indexCount":0,"boundsMinimum":[0,0,0]"#).count(), 15, "{meta}");
         assert!(meta.contains(r#"{"firstIndex":0,"indexCount":6,"boundsMinimum":[10,20,5],"boundsMaximum":[110,220,5]},{"firstIndex":6,"indexCount":0,"#), "{meta}");
         assert!(meta.contains(r#""models":[{"id":"a","firstVertex":0,"firstIndex":0,"indexCount":3,"firstShadowIndex":0,"shadowIndexCount":0,"#), "{meta}");
-        assert!(meta.contains(r#"{"id":"b","firstVertex":3,"firstIndex":3,"indexCount":3,"firstShadowIndex":0,"shadowIndexCount":3,"boundsMinimum":[10,20,5],"boundsMaximum":[110,220,5],"latitude":55.7602,"longitude":37.6186,"altitudeMeters":1.5}"#), "{meta}");
+        assert!(meta.contains(r#"{"id":"b","firstVertex":3,"firstIndex":3,"indexCount":3,"firstShadowIndex":0,"shadowIndexCount":3,"boundsMinimum":[10,20,5],"boundsMaximum":[110,220,5],"latitude":55.7602,"longitude":37.6186,"altitudeMeters":1.5,"buildingCell":8}"#), "{meta}");
         assert_eq!(prepare_compact(&bytes, 14, 9904, 5122).err().unwrap().to_string(), "the tile says it is 14/9904/5121");
     }
 

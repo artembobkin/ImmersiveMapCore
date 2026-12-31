@@ -241,6 +241,19 @@ fn an_address_point_is_labelled_with_its_house_number() {
     assert!(!is_label(&point("buildings", &[("kind", s("address"))], 15)));
 }
 
+/// The names and the house numbers alike: the metres the tile writes, and no roof without them.
+#[test]
+fn a_point_carries_the_height_of_its_roof() {
+    let roof = |layer: &str, props: &Props| facts(layer, props, 15, FeatureGeometry::Point).label().unwrap().roof_height_metres;
+    let number: Props = vec![("kind", s("address")), ("addr_housenumber", s("7/2"))];
+    let cafe: Props = vec![("kind", s("cafe")), ("name", s("Cafe"))];
+    for (layer, props) in [("buildings", number), ("pois", cafe)] {
+        assert_eq!(roof(layer, &props), None);
+        assert_eq!(roof(layer, &[props.clone(), vec![("roof_height", s("24"))]].concat()), Some(24.0));
+        assert_eq!(roof(layer, &[props, vec![("roof_height", Value::Double(12.5))]].concat()), Some(12.5));
+    }
+}
+
 /// The palette states the design curve and may dip under the floor. What
 /// must never reach the screen under it is a resolved style. This walks the
 /// classes whose curve is lowest, which are the ones the floor exists for.

@@ -165,7 +165,7 @@ pub struct BuildingExtrusion {
 /// the local language and by language code. The engine picks the spelling
 /// the map's language asks for from these and never reads a name field
 /// itself.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct LabelFacts<'a> {
     /// The name in the local language, `None` when the source states none.
     pub name: Option<Cow<'a, str>>,
@@ -176,6 +176,11 @@ pub struct LabelFacts<'a> {
     /// names of its own at the coarse zooms and skips any the tile already
     /// labels. This is how it recognises those.
     pub names_water_body: bool,
+    /// How high the roof the label stands on is, in metres over the ground,
+    /// for a label the style lifts onto its building
+    /// (`PointLabelStyle::stands_on_roof`). `None` when the source states
+    /// none, and the label stays on the ground.
+    pub roof_height_metres: Option<f32>,
 }
 
 impl<'a> LabelFacts<'a> {

@@ -43,6 +43,13 @@ impl FlatRenderState {
         let origin_y = (tiles_count - y as f64 - 1.0) * tile_size - half - self.pan[1] * half;
         [origin_x, origin_y, tile_size]
     }
+
+    /// A point of the flat render world in normalized Mercator: x east and y
+    /// south, the world's own copy 0 to 1.
+    pub fn normalized_mercator(&self, point: [f64; 2]) -> [f64; 2] {
+        let half = self.render_map_size * 0.5;
+        [(point[0] + half - self.pan[0] * half) / self.render_map_size, 1.0 - (point[1] + half + self.pan[1] * half) / self.render_map_size]
+    }
 }
 
 /// The globe as a frame draws it: the pan as the globe reads it

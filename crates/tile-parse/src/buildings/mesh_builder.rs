@@ -15,7 +15,6 @@ use std::sync::Arc;
 use crate::geom::{V2, V3};
 use crate::parse_polygon::ClipSquare;
 use crate::parsed_polygon::ParsedPolygon;
-use crate::tile::quarters;
 
 /// One building's extruded vertex before unification.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -33,8 +32,8 @@ pub struct ParsedExtrudedMesh {
     pub tone: u8,
     /// The model that stands in for the building the volume is, `None` for a building with none.
     pub model_id: Option<Arc<str>>,
-    /// The quarter of its tile the volume stands in, `None` for a tile kept whole.
-    pub quarter: Option<usize>,
+    /// The cell of its tile the volume stands in, `None` for a tile kept whole.
+    pub cell: Option<usize>,
 }
 
 /// The smallest radius worth drawing, in tile units: under it the bevel is
@@ -78,13 +77,13 @@ pub fn build(
     edge_radius: f32,
     edge_detail: EdgeDetail,
     tile_extent: f32,
-    quarter: Option<usize>,
+    cell: Option<ClipSquare>,
     covered_edges: &[[V2; 2]],
 ) -> Option<ParsedExtrudedMesh> {
     if top_height <= base_height {
         return None;
     }
-    let cut = cut_square(tile_extent, quarter);
+    let cut = cut_square(tile_extent, cell);
     if edge_radius > 0.0
         && let Some(rounded) = build_rounded(clipped_exterior, clipped_interiors, base_height, top_height, edge_radius, edge_detail, cut, covered_edges)
     {
@@ -142,19 +141,16 @@ pub fn build(
 }
 
 /// The square the footprint was cut to, in render space: the tile's own, or
-/// its quarter's.
-pub fn cut_square(tile_extent: f32, quarter: Option<usize>) -> ClipSquare {
-    match quarter {
+/// its cell's, which `cell` gives in tile space.
+pub fn cut_square(tile_extent: f32, cell: Option<ClipSquare>) -> ClipSquare {
+    match cell {
         None => ClipSquare::tile(tile_extent),
-        Some(q) => {
-            let s = quarters::square(q);
-            ClipSquare { minimum: V2::new(s.minimum.x, tile_extent - s.maximum.y), maximum: V2::new(s.maximum.x, tile_extent - s.minimum.y) }
-        }
+        Some(s) => ClipSquare { minimum: V2::new(s.minimum.x, tile_extent - s.maximum.y), maximum: V2::new(s.maximum.x, tile_extent - s.minimum.y) },
     }
 }
 
 /// Whether an edge runs along an edge of the square the footprint was cut to:
-/// no wall stands there, the building goes on in the next tile or quarter.
+/// no wall stands there, the building goes on in the next tile or cell.
 pub fn is_boundary_edge(a: V2, b: V2, cut: ClipSquare) -> bool {
     let e = 0.001;
     let both_x = |v: f32| (a.x - v).abs() <= e && (b.x - v).abs() <= e;

@@ -6,8 +6,10 @@
 //! turned and sized by a hash of the cell, so the same ground grows the same
 //! trees at every parse and in every tile zoom. The lattice is fixed in the
 //! world, in the tile units of `LATTICE_ZOOM`. A mapped tree stands where the
-//! data puts it. Every tree draws a priority from its hash, and a tile's trees
+//! data puts it, unless a building stands there. Every tree draws a priority from its hash, and a tile's trees
 //! are sorted by it, so the frame thins a tile by drawing a prefix.
+
+use std::borrow::Cow;
 
 use mvt::geometry::Polygon;
 
@@ -72,9 +74,12 @@ pub struct MappedTree {
     pub style: TreePointParams,
 }
 
+/// What the trees keep off: the footprints, the buildings and the roads. The
+/// mapped trees keep off the buildings alone.
 #[derive(Default)]
 pub struct Obstacles {
     pub footprints: Vec<Footprint>,
+    pub buildings: Vec<Footprint>,
     pub roads: Vec<Road>,
 }
 
@@ -169,7 +174,7 @@ struct Segment {
 }
 
 struct ObstacleIndex<'a> {
-    footprints: &'a [Footprint],
+    footprints: Vec<&'a Footprint>,
     bounds: Vec<(V2, V2)>,
     segments: Vec<Segment>,
     footprint_buckets: Vec<Vec<u32>>,
@@ -196,9 +201,10 @@ impl<'a> ObstacleIndex<'a> {
     }
 
     fn new(obstacles: &'a Obstacles, road_width_scale: f32, maximum_clearance: f32) -> ObstacleIndex<'a> {
-        let mut bounds = Vec::with_capacity(obstacles.footprints.len());
+        let footprints: Vec<&Footprint> = obstacles.footprints.iter().chain(&obstacles.buildings).collect();
+        let mut bounds = Vec::with_capacity(footprints.len());
         let mut footprint_buckets = vec![Vec::new(); Self::GRID * Self::GRID];
-        for (i, f) in obstacles.footprints.iter().enumerate() {
+        for (i, f) in footprints.iter().enumerate() {
             let Some(&first) = f.exterior.first() else {
                 bounds.push((V2::ZERO, V2::ZERO));
                 continue;
@@ -225,7 +231,7 @@ impl<'a> ObstacleIndex<'a> {
                 Self::each_bucket(min, max, |b| segment_buckets[b].push(index));
             }
         }
-        ObstacleIndex { footprints: &obstacles.footprints, bounds, segments, footprint_buckets, segment_buckets }
+        ObstacleIndex { footprints, bounds, segments, footprint_buckets, segment_buckets }
     }
 
     fn covers(&self, p: V2, road_clearance: f32) -> bool {
@@ -236,7 +242,7 @@ impl<'a> ObstacleIndex<'a> {
             if p.x < min.x || p.x > max.x || p.y < min.y || p.y > max.y {
                 continue;
             }
-            let f = &self.footprints[i as usize];
+            let f = self.footprints[i as usize];
             if polygon_contains(p, &f.exterior, &f.interiors) {
                 return true;
             }
@@ -275,13 +281,24 @@ impl Candidate {
     }
 }
 
+/// The mapped trees that stand under none of the `buildings`.
+fn mapped_off_buildings<'a>(mapped: &'a [MappedTree], buildings: &[Footprint]) -> Cow<'a, [MappedTree]> {
+    if mapped.is_empty() || buildings.is_empty() {
+        return Cow::Borrowed(mapped);
+    }
+    let obstacles = Obstacles { buildings: buildings.to_vec(), ..Obstacles::default() };
+    let index = ObstacleIndex::new(&obstacles, 0.0, 0.0);
+    Cow::Owned(mapped.iter().filter(|tree| !index.covers(render_point(tree.tile_point), 0.0)).cloned().collect())
+}
+
 /// The trees of `areas` and the `mapped` ones in `tile`, sorted by priority
 /// and cut at `maximum_count`, the scattered ones off `obstacles` and off the
-/// mapped trees' crowns.
+/// mapped trees' crowns, the mapped ones off the buildings.
 pub fn scatter(areas: &[Area], mapped: &[MappedTree], tile: Tile, obstacles: &Obstacles, maximum_count: usize) -> Vec<TreeInstance> {
     if (areas.is_empty() && mapped.is_empty()) || maximum_count == 0 {
         return Vec::new();
     }
+    let mapped = &*mapped_off_buildings(mapped, &obstacles.buildings);
     let latitude_tile = tile.parent_at(LATITUDE_ZOOM).unwrap_or(tile);
     let y = (latitude_tile.y as f64 + 0.5) / (1i64 << latitude_tile.z) as f64;
     let latitude = (std::f64::consts::PI * (1.0 - 2.0 * y)).sinh().atan();
@@ -421,8 +438,21 @@ mod tests {
         let ten = scatter(&[wood()], &[], tile, &Obstacles::default(), 10);
         assert_eq!(ten, all[..10]);
         let building = Footprint { exterior: vec![V2::new(0.0, 0.0), V2::new(4096.0, 0.0), V2::new(4096.0, 2048.0), V2::new(0.0, 2048.0)], interiors: vec![] };
-        let off = scatter(&[wood()], &[], tile, &Obstacles { footprints: vec![building], roads: vec![] }, usize::MAX);
+        let off = scatter(&[wood()], &[], tile, &Obstacles { footprints: vec![building], ..Obstacles::default() }, usize::MAX);
         assert!(off.iter().all(|t| t.position.y >= 2048.0));
         assert!(off.len() < all.len());
+    }
+
+    /// A tree the data maps where a building stands is not planted. A pitch or a pond is no matter to it.
+    #[test]
+    fn no_mapped_tree_stands_in_a_building() {
+        let tile = Tile::new(16, 39614, 20486);
+        let style = TreePointParams { minimum_height_metres: 7.0, maximum_height_metres: 12.0, crown_clearance_metres: 6.0 };
+        let mapped = [1200.0, 2000.0].map(|at| MappedTree { tile_point: V2::new(at, at), style });
+        let ring = [(1000.0, 1000.0), (1400.0, 1000.0), (1400.0, 1400.0), (1000.0, 1400.0)].map(|(x, y)| render_point(V2::new(x, y))).to_vec();
+        let footprint = Footprint { exterior: ring, interiors: vec![] };
+        let positions = |obstacles: Obstacles| scatter(&[], &mapped, tile, &obstacles, 10).iter().map(|t| t.position).collect::<Vec<_>>();
+        assert_eq!(positions(Obstacles { buildings: vec![footprint.clone()], ..Obstacles::default() }), [render_point(V2::new(2000.0, 2000.0))]);
+        assert_eq!(positions(Obstacles { footprints: vec![footprint], ..Obstacles::default() }).len(), 2);
     }
 }

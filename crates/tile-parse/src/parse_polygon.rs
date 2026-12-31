@@ -109,7 +109,7 @@ impl ParsePolygon {
     }
 
     /// The polygon clipped to `square` of its tile and tessellated, `None`
-    /// where none of it lies in the square: a building's piece in a quarter.
+    /// where none of it lies in the square: a building's piece in a cell.
     pub fn parse_geometry_within(&mut self, polygon: &Polygon, square: ClipSquare) -> Option<ParsedGeometry> {
         let clipped = clip(polygon, square)?;
         self.triangulate_geometry(clipped)

@@ -38,14 +38,12 @@ use crate::unification::ReadingStageResult;
 pub struct TextLabelPlacementInput {
     /// The anchor as a share of the tile, (0, 0) at its north-west corner.
     pub uv: [f32; 2],
-    /// The element the label names, for a label that stands on the roof of
-    /// its building: the feature id the map's tiles and the building tiles
-    /// share. 0 for a label on the ground. The element need not be a
-    /// building: the frame asks the building tiles it draws for the roof
-    /// (`buildings::roofs::BuildingRoofs::roof_of_label`), and one that has
-    /// none there stays on the ground.
-    #[serde(serialize_with = "u64_as_string")]
-    pub building_feature_id: u64,
+    /// The height of the roof the label stands on, in metres over the
+    /// ground, 0 for a label on the ground. The frame lifts the anchor by
+    /// this height at the scale of its buildings, times how far the
+    /// buildings of the label's ground have risen
+    /// (`map_frame::buildings::coverage::rise_over`).
+    pub roof_metres: f32,
     #[serde(serialize_with = "u64_as_string")]
     pub key: u64,
     pub sort_key: i32,

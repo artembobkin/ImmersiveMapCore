@@ -16,11 +16,11 @@ use mvt::geometry::Polygon;
 
 use super::candidate::{BuildingExtrusionCandidate, FootprintSignature};
 use super::mesh_builder::{EdgeDetail, ParsedExtrudedMesh};
-use super::{DEEPEST_MERGED_ZOOM, mesh_builder, resolver};
+use super::{DEEPEST_MERGED_ZOOM, cells, mesh_builder, resolver};
 use crate::coordinate_space::{TILE_EXTENT, render_points};
 use crate::layer_geometry::LayerGeometry;
 use crate::parse_polygon::ParsedGeometry;
-use crate::tile::{Tile, quarters};
+use crate::tile::Tile;
 
 /// What a building layer says about its parts before any feature is read.
 #[derive(Debug, Default)]
@@ -99,8 +99,9 @@ pub fn extrusion(feature_id: u64, building: &BuildingExtrusion, model_id: Option
 }
 
 /// The candidate for one polygon of an extruded feature: the extrusion
-/// path's one entry into render space.
-pub fn candidate(polygon: &Polygon, geometry: &ParsedGeometry, style_key: u8, extrusion: &Extrusion, quarter: Option<usize>) -> Option<BuildingExtrusionCandidate> {
+/// path's one entry into render space. `cell` is the cell of the tile
+/// `geometry` was cut to, `None` for a tile kept whole.
+pub fn candidate(polygon: &Polygon, geometry: &ParsedGeometry, style_key: u8, extrusion: &Extrusion, cell: Option<usize>) -> Option<BuildingExtrusionCandidate> {
     let h = extrusion.heights;
     if h.top <= h.base {
         return None;
@@ -119,49 +120,40 @@ pub fn candidate(polygon: &Polygon, geometry: &ParsedGeometry, style_key: u8, ex
         top_height: h.top,
         edge_radius: h.edge_radius,
         edge_detail: h.edge_detail,
-        quarter,
+        cell,
         model_id: extrusion.model_id.clone(),
         covered_edges: Vec::new(),
     })
 }
 
 /// After the whole tile is read: resolves the candidates and builds a mesh
-/// for each survivor. Returns the survivors, the volumes the tile draws, and
-/// their meshes by style key. A tile kept by quarters resolves quarter by
-/// quarter: the pieces of one footprint share its id, its signature and its
-/// heights, and would otherwise go as one another's duplicates.
-pub fn extruded_meshes(candidates: &[BuildingExtrusionCandidate]) -> (Vec<BuildingExtrusionCandidate>, BTreeMap<u8, Vec<ParsedExtrudedMesh>>) {
-    meshes(resolve(candidates))
-}
-
-/// The server has already resolved each band of blocks, including the
-/// holes for individual buildings. Only those buildings have parts to
-/// match. One band can contain thousands of polygons with the same id.
-pub(super) fn layered_meshes(candidates: Vec<BuildingExtrusionCandidate>) -> (Vec<BuildingExtrusionCandidate>, BTreeMap<u8, Vec<ParsedExtrudedMesh>>) {
-    let (mut blocks, individual): (Vec<_>, Vec<_>) = candidates.into_iter().partition(|c| c.model_id.is_none());
-    blocks.extend(resolve(&individual));
-    meshes(blocks)
-}
-
-fn resolve(candidates: &[BuildingExtrusionCandidate]) -> Vec<BuildingExtrusionCandidate> {
-    if candidates.iter().any(|c| c.quarter.is_some()) {
-        (0..quarters::COUNT).flat_map(|q| resolver::resolve_exterior(candidates.iter().filter(|c| c.quarter == Some(q)).cloned().collect())).collect()
-    } else {
-        resolver::resolve_exterior(candidates.to_vec())
+/// for each survivor, by style key. A tile kept by cells, of `cell_depth`, is
+/// resolved cell by cell: the pieces of one footprint share its id, its
+/// signature and its heights, and would otherwise go as one another's
+/// duplicates.
+///
+/// On a `layered` tile the server has already resolved each band of blocks,
+/// including the holes for the individual buildings, and one band can hold
+/// thousands of polygons with one id. Only those buildings, the ones with a
+/// model, have parts to match.
+pub fn extruded_meshes(candidates: Vec<BuildingExtrusionCandidate>, cell_depth: i32, layered: bool) -> BTreeMap<u8, Vec<ParsedExtrudedMesh>> {
+    let (mut resolved, individual): (Vec<_>, Vec<_>) = candidates.into_iter().partition(|c| layered && c.model_id.is_none());
+    let mut by_cell: BTreeMap<Option<usize>, Vec<BuildingExtrusionCandidate>> = BTreeMap::new();
+    for candidate in individual {
+        by_cell.entry(candidate.cell).or_default().push(candidate);
     }
-}
-
-fn meshes(resolved: Vec<BuildingExtrusionCandidate>) -> (Vec<BuildingExtrusionCandidate>, BTreeMap<u8, Vec<ParsedExtrudedMesh>>) {
+    resolved.extend(by_cell.into_values().flat_map(resolver::resolve_exterior));
     let mut meshes_by_style: BTreeMap<u8, Vec<ParsedExtrudedMesh>> = BTreeMap::new();
-    for c in &resolved {
-        if let Some(mut mesh) = mesh_builder::build(&c.clipped_exterior, &c.clipped_interiors, &c.roof, c.base_height, c.top_height, c.edge_radius, c.edge_detail, TILE_EXTENT, c.quarter, &c.covered_edges) {
-            mesh.model_id = c.model_id.clone();
+    for c in resolved {
+        let cut = c.cell.map(|cell| cells::square(cell, cell_depth));
+        if let Some(mut mesh) = mesh_builder::build(&c.clipped_exterior, &c.clipped_interiors, &c.roof, c.base_height, c.top_height, c.edge_radius, c.edge_detail, TILE_EXTENT, cut, &c.covered_edges) {
+            mesh.model_id = c.model_id;
             mesh.tone = c.tone;
-            mesh.quarter = c.quarter;
+            mesh.cell = c.cell;
             meshes_by_style.entry(c.style_key).or_default().push(mesh);
         }
     }
-    (resolved, meshes_by_style)
+    meshes_by_style
 }
 
 /// The building's heights in tile units at the tile's zoom, from the schema

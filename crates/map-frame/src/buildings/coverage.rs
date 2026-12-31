@@ -2,295 +2,299 @@
 // SPDX-License-Identifier: MIT
 
 //! The flat map's building coverage, a port of the Swift
-//! `BuildingCoveragePlanner`: which building tiles a frame wants and which
-//! it draws.
+//! `BuildingCoveragePlanner`: which tiles' buildings a frame draws, and over
+//! which of their ground.
 //!
-//! The buildings follow the view, not the ground that happens to be loaded:
-//! the tiles wanted are the ones of the pyramid's rings (`crate::pyramid`),
-//! each of its own ground's zoom. So the map's tiles and the buildings arrive
-//! each in its own time.
+//! The buildings stand on the ground of their own tile. A map tile carries
+//! both, so where the frame draws a tile's ground it draws its buildings and
+//! its models, and where a tile of another zoom stands in for one still on
+//! its way (`crate::planner`), its buildings stand in with it (`on_ground`).
+//! Nothing is planned for the buildings that the ground has not decided.
 //!
-//! Where a wanted tile is not in yet, what stood on its ground stays: the
-//! finer tiles under it where the last frame showed them (the camera pulls
-//! back), else the coarser tile over it, in the quarters whose own tile is
-//! not there, else whatever finer ones there are. A camera that comes in by
-//! two zooms at once has a tile two zooms coarser on the ground: its quarter
-//! stays until every wanted tile in it is in, and gives way to them at once,
-//! since nothing finer than a quarter of a tile can be cut out of it.
-//! Nothing is loaded for a stand-in. A building tile is cut at its edges,
-//! and a coarse one at its quarters' edges, as its children are, so each
-//! building draws once and tiles of two zooms meet without a seam.
+//! The ground may be placed with a coarse tile partly under finer ones, where
+//! the stencil keeps the finer. Buildings have no such order, so a tile draws
+//! the cells of it (`tile_parse::buildings::cells`) that its ground is seen in
+//! (`crate::ground_squares`). A tile is cut at its edges, and a coarse one at
+//! its cells' edges, as the finer ones are at theirs, so each building draws
+//! once and tiles of two zooms meet without a seam.
 //!
-//! `placements` takes native values. `placements_flat` takes the same as flat
+//! Two additions: the closer tiles where the view falls (`super::closer`),
+//! each in place of the map tile's buildings on its ground (`with_closer`),
+//! and the tiles beside the view, for the models that reach into it
+//! (`beside`).
+//!
+//! The functions take native values. The `_flat` ones take the same as flat
 //! `i32` arrays, for a host that calls across a binding:
-//! - squares (wanted, shown): z, x, y, wrap.
-//! - tiles (held): z, x, y.
-//! - states: one a wanted square, 0 ready, 1 empty, 2 absent.
-//! - placements: z, x, y, wrap, quarters.
+//! - ground: the source's z, x, y and the z, x, y, wrap it is placed in.
+//! - pieces: `crate::pyramid`'s records.
+//! - tiles: z, x, y.
+//! - placements: z, x, y, wrap and the cells, their low word and their high.
 
 use std::collections::{HashMap, HashSet};
 
-use tile_parse::buildings::{COARSEST_ZOOM, DEEPEST_ZOOM};
-use tile_parse::tile::quarters;
+use tile_parse::buildings::{CLOSER_ZOOM, COARSEST_ZOOM, cells};
 
+use crate::ground_squares;
 use crate::planner::{Slot, T};
+use crate::pyramid::{Piece, read_pieces};
 
-/// Ints per square and per placement of the flat arrays.
-pub const SQUARE_STRIDE: usize = 4;
-pub const PLACEMENT_STRIDE: usize = 5;
+/// Ints per record of the flat arrays.
+pub const GROUND_STRIDE: usize = 7;
+pub const TILE_STRIDE: usize = 3;
+pub const PLACEMENT_STRIDE: usize = 6;
 
-/// What the host's store says of a wanted tile.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum TileState {
-    /// On the GPU.
-    Ready,
-    /// The source has no buildings there: nothing stands in for it.
-    Empty,
-    /// Not in: on its way, or failed and waiting for its retry.
-    Absent,
-}
-
-/// One draw: the building tile `place_in.tile`, on its own ground.
+/// One draw: the buildings and the models of the tile `place_in.tile`, on its
+/// own ground.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct BuildingPlacement {
     pub place_in: Slot,
-    /// The quarters that draw, a bit each (`tile_parse::tile::quarters`).
-    pub quarters: u8,
+    /// The cells that draw, a bit each (`tile_parse::buildings::cells`).
+    pub cells: u64,
 }
 
-/// The coarsest tile zoom whose buildings rise for a camera that raises
-/// them from `minimum_zoom` on: the zoom of the tiles that camera looks at.
-/// The far ground of a tilted view is in coarser tiles, and its buildings
-/// lie flat.
+/// The coarsest tile zoom whose buildings rise for a camera that raises them
+/// from `minimum_zoom` on: the zoom of the map tiles that camera looks at. The
+/// far ground of a tilted view is in coarser tiles, and its buildings lie
+/// flat.
 pub fn coarsest_raised_zoom(minimum_zoom: f64) -> i32 {
+    let deepest = CLOSER_ZOOM - 1;
     if !minimum_zoom.is_finite() {
-        return DEEPEST_ZOOM;
+        return deepest;
     }
-    (minimum_zoom.floor() as i32).clamp(COARSEST_ZOOM, DEEPEST_ZOOM)
+    (minimum_zoom.floor() as i32).clamp(COARSEST_ZOOM, deepest)
 }
 
-/// The frame's draws, in order and each square once.
-#[derive(Default)]
-struct Draws {
-    placements: Vec<BuildingPlacement>,
-    index_by_square: HashMap<Slot, usize>,
+/// The buildings of the frame's ground, each tile once in its copy of the
+/// world, in the order of `ground`: the frame's placements, each the tile
+/// drawn and the square it is placed in, less the horizon's backdrop. No two
+/// draws share ground. Ground of a tile that is finer than its finest cell
+/// stays bare. `carries` says whether a tile holds buildings or models.
+pub fn on_ground(ground: &[(T, Slot)], carries: &dyn Fn(T) -> bool) -> Vec<BuildingPlacement> {
+    let mut cells_of: HashMap<Slot, u64> = HashMap::new();
+    let placed_in: Vec<Slot> = ground.iter().map(|&(_, place_in)| place_in).collect();
+    for square in ground_squares::squares(&placed_in) {
+        let source = ground_squares::source(ground, &square);
+        if source.tile.z >= COARSEST_ZOOM {
+            *cells_of.entry(source).or_default() |= cells::mask_in(&square.square.tile.into(), &source.tile.into());
+        }
+    }
+    let tiles = ground.iter().map(|&(tile, place_in)| Slot { tile, wrap: place_in.wrap });
+    drawn(tiles, cells_of, carries)
 }
 
-impl Draws {
-    fn draw(&mut self, square: Slot, quarters: u8) {
-        let index = *self.index_by_square.entry(square).or_insert_with(|| {
-            self.placements.push(BuildingPlacement { place_in: square, quarters: 0 });
-            self.placements.len() - 1
-        });
-        self.placements[index].quarters |= quarters;
+/// The buildings of the tiles beside the view, by the pieces of ground they
+/// stand on (`crate::pyramid::piece_neighbours`).
+pub fn beside(pieces: &[Piece], carries: &dyn Fn(T) -> bool) -> Vec<BuildingPlacement> {
+    let mut cells_of: HashMap<Slot, u64> = HashMap::new();
+    for piece in pieces {
+        *cells_of.entry(piece.tile).or_default() |= piece.cells();
     }
-
-    /// Draws the quarter of the tile over `square` that `square` is, if
-    /// that tile is on the GPU.
-    fn draw_parent(&mut self, square: Slot, held: &dyn Fn(T) -> bool) -> bool {
-        if square.tile.z <= COARSEST_ZOOM {
-            return false;
-        }
-        let Some(parent) = square.tile.parent_at(square.tile.z - 1).filter(|parent| held(*parent)) else { return false };
-        let quarter = (square.tile.y & 1) * 2 + (square.tile.x & 1);
-        self.draw(Slot { tile: parent, wrap: square.wrap }, 1 << quarter);
-        true
-    }
+    drawn(pieces.iter().map(|piece| piece.tile), cells_of, carries)
 }
 
-/// The tiles on the GPU under a square, the nearest zoom first.
-fn finer(square: Slot, held: &dyn Fn(T) -> bool, found: &mut Vec<Slot>) {
-    if square.tile.z >= DEEPEST_ZOOM {
-        return;
-    }
-    for tile in square.tile.children() {
-        let child = Slot { tile, wrap: square.wrap };
-        if held(tile) {
-            found.push(child);
-        } else {
-            finer(child, held, found);
-        }
-    }
-}
-
-/// The frame's draws. `wanted` are squares of which no two share ground
-/// (`crate::pyramid::squares`), of any zooms. `state` is the store's answer for a wanted tile,
-/// `held` whether a tile the frame did not ask for is on the GPU, and
-/// `shown` the squares the last frame drew.
-pub fn placements(wanted: &[Slot], shown: &HashSet<Slot>, state: &dyn Fn(T) -> TileState, held: &dyn Fn(T) -> bool) -> Vec<BuildingPlacement> {
-    let mut draws = Draws::default();
-    let states: Vec<TileState> = wanted.iter().map(|square| state(square.tile)).collect();
-
-    // The wanted squares by each square over them, for a stand-in two zooms
-    // coarser than some of them: it draws for all of them or for none.
-    let mut siblings: Vec<(Slot, Vec<usize>)> = Vec::new();
-    let mut siblings_by_parent: HashMap<Slot, usize> = HashMap::new();
-    for (index, square) in wanted.iter().enumerate() {
-        for zoom in (COARSEST_ZOOM + 1..square.tile.z).rev() {
-            let Some(tile) = square.tile.parent_at(zoom) else { continue };
-            let parent = Slot { tile, wrap: square.wrap };
-            let group = *siblings_by_parent.entry(parent).or_insert_with(|| {
-                siblings.push((parent, Vec::new()));
-                siblings.len() - 1
-            });
-            siblings[group].1.push(index);
-        }
-    }
-    let mut is_held_back = vec![false; wanted.len()];
-    for (parent, members) in siblings {
-        let is_waiting = members.iter().any(|&index| states[index] == TileState::Absent);
-        if !is_waiting || held(parent.tile) || members.iter().any(|&index| shown.contains(&wanted[index])) {
-            continue;
-        }
-        if draws.draw_parent(parent, held) {
-            for index in members {
-                is_held_back[index] = true;
-            }
-        }
-    }
-
-    for (index, &square) in wanted.iter().enumerate() {
-        if is_held_back[index] {
-            continue;
-        }
-        match states[index] {
-            TileState::Ready => draws.draw(square, quarters::ALL),
-            TileState::Empty => {}
-            TileState::Absent => {
-                let mut under = Vec::new();
-                finer(square, held, &mut under);
-                if !under.iter().any(|child| shown.contains(child)) && draws.draw_parent(square, held) {
-                    continue;
-                }
-                for child in under {
-                    draws.draw(child, quarters::ALL);
-                }
-            }
-        }
-    }
-    draws.placements
-}
-
-fn read_squares(flat: &[i32]) -> Vec<Slot> {
-    flat.as_chunks::<SQUARE_STRIDE>().0.iter().map(|&[z, x, y, wrap]| Slot { tile: T { z, x, y }, wrap }).collect()
-}
-
-/// `placements` over flat arrays (the module's comment states the records).
-/// `held` lists every building tile on the GPU, the ready ones among them.
-/// A wanted square `states` says nothing of is absent.
-pub fn placements_flat(wanted: &[i32], states: &[u8], shown: &[i32], held: &[i32]) -> Vec<i32> {
-    let wanted = read_squares(wanted);
-    let shown: HashSet<Slot> = read_squares(shown).into_iter().collect();
-    let held: HashSet<T> = held.as_chunks::<3>().0.iter().map(|&[z, x, y]| T { z, x, y }).collect();
-    let state_of = |state: &u8| match state {
-        0 => TileState::Ready,
-        1 => TileState::Empty,
-        _ => TileState::Absent,
-    };
-    let states: HashMap<T, TileState> = wanted.iter().map(|square| square.tile).zip(states.iter().map(state_of)).collect();
-    placements(&wanted, &shown, &|tile| states.get(&tile).copied().unwrap_or(TileState::Absent), &|tile| held.contains(&tile))
-        .iter()
-        .flat_map(|p| [p.place_in.tile.z, p.place_in.tile.x, p.place_in.tile.y, p.place_in.wrap, i32::from(p.quarters)])
+/// The draws of `tiles`, each once, by its first place, over what a tile of
+/// its zoom can draw of its cells.
+fn drawn(tiles: impl Iterator<Item = Slot>, mut cells_of: HashMap<Slot, u64>, carries: &dyn Fn(T) -> bool) -> Vec<BuildingPlacement> {
+    tiles
+        .filter_map(|place_in| {
+            let cells = cells::whole(cells_of.remove(&place_in)?, cells::depth(place_in.tile.z));
+            (cells != 0 && carries(place_in.tile)).then_some(BuildingPlacement { place_in, cells })
+        })
         .collect()
+}
+
+/// `placements` with the ground of each of the `closer` tiles given to it, in
+/// every place it stands: the tile there draws the cells left to it, and comes
+/// before the closer ones. One too coarse to leave out the ground of a closer
+/// tile keeps it. `closer` are the tiles on the GPU
+/// (`super::closer::CloserBuildingTiles`). One the source knows nothing of is
+/// not among them, and the map tile's own buildings stand there.
+pub fn with_closer(placements: &[BuildingPlacement], closer: &[T]) -> Vec<BuildingPlacement> {
+    let mut out = Vec::with_capacity(placements.len() + closer.len());
+    let mut finer = Vec::new();
+    for placement in placements {
+        let Slot { tile, wrap } = placement.place_in;
+        let depth = cells::depth(tile.z);
+        let mut left = placement.cells;
+        for &closer in closer.iter().filter(|closer| (1..=depth).contains(&(closer.z - tile.z))) {
+            let mask = cells::mask_in(&closer.into(), &tile.into());
+            if mask != 0 && left & mask == mask {
+                left &= !mask;
+                finer.push(BuildingPlacement { place_in: Slot { tile: closer, wrap }, cells: cells::ALL });
+            }
+        }
+        if left != 0 {
+            out.push(BuildingPlacement { cells: left, ..*placement });
+        }
+        out.append(&mut finer);
+    }
+    out
+}
+
+/// How far the buildings over a map tile's ground have risen, whichever tiles
+/// draw them: a label on a roof (`TextLabelPlacementInput::roof_metres`) rises
+/// with them. `rises` are the frame's drawn tiles, each with how far its
+/// buildings are out of the ground, 0 to 1, 0 for ones lying flat. 0 where
+/// none stand.
+pub fn rise_over(rises: impl IntoIterator<Item = (T, f32)>, tile: T) -> f32 {
+    let shares_ground = |other: T| {
+        let zoom = other.z.min(tile.z);
+        other.parent_at(zoom) == tile.parent_at(zoom)
+    };
+    rises.into_iter().filter(|(other, _)| shares_ground(*other)).map(|(_, rise)| rise).fold(0.0, f32::max)
+}
+
+fn read_tiles(flat: &[i32]) -> impl Iterator<Item = T> + '_ {
+    flat.as_chunks::<TILE_STRIDE>().0.iter().map(|&[z, x, y]| T { z, x, y })
+}
+
+fn write_placements(placements: &[BuildingPlacement]) -> Vec<i32> {
+    placements
+        .iter()
+        .flat_map(|p| {
+            let [low, high] = cells::to_words(p.cells);
+            [p.place_in.tile.z, p.place_in.tile.x, p.place_in.tile.y, p.place_in.wrap, low as i32, high as i32]
+        })
+        .collect()
+}
+
+/// `on_ground` over flat arrays. `carrying` lists the tiles that hold
+/// buildings or models.
+pub fn on_ground_flat(ground: &[i32], carrying: &[i32]) -> Vec<i32> {
+    let ground: Vec<(T, Slot)> = ground
+        .as_chunks::<GROUND_STRIDE>()
+        .0
+        .iter()
+        .map(|&[source_z, source_x, source_y, z, x, y, wrap]| (T { z: source_z, x: source_x, y: source_y }, Slot { tile: T { z, x, y }, wrap }))
+        .collect();
+    let carrying: HashSet<T> = read_tiles(carrying).collect();
+    write_placements(&on_ground(&ground, &|tile| carrying.contains(&tile)))
+}
+
+/// `beside` over flat arrays. `carrying` lists the tiles on the GPU that hold
+/// buildings or models.
+pub fn beside_flat(pieces: &[i32], carrying: &[i32]) -> Vec<i32> {
+    let carrying: HashSet<T> = read_tiles(carrying).collect();
+    write_placements(&beside(&read_pieces(pieces), &|tile| carrying.contains(&tile)))
+}
+
+/// `with_closer` over flat arrays.
+pub fn with_closer_flat(placements: &[i32], closer: &[i32]) -> Vec<i32> {
+    let placements: Vec<BuildingPlacement> = placements
+        .as_chunks::<PLACEMENT_STRIDE>()
+        .0
+        .iter()
+        .map(|&[z, x, y, wrap, low, high]| BuildingPlacement { place_in: Slot { tile: T { z, x, y }, wrap }, cells: cells::from_words([low as u32, high as u32]) })
+        .collect();
+    write_placements(&with_closer(&placements, &read_tiles(closer).collect::<Vec<T>>()))
 }
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use super::*;
 
     const CELL: T = T { z: 14, x: 9908, y: 5140 };
 
-    fn squares(tiles: &[T]) -> Vec<Slot> {
-        tiles.iter().map(|&tile| Slot { tile, wrap: 0 }).collect()
+    fn slot(tile: T) -> Slot {
+        Slot { tile, wrap: 0 }
     }
 
-    /// The draws with `ready` on the GPU, `empty` known to hold nothing and
-    /// the rest of `wanted` on its way, as tiles and their quarters, sorted.
-    /// The flat arrays give the same.
-    fn draws(wanted: &[T], shown: &[T], ready: &[T], empty: &[T]) -> Vec<(T, u8)> {
-        let state = |tile: T| {
-            if ready.contains(&tile) {
-                TileState::Ready
-            } else if empty.contains(&tile) {
-                TileState::Empty
-            } else {
-                TileState::Absent
-            }
-        };
-        let placed = placements(&squares(wanted), &squares(shown).into_iter().collect(), &state, &|tile| ready.contains(&tile));
-        let flat = |tiles: &[T]| tiles.iter().flat_map(|t| [t.z, t.x, t.y, 0]).collect::<Vec<i32>>();
-        let states: Vec<u8> = wanted.iter().map(|&tile| state(tile) as u8).collect();
-        let held: Vec<i32> = ready.iter().flat_map(|t| [t.z, t.x, t.y]).collect();
-        let placed_flat = placements_flat(&flat(wanted), &states, &flat(shown), &held);
-        assert_eq!(placed_flat, placed.iter().flat_map(|p| [p.place_in.tile.z, p.place_in.tile.x, p.place_in.tile.y, 0, i32::from(p.quarters)]).collect::<Vec<i32>>());
-        let mut out: Vec<(T, u8)> = placed.iter().map(|p| (p.place_in.tile, p.quarters)).collect();
-        out.sort();
+    fn cells_by_place(placements: &[BuildingPlacement]) -> BTreeMap<Slot, u64> {
+        let out: BTreeMap<Slot, u64> = placements.iter().map(|p| (p.place_in, p.cells)).collect();
+        assert_eq!(out.len(), placements.len(), "each place once");
         out
     }
 
-    fn whole(tiles: &[T]) -> Vec<(T, u8)> {
-        let mut out: Vec<(T, u8)> = tiles.iter().map(|&tile| (tile, quarters::ALL)).collect();
-        out.sort();
-        out
-    }
-
-    fn quarter_of_parent() -> u8 {
-        1 << ((CELL.y & 1) * 2 + (CELL.x & 1))
-    }
-
-    /// Zooming in: the coarser tile keeps the quarters whose own tile is not
-    /// in, and gives up the ones that are, or that hold nothing.
-    #[test]
-    fn the_coarser_tile_stands_in_by_quarters() {
-        let children = CELL.children();
-        assert_eq!(draws(&children, &[], &[CELL, children[0]], &[children[1]]), [(CELL, 0b1100), (children[0], quarters::ALL)]);
-        assert_eq!(draws(&children, &[], &[&[CELL][..], &children].concat(), &[]), whole(&children), "all in: no stand-in");
-    }
-
-    /// Zooming out: the finer tiles stay under a tile on its way.
-    #[test]
-    fn the_finer_tiles_stand_in() {
-        let children = CELL.children();
-        assert_eq!(draws(&[CELL], &[], &[children[1], children[2]], &[]), whole(&[children[1], children[2]]));
-        assert_eq!(draws(&[CELL], &[], &[CELL, children[1]], &[]), whole(&[CELL]));
-        assert!(draws(&[CELL], &[], &[children[1]], &[CELL]).is_empty(), "nothing stands in for a tile with no buildings");
-    }
-
-    /// Zooming out to zoom 14 with the zoom 13 tile over it still on the
-    /// GPU: the buildings on screen stay, and the coarser ones do not come
-    /// in for a moment between them and the tile's own.
-    #[test]
-    fn what_was_shown_stays_under_a_tile_on_its_way() {
-        let children = CELL.children();
-        let parent = CELL.parent_at(13).unwrap();
-        let with_parent = [&[parent][..], &children].concat();
-        assert_eq!(draws(&[CELL], &children, &with_parent, &[]), whole(&children));
-        assert_eq!(draws(&[CELL], &children, &children, &[]), whole(&children), "no coarser tile is needed for it");
-        assert_eq!(draws(&[CELL], &[parent], &with_parent, &[]), [(parent, quarter_of_parent())], "zooming in, the coarser tile stays");
+    /// The draws of `ground`, the flat arrays' the same.
+    fn drawn_on(ground: &[(T, Slot)], carrying: &[T]) -> BTreeMap<Slot, u64> {
+        let placed = on_ground(ground, &|tile| carrying.contains(&tile));
+        let flat: Vec<i32> = ground.iter().flat_map(|(source, place)| [source.z, source.x, source.y, place.tile.z, place.tile.x, place.tile.y, place.wrap]).collect();
+        let carrying: Vec<i32> = carrying.iter().flat_map(|t| [t.z, t.x, t.y]).collect();
+        assert_eq!(on_ground_flat(&flat, &carrying), write_placements(&placed));
+        cells_by_place(&placed)
     }
 
     #[test]
-    fn tiles_two_zooms_finer_stand_in() {
-        let children = CELL.children();
-        assert_eq!(draws(&[CELL.parent_at(13).unwrap()], &children, &children, &[]), whole(&children));
+    fn a_tile_draws_its_buildings_with_its_ground() {
+        let copy = Slot { tile: CELL, wrap: 1 };
+        let bare = T { x: CELL.x + 1, ..CELL };
+        let coarse = T { z: COARSEST_ZOOM - 1, x: 619, y: 321 };
+        let ground = [(CELL, slot(CELL)), (CELL, copy), (bare, slot(bare)), (coarse, slot(coarse))];
+        assert_eq!(drawn_on(&ground, &[CELL, coarse]), BTreeMap::from([(slot(CELL), cells::ALL), (copy, cells::ALL)]));
     }
 
-    /// Zooming in by two zooms: the tile two zooms coarser keeps its quarter
-    /// until every wanted tile in it is in, and then gives way at once. No
-    /// ground is drawn twice meanwhile.
+    /// Zooming in: the coarser tile stands in on the ground of the three tiles
+    /// on their way, once, and its buildings with it.
     #[test]
-    fn a_tile_two_zooms_coarser_stands_in_for_all_or_none() {
+    fn a_stand_in_draws_the_buildings_of_its_ground_alone() {
         let children = CELL.children();
-        let parent = CELL.parent_at(13).unwrap();
-        let stand_in = [(parent, quarter_of_parent())];
-        assert_eq!(draws(&children, &[parent], &[parent], &[]), stand_in);
-        assert_eq!(draws(&children, &[parent], &[parent, children[0]], &[]), stand_in);
-        assert_eq!(draws(&children, &[parent], &[&[parent][..], &children].concat(), &[]), whole(&children));
-        assert_eq!(draws(&children, &[children[0]], &[parent, children[0]], &[]), whole(&[children[0]]), "a tile on screen is not taken back for a neighbour on its way");
+        let ground = [(children[0], slot(children[0])), (CELL, slot(children[1])), (CELL, slot(children[2])), (CELL, slot(children[3]))];
+        let expected = BTreeMap::from([(slot(children[0]), cells::ALL), (slot(CELL), cells::mask_of_quarters(0b1110))]);
+        assert_eq!(drawn_on(&ground, &[CELL, children[0]]), expected);
     }
 
+    /// A far tile placed whole under a nearer, finer one draws the rest of its ground.
+    #[test]
+    fn a_coarse_tile_leaves_the_ground_of_a_finer_one_over_it() {
+        let far = CELL.parent_at(11).unwrap();
+        let drawn = drawn_on(&[(CELL, slot(CELL)), (far, slot(far))], &[CELL, far]);
+        assert_eq!(drawn, BTreeMap::from([(slot(CELL), cells::ALL), (slot(far), !cells::mask_in(&CELL.into(), &far.into()))]));
+    }
+
+    /// The tiles beside the view, as far as they are in.
+    #[test]
+    fn the_tiles_beside_the_view_are_the_resident_ones() {
+        let [east, west] = [1, -1].map(|dx| slot(T { x: CELL.x + dx, ..CELL }));
+        let pieces = [east, west].map(|square| Piece { square, tile: square });
+        assert_eq!(cells_by_place(&beside(&pieces, &|tile| tile == east.tile)), BTreeMap::from([(east, cells::ALL)]));
+        let flat = crate::pyramid::write_pieces(&pieces);
+        assert_eq!(beside_flat(&flat, &[east.tile.z, east.tile.x, east.tile.y]), [14, east.tile.x, east.tile.y, 0, -1, -1]);
+    }
+
+    /// A closer tile takes its own ground from the map tile there, wherever
+    /// that stands, and the map tile keeps the rest until it has none left.
+    #[test]
+    fn a_closer_tile_takes_its_own_ground_alone() {
+        let [map, other, ..] = CELL.children();
+        let closer = map.children();
+        let copy = |tile: T| Slot { tile, wrap: 1 };
+        let placed = [slot(map), slot(other), copy(map)].map(|place_in| BuildingPlacement { place_in, cells: cells::ALL });
+
+        let one = with_closer(&placed, &[closer[2]]);
+        let left = cells::mask_of_quarters(0b1011);
+        let expected = BTreeMap::from([(slot(map), left), (copy(map), left), (slot(other), cells::ALL), (slot(closer[2]), cells::ALL), (copy(closer[2]), cells::ALL)]);
+        assert_eq!(cells_by_place(&one), expected);
+        assert_eq!(with_closer_flat(&write_placements(&placed), &[16, closer[2].x, closer[2].y]), write_placements(&one));
+
+        let all = cells_by_place(&with_closer(&placed, &closer));
+        let expected: BTreeMap<Slot, u64> = closer.iter().flat_map(|&tile| [slot(tile), copy(tile)]).chain([slot(other)]).map(|place| (place, cells::ALL)).collect();
+        assert_eq!(all, expected);
+    }
+
+    /// Ground the map tile does not draw is not the closer tile's either.
+    #[test]
+    fn a_closer_tile_draws_only_where_the_map_tile_did() {
+        let map = CELL.children()[0];
+        let placed = [BuildingPlacement { place_in: slot(map), cells: cells::mask_of_quarters(0b0001) }];
+        assert_eq!(with_closer(&placed, &[map.children()[1]]), placed);
+    }
+
+    /// The tiles the buildings rise in, by the camera zoom they rise from: the
+    /// far ground's coarser tiles lie flat.
     #[test]
     fn the_coarsest_zoom_that_rises() {
-        assert_eq!([12.0, 14.9, 15.0, 17.0, f64::INFINITY].map(coarsest_raised_zoom), [12, 14, 15, 17, 17]);
+        assert_eq!([12.0, 14.9, 15.0, 17.0, f64::INFINITY].map(coarsest_raised_zoom), [12, 14, 15, 15, 15]);
+    }
+
+    /// A coarser or a finer tile standing in lifts the roofs as the tile itself does.
+    #[test]
+    fn the_rise_over_a_tile_is_that_of_the_buildings_drawn_there() {
+        assert_eq!(rise_over([], CELL), 0.0);
+        let rises = [(CELL, 0.5), (T { x: CELL.x + 1, ..CELL }, 1.0)];
+        assert_eq!(rise_over(rises, CELL), 0.5);
+        assert_eq!(rise_over(rises, CELL.children()[2]), 0.5);
+        assert_eq!(rise_over(rises, T { x: CELL.x - 1, ..CELL }), 0.0);
     }
 }

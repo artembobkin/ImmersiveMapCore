@@ -3,7 +3,7 @@ name = "map-frame"
 edition.workspace = true
 license.workspace = true
 version.workspace = true
-description = "The per-frame logic of the map: the tile placement planner, the label collisions, the pin collision layout and the building tiles' coverage."
+description = "The per-frame logic of the map: the tile placement planner, the label collisions, the pin collision layout and the coverage of the buildings."
 
 [features]
 # The pin layout takes its sines, cosines, powers and logarithms from the JS
