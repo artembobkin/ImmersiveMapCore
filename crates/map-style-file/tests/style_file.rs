@@ -249,7 +249,7 @@ fn the_schema_table_has_every_group_with_keys_and_ranges() {
             "viewReuse",
             "debug",
             "controls",
-            "modelArchive",
+            "buildingModels",
             "tileGrid",
             "buildingTiles",
             "roadArchive"
@@ -263,13 +263,13 @@ fn the_schema_table_has_every_group_with_keys_and_ranges() {
         .find(|f| f["key"] == "tileArchiveURL")
         .unwrap();
     assert_eq!(archive["nullNumber"], json!(5));
-    let models = table["messages"]["ModelArchiveSettings"]["fields"]
+    let roads = table["messages"]["RoadArchiveSettings"]["fields"]
         .as_array()
         .unwrap()
         .iter()
         .find(|f| f["key"] == "tileURLTemplate")
         .unwrap();
-    assert_eq!((&models["nullNumber"], &models["number"]), (&json!(11), &json!(12)));
+    assert_eq!((&roads["nullNumber"], &roads["number"]), (&json!(3), &json!(4)));
     let opacity = table["messages"]["GroundFogSettings"]["fields"]
         .as_array()
         .unwrap()

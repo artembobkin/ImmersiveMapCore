@@ -54,11 +54,9 @@ message Settings {
   optional DebugSettings debug = 12;
   // The controls drawn over the map, see `ControlsSettings`.
   optional ControlsSettings controls = 13;
-  // The tiles the map's building models come from, and how the models load
-  // and draw. The hosted tiles in the day's file
-  // (`ModelArchiveSettings.tileURLTemplate`). With no source named the map
-  // draws no models. See `ModelArchiveSettings`.
-  optional ModelArchiveSettings model_archive = 14;
+  // Whether the 3D models of the map's buildings are drawn, and how. See
+  // `BuildingModelsSettings`.
+  optional BuildingModelsSettings building_models = 14;
   // The grid of tiles an app's user picks tiles on, shown while an
   // `ImmersiveMapTileGridController` is attached (`ImmersiveMap.tileGrid`).
   // See `TileGridSettings`.
@@ -1700,7 +1698,7 @@ message SceneSettings {
   optional ExtrusionSettings extrusion = 11;
   // The trees of the woods and the parks (`TreeSettings`).
   optional TreeSettings trees = 12;
-  // How the models of a model archive look in the evening and at night
+  // How the models of the map's buildings look in the evening and at night
   // (`ModelLightingSettings`).
   optional ModelLightingSettings model_lighting = 13;
   // The daylight on the plain buildings of the flat map
@@ -2121,7 +2119,7 @@ message GroundFogSettings {
   optional double base_altitude_meters = 12;
 }
 
-// When the extruded buildings and the models of a model archive stand up out of the flat map.
+// When the extruded buildings and the models of the map's buildings stand up out of the flat map.
 message ExtrusionSettings {
   // The camera zoom the extruded buildings draw from. Below it the map is
   // flat, and reaching it they rise out of the ground. The buildings' tiles
@@ -2131,8 +2129,8 @@ message ExtrusionSettings {
   // How long a layer takes to rise out of the ground when the camera reaches
   // its zoom, in seconds. Zero stands it up at once, as the day's file does. Leaving
   // the zoom, the layer is gone at once. The extruded buildings grow from
-  // the ground to their height, the models of a model archive come up out of
-  // it whole, from `ModelArchiveSettings.minimumZoom`.
+  // the ground to their height, the models of the buildings come up out of
+  // it whole, from `BuildingModelsSettings.minimumZoom`.
   optional double rise_seconds = 2 [(range) = { min: 0 }];
   // buildings_distance_zoom_drop: the map's rings alone choose the zoom of
   // a building tile, it no longer gets coarser with the distance from the
@@ -2156,8 +2154,8 @@ message BuildingHeightColor {
   optional Rgba color = 2;
 }
 
-// The evening and the night of the models of a model archive
-// (`ModelArchiveSettings`): their walls darken evenly with `darkness`, and
+// The evening and the night of the models of the map's buildings
+// (`BuildingModelsSettings`): their walls darken evenly with `darkness`, and
 // the lights in their windows and signs switch on and off at thresholds of
 // it. Only those models: the extruded buildings, the ground, the roads and
 // an app's own scene models take the colours of the style and do not follow
@@ -2587,55 +2585,20 @@ message ControlsSettings {
   optional bool is_hidden = 1;
 }
 
-// Where the 3D models of the map's buildings come from: tiles of models,
-// read by address or from one archive, tile by tile as the camera moves. With
-// neither address named the map draws no models.
+// The 3D models of the map's buildings. They have no address of their own:
+// a map tile carries the models whose origin lies in it, merged into one mesh
+// ready for the GPU, and the closer buildings' tiles carry theirs
+// (`BuildingTilesSettings`). Each stands in for the map's own building once
+// it is loaded.
 //
-// A tile holds models and not map data: it carries every model whose origin
-// lies in it, merged into one mesh ready for the GPU, so a tile of models is
-// one draw. The tiles are requested on their own, apart from the map's tiles:
-// the models of the tiles in view are loaded, each stands in for the map's
-// own building once it is loaded, and the models of the tiles left behind are
-// released when the memory budget is passed.
-//
-// There are model tiles at zooms 12 to 17, lighter in the coarser ones. The
-// models follow the map's rings, as the buildings do: ground the map shows in
-// tiles of a zoom shows the models of the model tiles of that zoom, so they
-// get lighter toward the horizon and end where the rings pass zoom 12. A
-// camera closer than zoom 17 sees the zoom 17 tiles. No zoom shows another's
-// tiles: where a zoom has no tile there are no models at that zoom. While a
-// tile is on its way, the models that stood on its ground stay.
-message ModelArchiveSettings {
-  // The tiles by address: a URL over HTTP(S) with `{z}`, `{x}` and `{y}` in
-  // it, in the XYZ scheme, asked for at zooms 12 to 17. Null, for none. Read
-  // unless `archiveURL` names an archive. HTTP 204 is a tile with no models.
-  // A tile may change under its address, and its ETag changes with it. A
-  // query string is sent as written, so a key can live there. The hosted
-  // tiles in the day's file.
-  oneof tile_url_template {
-    option (nullable) = true;
-    option (key) = "tileURLTemplate";
-    google.protobuf.NullValue tile_url_template_null = 11;
-    string tile_url_template_value = 12;
-  }
-  // The tiles as one PMTiles v3 archive, over HTTP(S) range requests, in
-  // place of tiles by address. A query string is sent as written, so a key
-  // can live there. Null, for none, as in the day's file.
-  oneof archive_url {
-    option (nullable) = true;
-    option (key) = "archiveURL";
-    google.protobuf.NullValue archive_url_null = 1;
-    string archive_url_value = 2;
-  }
-  // HTTP header fields added to every request, for a tile by address or for the archive, for credentials that travel as headers.
-  optional StringMap request_headers = 3;
-  // The GPU memory the loaded model tiles may hold. The tiles in view stay
-  // whatever they cost. The ones left behind stay too, for a quick return,
-  // until the total passes this budget, and then the longest unused go
-  // first.
-  optional double memory_budget_in_bytes = 4 [(range) = { min: 0 }];
-  // The byte quota of the model tiles kept on disk, where a tile seen before comes back from without the network.
-  optional double disk_cache_size_in_bytes = 5 [(range) = { min: 0 }];
+// There are models at zooms 12 to 16, lighter in the coarser ones. They
+// follow the map's rings, as the buildings do: ground the map shows in tiles
+// of a zoom shows the models of those tiles, so they get lighter toward the
+// horizon and end where the rings pass zoom 12.
+message BuildingModelsSettings {
+  // Whether the models are drawn. Off, the map draws its own buildings in
+  // their place, out of the same tiles. On in the day's file. Applies live.
+  optional bool is_enabled = 14;
   // How much nearer in depth than it stands a model is drawn, as a share of
   // its distance from the camera, by the camera zoom: 0.05 draws a model two
   // kilometres away as if it were a hundred metres closer. Its place on the
@@ -2652,9 +2615,13 @@ message ModelArchiveSettings {
   optional ZoomCurve depth_bias = 6;
   // The camera zoom the models draw from. Below it they are not drawn and
   // stand in for no building, and reaching it they rise out of the ground
-  // (`ExtrusionSettings.riseSeconds`). There are no model tiles under zoom
+  // (`ExtrusionSettings.riseSeconds`). There are no models under zoom
   // 12. 12 in the day's file, a zoom over the buildings' first. Applies live.
   optional double minimum_zoom = 7 [(range) = { min: 0, max: 24 }];
+  // archive_url, request_headers, memory_budget_in_bytes,
+  // disk_cache_size_in_bytes, tile_url_template: the models come in the
+  // map's tiles and are kept with them.
+  reserved 1, 2, 3, 4, 5, 11, 12;
   // medium_detail_zoom, high_detail_zoom, detail_switch_margin,
   // distance_zoom_drop: the map's rings alone choose a tile's zoom.
   reserved 8, 9, 10, 13;
@@ -2671,7 +2638,7 @@ message ModelArchiveSettings {
 // The buildings of either tile are its MVT layer `buildings`: `kind`
 // (`building` or `building_part`), `height` and `min_height` in metres, and
 // `model`, the id of the model that stands in for the building
-// (`ModelArchiveSettings`). While a model is drawn no building with its id
+// (`BuildingModelsSettings`). While a model is drawn no building with its id
 // is, and in every other case the building is drawn as any other.
 message BuildingTilesSettings {
   // The tiles by address: a URL over HTTP(S) with `{z}`, `{x}` and `{y}` in
