@@ -63,9 +63,9 @@ message Settings {
   // `ImmersiveMapTileGridController` is attached (`ImmersiveMap.tileGrid`).
   // See `TileGridSettings`.
   optional TileGridSettings tile_grid = 15;
-  // The tiles the map's buildings come from at zoom 11 and deeper, apart
-  // from the map's own tiles, and how they load. With no source named the
-  // map draws no building there. See `BuildingTilesSettings`.
+  // The map's buildings from zoom 11 on, and the closer tiles that add to
+  // the ones of the map's own tiles near the camera. With no source named
+  // the map draws no building there. See `BuildingTilesSettings`.
   optional BuildingTilesSettings building_tiles = 16;
   // The tiles the map's roads come from as meshes, with their markings, and
   // how they load and draw. No source in the day's file: the map then draws
@@ -880,7 +880,7 @@ message FeatureStyles {
   optional double building_edge_radius = 4 [(range) = { min: 0 }];
   // The tile zooms an extruded building's edges are rounded at, and how
   // much of the rounding a tile of each zoom is built with. A building's
-  // tiles are of zooms 11 to 17, each of the zoom of the map's ring it
+  // tiles are of zooms 11 to 16, each of the zoom of the map's ring it
   // stands in, finer near the camera, so the rounding can be kept for the
   // near buildings, where it is seen, and left out of the far ones, where it
   // is most of their triangles. The detail of a zoom is 1, the rim of the
@@ -2660,13 +2660,15 @@ message ModelArchiveSettings {
   reserved 8, 9, 10, 13;
 }
 
-// Where the map's buildings come from: tiles of their own, zooms 11 to 17,
-// asked for apart from the map's tiles and from the models'. At those zooms
-// and deeper the buildings of the map's own tiles are never drawn, so with
-// neither address named the map stands no building there. Under zoom 11 the
-// map's tiles still paint theirs flat.
+// The map's buildings from zoom 11 on. They come in the map's own tiles, with
+// the models that stand in for some of them, and are drawn with the ground of
+// their tile. The source here adds the closer ones: tiles of zoom 16, of
+// buildings and models alone, that take the place of the map tile's where the
+// view falls, the nearest to the camera, each once it is in. With neither
+// address named the map stands no building at all. Under zoom 11 the
+// buildings are painted flat into the ground either way.
 //
-// A tile is MVT with one layer, `buildings`, of polygons: `kind`
+// The buildings of either tile are its MVT layer `buildings`: `kind`
 // (`building` or `building_part`), `height` and `min_height` in metres, and
 // `model`, the id of the model that stands in for the building
 // (`ModelArchiveSettings`). While a model is drawn no building with its id
@@ -2674,10 +2676,10 @@ message ModelArchiveSettings {
 message BuildingTilesSettings {
   // The tiles by address: a URL over HTTP(S) with `{z}`, `{x}` and `{y}` in
   // it, in the XYZ scheme. Null, for none. Read unless `archiveURL` names
-  // an archive. HTTP 204 is a tile with no buildings. A tile may change
-  // under its address: each is kept on disk with its ETag, and a session
-  // asks the host once whether it has. A query string is sent as written,
-  // so a key can live there.
+  // an archive. HTTP 204 is a tile with no buildings, and the map tile's own
+  // stand there. A tile may change under its address: each is kept on disk
+  // with its ETag, and a session asks the host once whether it has. A query
+  // string is sent as written, so a key can live there.
   oneof tile_url_template {
     option (nullable) = true;
     option (key) = "tileURLTemplate";
@@ -2695,12 +2697,12 @@ message BuildingTilesSettings {
   }
   // HTTP header fields added to every request, for credentials that travel as headers.
   optional StringMap request_headers = 5;
-  // The GPU memory the loaded building tiles may hold. The tiles in view
+  // The GPU memory the loaded closer tiles may hold. The tiles in view
   // stay whatever they cost. The ones left behind stay too, for a quick
   // return, until the total passes this budget, and then the longest unused
   // go first.
   optional double memory_budget_in_bytes = 6 [(range) = { min: 0 }];
-  // The byte quota of the building tiles kept on disk, where a tile seen before comes back from without the network.
+  // The byte quota of the closer tiles kept on disk, where a tile seen before comes back from without the network.
   optional double disk_cache_size_in_bytes = 7 [(range) = { min: 0 }];
   // How much of the modelled parts of a tile's houses the engine takes.
   optional ModelPartLimits part_limits = 8;
