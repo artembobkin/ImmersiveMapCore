@@ -17,8 +17,8 @@
 //! without touching its geometry, decoded into one mesh for the tile. Both versions are read, told apart by
 //! `format_version`.
 //!
-//! `building_tile` is the models of a place carried in the building tile of
-//! the place, one tile for both.
+//! `building_tile` is the models of a place carried in the tile of its
+//! buildings, one tile for both.
 
 pub mod astc;
 pub mod building_tile;

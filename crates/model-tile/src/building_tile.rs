@@ -1,10 +1,12 @@
 // Copyright (c) 2025-2026 Artem Bobkin.
 // SPDX-License-Identifier: MIT
 
-//! The models of a place inside the building tile of the place: one tile and
-//! one request for the buildings and the models that stand in for them.
+//! The models of a place inside the tile of its buildings: one tile and one
+//! request for the buildings and the models that stand in for them.
 //!
-//! A building tile is a Mapbox Vector Tile, a protobuf message of repeated
+//! That tile is a building tile, or a tile of the map, whose layer of
+//! buildings and models are a building tile whole (`building_part`). Either is
+//! a Mapbox Vector Tile, a protobuf message of repeated
 //! layers. The models ride in it as one more field of that message,
 //! `MODELS_FIELD`, of the numbers the vector tile's specification leaves to
 //! extensions (16 to 8191): its bytes are a model tile of version 7 whole,
@@ -40,6 +42,41 @@ pub fn instances_of(tile: &[u8]) -> Result<Option<&[u8]>, ModelTileFormatError> 
         }
     }
     Ok(instances)
+}
+
+/// What of a tile is the buildings': its layers named `layer` and the fields
+/// of the models, byte for byte and in their order. A map tile that carries
+/// its buildings among its other layers holds a building tile whole, and this
+/// is that tile, empty for one with none.
+pub fn building_part(tile: &[u8], layer: &str) -> Result<Vec<u8>, ModelTileFormatError> {
+    let mut part = Vec::new();
+    for field in (Fields { data: tile }) {
+        let field = field?;
+        let is_kept = field.wire_type == LENGTH_DELIMITED
+            && match field.number {
+                MODELS_FIELD | INSTANCES_FIELD => !field.payload.is_empty(),
+                LAYER_FIELD => layer_name(field.payload)? == Some(layer.as_bytes()),
+                _ => false,
+            };
+        if is_kept {
+            part.extend_from_slice(field.whole);
+        }
+    }
+    Ok(part)
+}
+
+/// The vector tile's field of its layers, and the layer's of its name.
+const LAYER_FIELD: u32 = 3;
+const LAYER_NAME_FIELD: u32 = 1;
+
+fn layer_name(layer: &[u8]) -> Result<Option<&[u8]>, ModelTileFormatError> {
+    for field in (Fields { data: layer }) {
+        let field = field?;
+        if field.number == LAYER_NAME_FIELD && field.wire_type == LENGTH_DELIMITED {
+            return Ok(Some(field.payload));
+        }
+    }
+    Ok(None)
 }
 
 /// Retain only the model fields in the worker cache, without copying the

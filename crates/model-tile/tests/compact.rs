@@ -307,6 +307,30 @@ fn no_bytes_make_it_read_past_them() {
     assert_eq!(CompactTile::decode(&old).unwrap_err(), ModelTileFormatError::UnsupportedVersion(6));
 }
 
+/// A map tile holds a building tile whole: the layer of its buildings and its
+/// models, byte for byte, and nothing else.
+#[test]
+fn the_building_part_of_a_map_tile_is_its_layer_and_its_models() {
+    use model_tile::building_tile::{building_part, instances_of, models_of, with_models_and_instances};
+    let models = tile(&[model("west", 0.0)]);
+    let instances = b"IMSI\x01\0\0\0rest";
+    // A layer's version, and then its name.
+    let roads = [0x1A, 0x09, 0x78, 0x02, 0x0A, 0x05, b'r', b'o', b'a', b'd', b's'];
+    let buildings = [0x1A, 0x0D, 0x0A, 0x09, b'b', b'u', b'i', b'l', b'd', b'i', b'n', b'g', b's', 0x78, 0x02];
+    let nameless = [0x1A, 0x02, 0x78, 0x02];
+    let number = [0x28, 0xAC, 0x02];
+    let map = with_models_and_instances(&[&roads[..], &buildings, &nameless, &number].concat(), &models, instances).unwrap();
+    let part = building_part(&map, "buildings").unwrap();
+    assert_eq!(part, with_models_and_instances(&buildings, &models, instances).unwrap());
+    assert_eq!(models_of(&part).unwrap(), Some(models.as_slice()));
+    assert_eq!(instances_of(&part).unwrap(), Some(instances.as_slice()));
+    assert_eq!(building_part(&part, "buildings").unwrap(), part, "a building tile is its own part");
+
+    assert!(building_part(&[&roads[..], &number].concat(), "buildings").unwrap().is_empty());
+    assert!(building_part(&[], "buildings").unwrap().is_empty());
+    assert!(building_part(&map[..map.len() - 1], "buildings").is_err());
+}
+
 #[test]
 fn a_building_tile_carries_its_models() {
     use model_tile::building_tile::{MODELS_FIELD, models_of, with_models};
