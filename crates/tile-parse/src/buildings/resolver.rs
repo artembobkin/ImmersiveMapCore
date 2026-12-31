@@ -11,11 +11,11 @@
 //! two walls in one plane flicker. A port of the Swift
 //! `BuildingExtrusionResolver`.
 //!
-//! One deliberate difference: the Swift code groups the candidates by
-//! building in a dictionary, whose order changes from run to run, so the
-//! order of its output did too. Here the groups keep the order of first
-//! appearance, and a tile resolves the same way every time.
+//! The passes name the candidates by their place in the list: a candidate
+//! holds a dozen vectors, and a copy of each neighbour for every volume costs
+//! more than the geometry does.
 
+use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 
 use super::candidate::BuildingExtrusionCandidate;
@@ -50,6 +50,10 @@ impl Bounds {
         self.min_x <= o.max_x && self.max_x >= o.min_x && self.min_y <= o.max_y && self.max_y >= o.min_y
     }
 
+    fn contains(self, p: V2, margin: f32) -> bool {
+        p.x >= self.min_x - margin && p.x <= self.max_x + margin && p.y >= self.min_y - margin && p.y <= self.max_y + margin
+    }
+
     fn is_inside_or_equal(self, o: Bounds) -> bool {
         let e = 0.001;
         self.min_x >= o.min_x - e && self.min_y >= o.min_y - e && self.max_x <= o.max_x + e && self.max_y <= o.max_y + e
@@ -63,9 +67,12 @@ struct Measured {
     area: f32,
 }
 
+/// A uniform grid over tile space that finds the candidates whose boxes meet
+/// a given box, so a footprint is compared with its neighbourhood and not
+/// with every building of the tile.
 #[derive(Default)]
 struct BoundsGrid {
-    cells: HashMap<i64, Vec<usize>>,
+    cells: HashMap<i64, Vec<(usize, Bounds)>>,
 }
 
 impl BoundsGrid {
@@ -79,15 +86,18 @@ impl BoundsGrid {
 
     fn insert(&mut self, index: usize, b: Bounds) {
         for key in Self::cells_of(b) {
-            self.cells.entry(key).or_default().push(index);
+            self.cells.entry(key).or_default().push((index, b));
         }
     }
 
+    /// Every index whose box meets `b`, each once, ascending. A cell of a
+    /// city holds dozens of buildings and a box meets a few of them, so the
+    /// boxes are compared here, before anything is sorted.
     fn near(&self, b: Bounds) -> Vec<usize> {
         let mut found: Vec<usize> = Vec::new();
         for key in Self::cells_of(b) {
             if let Some(stored) = self.cells.get(&key) {
-                found.extend_from_slice(stored);
+                found.extend(stored.iter().filter(|(_, bounds)| bounds.intersects(b)).map(|&(index, _)| index));
             }
         }
         found.sort_unstable();
@@ -111,6 +121,10 @@ const R2_STEP_X: f32 = 0.754_877_67;
 #[allow(clippy::excessive_precision)]
 const R2_STEP_Y: f32 = 0.569_840_29;
 const COVERAGE_BOUNDS_MARGIN: f32 = 0.03;
+/// How far outside a cover's box a sample is still tested against its ring:
+/// `point_in_ring` takes a point on an edge as inside, within a tolerance
+/// that grows as the edge gets shorter.
+const COVER_BOX_MARGIN: f32 = 1.0;
 const ENVELOPE_CLAMP_SIGNIFICANCE_RATIO: f32 = 0.02;
 const ENVELOPE_CLAMP_CHAIN_GAP_RATIO: f32 = 0.05;
 
@@ -164,37 +178,34 @@ fn drop_volumes_hidden_inside_others(candidates: Vec<Measured>) -> Vec<Measured>
         return candidates;
     }
     let e = 0.01f32;
-    let mut ordered: Vec<(usize, &Measured)> = candidates.iter().enumerate().collect();
-    ordered.sort_by(|(ia, a), (ib, b)| {
+    let mut ordered: Vec<usize> = (0..candidates.len()).collect();
+    ordered.sort_by(|&ia, &ib| {
+        let (a, b) = (&candidates[ia], &candidates[ib]);
         b.area
             .total_cmp(&a.area)
             .then(b.candidate.top_height.total_cmp(&a.candidate.top_height))
             .then(a.candidate.base_height.total_cmp(&b.candidate.base_height))
             .then(a.candidate.building_id.cmp(&b.candidate.building_id))
-            .then(ia.cmp(ib))
+            .then(ia.cmp(&ib))
     });
-    let mut kept: Vec<&Measured> = Vec::new();
-    let mut kept_offsets: Vec<usize> = Vec::new();
+    let mut is_kept = vec![false; candidates.len()];
     let mut grid = BoundsGrid::default();
-    for (offset, m) in ordered {
-        let enclosing: Vec<&Measured> = grid
-            .near(m.bounds)
-            .into_iter()
-            .map(|i| kept[i])
-            .filter(|o| o.candidate.base_height <= m.candidate.base_height + e && o.candidate.top_height >= m.candidate.top_height - e && o.bounds.intersects(m.bounds))
-            .collect();
+    for i in ordered {
+        let m = &candidates[i];
+        let mut enclosing = grid.near(m.bounds);
+        enclosing.retain(|&o| {
+            let other = &candidates[o].candidate;
+            other.base_height <= m.candidate.base_height + e && other.top_height >= m.candidate.top_height - e
+        });
         // Only a lid in the plane of another lid flickers.
-        let shares_lid = enclosing.iter().any(|o| (o.candidate.top_height - m.candidate.top_height).abs() <= e);
-        if !shares_lid || !is_covered(m, &enclosing, HIDDEN_VOLUME_COVERAGE) {
-            grid.insert(kept.len(), m.bounds);
-            kept.push(m);
-            kept_offsets.push(offset);
+        let shares_lid = enclosing.iter().any(|&o| (candidates[o].candidate.top_height - m.candidate.top_height).abs() <= e);
+        if !shares_lid || !is_covered(m, &enclosing, &candidates, HIDDEN_VOLUME_COVERAGE) {
+            grid.insert(i, m.bounds);
+            is_kept[i] = true;
         }
     }
-    // Back to the tile's order.
-    let mut back: Vec<(usize, Measured)> = kept_offsets.into_iter().zip(kept.into_iter().cloned()).collect();
-    back.sort_by_key(|(o, _)| *o);
-    back.into_iter().map(|(_, m)| m).collect()
+    // The tile's order stays, so the mesh's does not depend on which volumes went.
+    candidates.into_iter().zip(is_kept).filter(|(_, kept)| *kept).map(|(m, _)| m).collect()
 }
 
 /// How far a point may lie off a wall's line and still stand in it, in tile
@@ -219,6 +230,13 @@ fn along_edge(point: V2, a: V2, b: V2) -> Option<f32> {
     (t >= -slack && t <= 1.0 + slack).then_some(t)
 }
 
+/// The box a point on the edge from `a` to `b` lies in (`along_edge`): one
+/// outside is told so without the line test.
+fn edge_box(a: V2, b: V2) -> Bounds {
+    const REACH: f32 = 4.0 * SHARED_WALL_DISTANCE;
+    Bounds { min_x: a.x.min(b.x) - REACH, min_y: a.y.min(b.y) - REACH, max_x: a.x.max(b.x) + REACH, max_y: a.y.max(b.y) + REACH }
+}
+
 /// A ring of a footprint with the side its building's material lies on.
 struct WallRing<'a> {
     points: &'a [V2],
@@ -239,6 +257,14 @@ fn wall_rings(c: &BuildingExtrusionCandidate) -> Vec<WallRing<'_>> {
     let mut rings = vec![wall_ring(&c.clipped_exterior, false)];
     rings.extend(c.clipped_interiors.iter().map(|interior| wall_ring(interior, true)));
     rings
+}
+
+/// A volume with walls left out: its rings, the exterior first, with the
+/// corners that cut their edges, and the edges with no wall.
+struct MarkedWalls {
+    volume: usize,
+    split_rings: Vec<Vec<V2>>,
+    covered_edges: Vec<[V2; 2]>,
 }
 
 /// Leaves out the walls that stand in the place of another volume's wall.
@@ -263,19 +289,23 @@ fn mark_covered_walls(mut candidates: Vec<Measured>) -> Vec<Measured> {
     for (i, m) in candidates.iter().enumerate() {
         grid.insert(i, m.bounds);
     }
-    for i in 0..candidates.len() {
-        let m = &candidates[i];
+    // A volume's rings are made once, for itself and for every neighbour that
+    // asks for them, all of them of the rings as they came.
+    let rings: Vec<OnceCell<Vec<WallRing<'_>>>> = candidates.iter().map(|_| OnceCell::new()).collect();
+    let rings_of = |i: usize| rings[i].get_or_init(|| wall_rings(&candidates[i].candidate)).as_slice();
+    let mut marked: Vec<MarkedWalls> = Vec::new();
+    for (i, m) in candidates.iter().enumerate() {
         let (base, top) = (m.candidate.base_height, m.candidate.top_height);
-        // The volumes whose walls span this one's, and whether each is the one to keep a wall both have.
-        let covers: Vec<(Vec<WallRing<'_>>, bool)> = grid
+        // The volumes whose walls span this one's, their boxes, and whether each is the one to keep a wall both have.
+        let covers: Vec<(&[WallRing<'_>], bool, Bounds)> = grid
             .near(m.bounds)
             .into_iter()
             .filter(|&j| j != i)
             .map(|j| (j, &candidates[j]))
-            .filter(|(_, o)| o.candidate.base_height <= base + e && o.candidate.top_height >= top - e && o.bounds.intersects(m.bounds))
+            .filter(|(_, o)| o.candidate.base_height <= base + e && o.candidate.top_height >= top - e)
             .map(|(j, o)| {
                 let is_same_span = o.candidate.base_height >= base - e && o.candidate.top_height <= top + e;
-                (wall_rings(&o.candidate), !is_same_span || j < i)
+                (rings_of(j), !is_same_span || j < i, o.bounds)
             })
             .collect();
         if covers.is_empty() {
@@ -283,7 +313,7 @@ fn mark_covered_walls(mut candidates: Vec<Measured>) -> Vec<Measured> {
         }
         let mut covered_edges: Vec<[V2; 2]> = Vec::new();
         let mut split_rings: Vec<Vec<V2>> = Vec::new();
-        for ring in wall_rings(&m.candidate) {
+        for ring in rings_of(i) {
             let points = ring.points;
             let mut split: Vec<V2> = Vec::with_capacity(points.len());
             for k in 0..points.len() {
@@ -291,10 +321,11 @@ fn mark_covered_walls(mut candidates: Vec<Measured>) -> Vec<Measured> {
                 split.push(a);
                 // The other volumes' corners inside the edge, in its order.
                 let mut inside: Vec<(f32, V2)> = Vec::new();
-                for (cover, _) in &covers {
-                    for other in cover {
+                let near = edge_box(a, b);
+                for (cover, _, _) in covers.iter().filter(|(_, _, bounds)| bounds.intersects(near)) {
+                    for other in *cover {
                         for &corner in other.points {
-                            if corner != a && corner != b && let Some(t) = along_edge(corner, a, b).filter(|t| *t > 0.0 && *t < 1.0) {
+                            if near.contains(corner, 0.0) && corner != a && corner != b && let Some(t) = along_edge(corner, a, b).filter(|t| *t > 0.0 && *t < 1.0) {
                                 inside.push((t, corner));
                             }
                         }
@@ -309,11 +340,12 @@ fn mark_covered_walls(mut candidates: Vec<Measured>) -> Vec<Measured> {
                 if a == b {
                     continue;
                 }
-                let is_covered = covers.iter().any(|(cover, keeps_shared)| {
+                let near = edge_box(a, b);
+                let is_covered = covers.iter().filter(|(_, _, bounds)| bounds.intersects(near)).any(|(cover, keeps_shared, _)| {
                     cover.iter().any(|other| {
                         (0..other.points.len()).any(|n| {
                             let (p, q) = (other.points[n], other.points[(n + 1) % other.points.len()]);
-                            if along_edge(a, p, q).is_none() || along_edge(b, p, q).is_none() {
+                            if !edge_box(p, q).contains(a, 0.0) || along_edge(a, p, q).is_none() || along_edge(b, p, q).is_none() {
                                 return false;
                             }
                             let runs_along = (b - a).dot(q - p) > 0.0;
@@ -328,11 +360,14 @@ fn mark_covered_walls(mut candidates: Vec<Measured>) -> Vec<Measured> {
             }
             split_rings.push(split);
         }
-        if covered_edges.is_empty() {
-            continue;
+        if !covered_edges.is_empty() {
+            marked.push(MarkedWalls { volume: i, split_rings, covered_edges });
         }
+    }
+    drop(rings);
+    for MarkedWalls { volume, split_rings, covered_edges } in marked {
         let mut split_rings = split_rings.into_iter();
-        let candidate = &mut candidates[i].candidate;
+        let candidate = &mut candidates[volume].candidate;
         candidate.clipped_exterior = split_rings.next().unwrap_or_default();
         candidate.clipped_interiors = split_rings.collect();
         candidate.covered_edges = covered_edges;
@@ -357,8 +392,8 @@ fn drop_outlines_covered_by_parts(candidates: Vec<Measured>) -> Vec<Measured> {
             if m.candidate.is_part {
                 return true;
             }
-            let overlapping: Vec<&Measured> = parts.near(m.bounds).into_iter().map(|i| &candidates[i]).filter(|o| o.bounds.intersects(m.bounds)).collect();
-            overlapping.is_empty() || !is_covered(m, &overlapping, PART_COVERAGE_TO_DROP_OUTLINE)
+            let overlapping = parts.near(m.bounds);
+            overlapping.is_empty() || !is_covered(m, &overlapping, &candidates, PART_COVERAGE_TO_DROP_OUTLINE)
         })
         .collect();
     candidates.into_iter().zip(keep).filter(|(_, k)| *k).map(|(m, _)| m).collect()
@@ -380,19 +415,20 @@ fn is_wholly_inside(m: &Measured, cover: &Measured) -> bool {
 }
 
 /// Whether at least `share` of the footprint lies inside the covers, measured
-/// on R2 low-discrepancy samples over its bounds.
-fn is_covered(m: &Measured, covers: &[&Measured], share: f32) -> bool {
+/// on R2 low-discrepancy samples over its bounds. The covers are named by
+/// their places in `pool`.
+fn is_covered(m: &Measured, covers: &[usize], pool: &[Measured], share: f32) -> bool {
     let b = m.bounds;
     let width = b.max_x - b.min_x;
     let height = b.max_y - b.min_y;
     if width <= 0.0 || height <= 0.0 || m.area <= 0.0 || covers.is_empty() {
         return false;
     }
-    if covers.iter().any(|c| is_wholly_inside(m, c)) {
+    if covers.iter().any(|&c| is_wholly_inside(m, &pool[c])) {
         return true;
     }
     let margin = COVERAGE_BOUNDS_MARGIN * width.max(height);
-    let cover_bounds = covers[1..].iter().fold(covers[0].bounds, |acc, c| acc.union(c.bounds));
+    let cover_bounds = covers[1..].iter().fold(pool[covers[0]].bounds, |acc, &c| acc.union(pool[c].bounds));
     if b.min_x < cover_bounds.min_x - margin || b.max_x > cover_bounds.max_x + margin || b.min_y < cover_bounds.min_y - margin || b.max_y > cover_bounds.max_y + margin {
         return false;
     }
@@ -414,7 +450,8 @@ fn is_covered(m: &Measured, covers: &[&Measured], share: f32) -> bool {
             continue;
         }
         inside += 1;
-        if !covers.iter().any(|c| in_footprint(point, &c.candidate)) {
+        // A cover's box first: most samples lie outside most covers.
+        if !covers.iter().any(|&c| pool[c].bounds.contains(point, COVER_BOX_MARGIN) && in_footprint(point, &pool[c].candidate)) {
             misses += 1;
             if misses > allowed_misses {
                 return false;
