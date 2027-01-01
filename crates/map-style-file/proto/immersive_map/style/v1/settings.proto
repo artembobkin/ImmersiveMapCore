@@ -2593,7 +2593,7 @@ message BuildingModelsSettings {
   // The camera zoom the models draw from. Below it they are not drawn and
   // stand in for no building, and reaching it they rise out of the ground
   // (`ExtrusionSettings.riseSeconds`). There are no models under zoom
-  // 12. 12 in the day's file, a zoom over the buildings' first. Applies live.
+  // 11. 11 in the day's file, the buildings' first zoom. Applies live.
   optional double minimum_zoom = 7 [(range) = { min: 0, max: 24 }];
   // archive_url, request_headers, memory_budget_in_bytes,
   // disk_cache_size_in_bytes, tile_url_template: the models come in the
