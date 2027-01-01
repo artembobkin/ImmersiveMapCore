@@ -252,9 +252,6 @@ fn the_tags_of_a_building() {
     assert_eq!(read_building(&[]).0.height_metres, None);
     assert_eq!(read_building(&[("model", Value::String(""))]).1, None, "an empty name is no model");
     assert_eq!(read_building(&[("model", Value::UInt(7))]).1, None, "a model is named by a string alone");
-    assert_eq!(read_building(&[("bridge", Value::String("pier"))]).1, Some("pier"), "an object of the road tiles");
-    assert_eq!(read_building(&[("model", Value::String("")), ("bridge", Value::String("pier"))]).1, Some("pier"));
-    assert_eq!(read_building(&[("bridge", Value::String("pier")), ("model", Value::String("tower"))]).1, Some("tower"));
 }
 
 #[test]

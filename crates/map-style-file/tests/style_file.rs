@@ -81,7 +81,7 @@ fn the_example_file_is_what_this_crate_writes() {
 fn a_file_that_leaves_a_setting_out_is_refused() {
     match read(&write(&StyleFile::new("0.5.0"))) {
         Err(ReadError::Invalid(problems)) => {
-            assert_eq!(problems.len(), 17, "{problems:?}");
+            assert_eq!(problems.len(), 16, "{problems:?}");
             assert_eq!(problems[0].to_string(), "renderLoop: missing: a file holds every setting");
         }
         other => panic!("expected a refusal, got {other:?}"),
@@ -251,8 +251,7 @@ fn the_schema_table_has_every_group_with_keys_and_ranges() {
             "controls",
             "buildingModels",
             "tileGrid",
-            "buildingTiles",
-            "roadArchive"
+            "buildingTiles"
         ]
     );
     let network = table["messages"]["NetworkSettings"]["fields"]
@@ -263,13 +262,6 @@ fn the_schema_table_has_every_group_with_keys_and_ranges() {
         .find(|f| f["key"] == "tileArchiveURL")
         .unwrap();
     assert_eq!(archive["nullNumber"], json!(5));
-    let roads = table["messages"]["RoadArchiveSettings"]["fields"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|f| f["key"] == "tileURLTemplate")
-        .unwrap();
-    assert_eq!((&roads["nullNumber"], &roads["number"]), (&json!(3), &json!(4)));
     let opacity = table["messages"]["GroundFogSettings"]["fields"]
         .as_array()
         .unwrap()

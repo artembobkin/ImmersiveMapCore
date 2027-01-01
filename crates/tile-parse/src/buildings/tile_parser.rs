@@ -70,10 +70,9 @@ pub struct BuildingTileParser {
 }
 
 /// What a feature's tags say of it: the building's facts and the id of what
-/// stands in for it, a model of the tile's own (`model`) or an object of the
-/// road tiles (`bridge`). The building is left out while either is drawn. A
-/// tag of another name is passed over, and so is one of these that is no
-/// string or an empty one.
+/// stands in for it, a model of the tile's own (`model`). The building is left
+/// out while the model is drawn. A tag of another name is passed over, and so
+/// is a model that is no string or an empty one.
 pub fn read_building<'t>(attributes: &[(&'t str, Value<'t>)]) -> (BuildingExtrusion, Option<&'t str>) {
     let properties = FeatureProperties::new(attributes);
     let facts = BuildingExtrusion {
@@ -82,8 +81,7 @@ pub fn read_building<'t>(attributes: &[(&'t str, Value<'t>)]) -> (BuildingExtrus
         is_part: properties.str("kind") == Some("building_part"),
         ..BuildingExtrusion::default()
     };
-    let named = |key| properties.str(key).filter(|id| !id.is_empty());
-    (facts, named("model").or_else(|| named("bridge")))
+    (facts, properties.str("model").filter(|id| !id.is_empty()))
 }
 
 /// The cells of `depth` the polygon may have a piece in.

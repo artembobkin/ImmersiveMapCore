@@ -12,7 +12,7 @@ Everything is in `crates/`:
 - **Shaders**: `map-shaders`
 - **Icons, fonts, trees and other assets**: `map-assets`
 - **Tiles**: `pmtiles`, `mvt`, `tile-loading`, `tile-parse`, `tile-prep`, `tile-flattening`, `map-worker`
-- **3D models and roads**: `model-tile`, `road-tile`
+- **3D models**: `model-tile`
 - **Terrain**: `ground-relief`
 - **Your own data as layers**: `layer-mesh`
 - **Text**: `text-layout`, `system-glyphs`
