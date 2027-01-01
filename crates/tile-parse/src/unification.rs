@@ -50,7 +50,9 @@ use crate::prepared_labels::{PreparedLabels, TileLabelsMeta};
 /// 12: a label carries the height of its roof
 /// (`TextLabelPlacementInput::roof_metres`) where it named its building, and
 /// no tree of a tile stands on the tile's own buildings.
-pub const PREPARED_FORMAT_VERSION: u32 = 12;
+/// 13: a label's icon reads its atlas cell left to right. A tile of version
+/// 12 has its icons mirrored.
+pub const PREPARED_FORMAT_VERSION: u32 = 13;
 
 pub const ARENA_SPAN_ALIGNMENT: usize = 256;
 

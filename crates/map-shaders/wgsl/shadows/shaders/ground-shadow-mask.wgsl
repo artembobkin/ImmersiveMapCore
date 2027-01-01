@@ -4,9 +4,7 @@
 
 // The ground shadow mask, a port of the Swift engine's GroundShadowMask.metal:
 // the shadow factor of the flat ground plane (z = 0), one value per mask
-// pixel in its red, written once a frame by one fullscreen triangle, and in
-// its green what the ground keeps of its light next to what stands on it
-// (the ground shade below). Every ground layer
+// pixel, written once a frame by one fullscreen triangle. Every ground layer
 // of the flat map lies on that plane, so its shadow is a function of the
 // pixel alone, and the ground fragments read it with one bilinear tap
 // instead of each sampling the cascades again (tile.wgsl, tile-raster.wgsl).
@@ -24,16 +22,6 @@ struct GroundShadowMaskUniform {
     // The share of the soft shadow in the mask (`ShadowSettings.groundSoftness`):
     // 0 is the windows' plain compare.
     softness: f32,
-    // The ground shade's window: the world place of its middle, 1 over its
-    // side in world units, and the shade's strength
-    // (`ShadowSettings.groundShadeStrength`), 0 for no shade.
-    shadeWindow: vec4f,
-    // Three fractional mip levels of roof coverage, then the inverse fade radius.
-    shadeFilter: vec4f,
-    // How much the band at the wall, the close one and the wide one each
-    // weigh (`ShadowSettings.groundShadeContact`, `groundShadeClose`,
-    // `groundShadeWide`).
-    shadeWeights: vec4f,
 }
 
 @group(0) @binding(0) var<uniform> mask: GroundShadowMaskUniform;
@@ -42,9 +30,6 @@ struct GroundShadowMaskUniform {
 @group(0) @binding(3) var shadowSampler: sampler_comparison;
 // Reads the map's depths themselves, nearest: the soft shadow weighs them.
 @group(0) @binding(4) var shadowDepthSampler: sampler;
-// GroundShadeFilter integrates the roofs once per change of the heights.
-@group(0) @binding(5) var shadeCoverage: texture_2d<f32>;
-@group(0) @binding(6) var shadeSampler: sampler;
 
 // The soft shadow of the ground near the eye. A caster far above the ground
 // leaves a paler shadow than one standing on it, a distant one of any height
@@ -131,25 +116,6 @@ fn groundVisibility(world: vec3f, blend: vec3f) -> f32 {
     return mix(visible, soft, saturate(mask.softness));
 }
 
-// Read the area covered by nearby and distant roofs at the same ground
-// point. A small building then casts one continuous shade, even when the
-// reach is much larger than its footprint.
-fn groundShade(world: vec2f) -> f32 {
-    let strength = mask.shadeWindow.w;
-    if (strength <= 0.0) { return 0.0; }
-    let place = (world - mask.shadeWindow.xy) * mask.shadeWindow.z;
-    // Keep the fade centred on the view when the window snaps or halves.
-    let edge = length(world) * mask.shadeFilter.w;
-    if (edge >= 1.0) { return 0.0; }
-    let uv = vec2f(0.5 + place.x, 0.5 - place.y);
-    let contact = textureSampleLevel(shadeCoverage, shadeSampler, uv, mask.shadeFilter.x).r;
-    let close = textureSampleLevel(shadeCoverage, shadeSampler, uv, mask.shadeFilter.y).r;
-    let wide = textureSampleLevel(shadeCoverage, shadeSampler, uv, mask.shadeFilter.z).g;
-    // Leave some sky visible even in a street enclosed on all sides.
-    let shade = 1.0 - exp2(-dot(mask.shadeWeights.xyz, vec3f(contact, close, wide)));
-    return strength * shade * (1.0 - smoothstep(0.75, 1.0, edge));
-}
-
 // The shadow factor of the ground at a place: 1 - (1 - mapVisibility) *
 // strength * fade.
 fn groundShadowFactor(worldPosition: vec3f) -> f32 {
@@ -189,5 +155,5 @@ fn groundShadowMaskFragment(@builtin(position) position: vec4f) -> @location(0) 
         return vec4f(1.0);
     }
     let worldPosition = vec3f((rayStart + rayDirection * t).xy, 0.0);
-    return vec4f(groundShadowFactor(worldPosition), 1.0 - groundShade(worldPosition.xy), 1.0, 1.0);
+    return vec4f(groundShadowFactor(worldPosition));
 }

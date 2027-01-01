@@ -1897,29 +1897,9 @@ message ShadowSettings {
   // the far window are a share of the full ones, and the lit ground at a
   // wall's foot takes a soft contact shade. 1 in the day's file.
   optional double ground_softness = 11 [(range) = { min: 0, max: 1 }];
-  // How much the flat ground darkens next to what stands on it, 0 to 1,
-  // whatever the sun does: the foot of a wall, a street between two towers,
-  // a yard. The buildings and the models around the camera are drawn once
-  // from straight above, and the ground reads how high they stand around
-  // each place. It is drawn where the shadows are, on the plane alone. At 0
-  // there is none and nothing is drawn for it. 0 in the day's file.
-  optional double ground_shade_strength = 12 [(range) = { min: 0, max: 1 }];
-  // How wide the ground shade spreads from a wall, in metres: the width its
-  // wide band is blurred to, and a share of it the two bands nearer the
-  // wall. A tower shades more of it than a house: a roof shades by the
-  // angle it rises to. From far above each band is no narrower than a few
-  // pixels, so the shade stays on the screen. 30 in the day's file.
-  optional double ground_shade_reach_meters = 13 [(range) = { min: 1, max: 500 }];
-  // How much each of the ground shade's three bands weighs, 0 for none of
-  // it: the narrow one at the wall itself, the close one a few metres wide,
-  // and the wide one that fills a street. A larger weight darkens its band
-  // and saturates sooner between walls. The two at the wall are as dark
-  // under a house as under a tower, and the wide one darkens with the
-  // height, so the day's file has 0.2, 0.3 and 2.4: a house's foot is shaded
-  // lightly, and a street between towers as much as before.
-  optional double ground_shade_contact = 14 [(range) = { min: 0, max: 8 }];
-  optional double ground_shade_close = 15 [(range) = { min: 0, max: 8 }];
-  optional double ground_shade_wide = 16 [(range) = { min: 0, max: 8 }];
+  // ground_shade_strength, ground_shade_reach_meters, ground_shade_contact,
+  // ground_shade_close, ground_shade_wide: no engine draws a ground shade.
+  reserved 12, 13, 14, 15, 16;
 }
 
 // The globe's atmosphere: a halo of scattered light around the planet's

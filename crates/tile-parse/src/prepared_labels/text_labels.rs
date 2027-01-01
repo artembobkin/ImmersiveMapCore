@@ -262,13 +262,14 @@ fn combined_geometry(
     }
     let [u0, v0, u1, v1] = region.uv_rect;
     let corner = |x: f32, y: f32, uv: [f32; 2], sprite: [f32; 2]| LabelVertex { position: [x, y], uv, label_index, glyph: 0, sprite_uv: sprite };
+    // y is up: the quad's left reads the cell's left, its top the cell's top.
     let quad = vec![
-        corner(0.0, icon_y, [u1, v1], [0.0, 0.0]),
-        corner(icon_size, icon_y, [u0, v1], [1.0, 0.0]),
-        corner(0.0, icon_y + icon_size, [u1, v0], [0.0, 1.0]),
-        corner(icon_size, icon_y, [u0, v1], [1.0, 0.0]),
-        corner(icon_size, icon_y + icon_size, [u0, v0], [1.0, 1.0]),
-        corner(0.0, icon_y + icon_size, [u1, v0], [0.0, 1.0]),
+        corner(0.0, icon_y, [u0, v1], [0.0, 0.0]),
+        corner(icon_size, icon_y, [u1, v1], [1.0, 0.0]),
+        corner(0.0, icon_y + icon_size, [u0, v0], [0.0, 1.0]),
+        corner(icon_size, icon_y, [u1, v1], [1.0, 0.0]),
+        corner(icon_size, icon_y + icon_size, [u1, v0], [1.0, 1.0]),
+        corner(0.0, icon_y + icon_size, [u0, v0], [0.0, 1.0]),
     ];
     (text, [width, height], quad)
 }
@@ -507,6 +508,9 @@ mod tests {
         assert!((icon[4].position[0] - side).abs() < 1e-4);
         assert_eq!(icon[0].sprite_uv, [0.0, 0.0]);
         assert_eq!(icon[4].sprite_uv, [1.0, 1.0]);
+        let cell = PoiSpriteAtlasLayout::default().region(PoiSpriteIcon::Museum).unwrap().uv_rect;
+        assert_eq!(icon[0].uv, [cell[0], cell[3]], "the disc's left bottom is the cell's: no mirrored icon");
+        assert_eq!(icon[4].uv, [cell[2], cell[1]]);
         let gap = 3.0f32.max(11.0 * 0.2) * POI_COMBINED_LABEL_SCALE;
         let text_left = set.glyph_runs[0].vertices.iter().map(|v| v.position[0]).fold(f32::MAX, f32::min);
         assert!((text_left - (side + gap)).abs() < 1e-3, "the name starts after the disc and the gap");

@@ -28,9 +28,8 @@ fn tileGroundShadowMultiplier(fragmentPosition: vec4f) -> vec3f {
         return vec3f(1.0);
     }
     let uv = fragmentPosition.xy * kGroundShadowMaskScale / vec2f(textureDimensions(groundShadowMask));
-    // The shadow's factor, and what the ground keeps next to what stands on it (the mask's ground shade).
-    let factor = textureSampleLevel(groundShadowMask, groundShadowMaskSampler, uv, 0.0).rg;
-    return shadowColorMultiplier(shadow, factor.r) * factor.g;
+    let factor = textureSampleLevel(groundShadowMask, groundShadowMaskSampler, uv, 0.0).r;
+    return shadowColorMultiplier(shadow, factor);
 }
 
 // The colour multiplier of the ground relief at a raised world point: the
