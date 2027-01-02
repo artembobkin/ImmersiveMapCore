@@ -388,16 +388,14 @@ fn wallUplight(base: vec3f, tint: vec3f, height: f32, dark: f32) -> vec3f {
     let fade = saturate(1.0 - height * 4.0);
     return base + (vec3f(1.0) - base) * tint * smoothstep(0.025, 0.7, dark) * fade * fade;
 }
-// By day one window is a little lighter or darker than the next, by this
-// much either way: a wall of glass is no flat paint.
+// By day one pane of a curtain wall is a little lighter or darker than the
+// next, by this much either way: a wall of glass is no flat paint. The window
+// of a house is one plain colour, the same as its neighbours.
 const kDrawnWindowTone: f32 = 0.09;
 // At night a window with no light on still has the sky in it: this much of
 // its own colour, and a little of the night's blue.
 const kDrawnWindowNightGlass: f32 = 0.22;
 const kDrawnWindowNightSky: vec3f = vec3f(0.004, 0.012, 0.035);
-// How much darker the glass is under the window's head than at its sill, the
-// shade of the wall's own thickness over it.
-const kDrawnWindowHeadShade: f32 = 0.22;
 // A cell this many pixels across, and narrower, shows no single window: the
 // wall takes the windows' share of the glass evenly. Wider than the second,
 // every window is drawn.
@@ -560,13 +558,13 @@ fn filteredWindowLight(first: u32, cell: vec2f, window: u32, footprint: vec2f) -
     return light;
 }
 
-// How much of the pixel is glass, 0 to 1, and in y how far up the window the
-// pixel is, 0 at the sill and 1 at the head. `cellWidth` is how much of a
+// How much of the pixel is glass, 0 to 1, and in y how far the panes are told
+// apart, 0 from afar and 1 near by. `cellWidth` is how much of a
 // cell a pixel covers on each axis, and `aspect` how many storeys wide a bay
 // is on the wall, both taken by the caller before any discard.
 // Frequency is the number of cells per screen pixel along each gradient.
 fn drawnWindowCoverage(cell: vec2f, window: u32, cellWidth: vec2f, aspect: f32,
-                       frequency: vec2f, daylight: f32) -> vec3f {
+                       frequency: vec2f, daylight: f32) -> vec2f {
     let wide = f32(window & 15u) / 16.0;
     let tall = (2.0 + f32((window >> 4u) & 7u)) / 10.0;
     let local = fract(cell) - 0.5;
@@ -610,11 +608,11 @@ fn drawnWindowCoverage(cell: vec2f, window: u32, cellWidth: vec2f, aspect: f32,
         }
         let filtered = adaptivePaneArea(at, pane, frequency, box);
         area = mix(area, filtered.x * filtered.y, weight);
-        // Suppress the discontinuous per-room tint and head shade first.
+        // Suppress the discontinuous per-room tint first.
         let resolved = 1.0 - smoothstep(0.125, 1.0 / 3.0, rate);
         detail = mix(detail, min(detail, resolved), weight);
     }
-    return vec3f(area, saturate(local.y / tall + 0.5), detail);
+    return vec2f(area, detail);
 }
 
 // How many storeys wide a bay is on the wall, from how the wall's place and
@@ -720,9 +718,11 @@ fn compactModelTileFragment(in: CompactModelTileFragmentIn) -> @location(0) vec4
         let aspect = drawnWindowAspect(placeDx, placeDy, cellDx, cellDy);
         let cover = drawnWindowCoverage(in.cell, in.window, abs(cellDx) + abs(cellDy), aspect, frequency, modelTileLighting.sunAndDaylight.w);
         glassShare = cover.x;
-        // Its own tone, told only where the windows are told apart.
-        let tone = 1.0 + kDrawnWindowTone * (drawnWindowHash(in.cell, in.window).y * 2.0 - 1.0) * cover.z;
-        let glass = drawnWindowGlass(in.window) * tone * (1.0 - kDrawnWindowHeadShade * smoothstep(0.55, 1.0, cover.y) * cover.z);
+        var glass = drawnWindowGlass(in.window);
+        if (isCurtainWindow(in.window)) {
+            // Its own tone, told only where the panes are told apart.
+            glass *= 1.0 + kDrawnWindowTone * (drawnWindowHash(in.cell, in.window).y * 2.0 - 1.0) * cover.y;
+        }
         base = mix(in.color, daylightGlass(in, normal, glass, faceLight, shadowFactor), glassShare);
     }
     var color = base * lit;
