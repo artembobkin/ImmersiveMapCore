@@ -3,6 +3,7 @@
 
 //! The trees of a tile: where they stand and how they are packed for the GPU.
 
+pub mod beside_solids;
 pub mod reader;
 pub mod scatter;
 

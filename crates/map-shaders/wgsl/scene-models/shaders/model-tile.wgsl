@@ -84,6 +84,10 @@ struct ModelTileLighting {
     // rgb: the horizon's colour. w: how much of the sky a curtain wall's
     // glass reflects (`ModelLightingSettings.glassReflection`), 0 for none.
     horizonAndReflection: vec4f,
+    // Per code, four to a vector: how much of the light the selective glow
+    // takes, 0 to 1 (bloom.wgsl), and after the codes the wash of light on a
+    // floodlit wall. All zero without it.
+    glow: array<vec4f, 7>,
 }
 
 // The fragment's alone: the casters have no group 3.
@@ -293,14 +297,20 @@ fn lightOfCode(code: u32) -> vec4f {
     return modelTileLighting.lights[code];
 }
 
+// How much a code's light glows, none for one past the lights.
+fn glowOfCode(code: u32) -> f32 {
+    if (code >= kModelTileLightCount) { return 0.0; }
+    return modelTileLighting.glow[code / 4u][code % 4u];
+}
+
 // The light a texel names, unlit for none. The code is read from the finest
 // mip level with no filter: a blend of two codes is a third one, so a
 // filtered read would light the windows of a far model in strange colours.
-fn modelTileLight(uv: vec2f, layer: u32) -> vec4f {
+fn modelTileLightCode(uv: vec2f, layer: u32) -> u32 {
     let size = vec2f(textureDimensions(baseColorTextures));
     let texel = vec2u(clamp(uv * size, vec2f(0.0), size - 1.0));
     let alpha = textureLoad(baseColorTextures, texel, layer, 0).a;
-    return lightOfCode(u32(floor(alpha * 255.0 / 10.0)));
+    return u32(floor(alpha * 255.0 / 10.0));
 }
 
 // How bright a face is by how it is turned, before any shadow: an even light
@@ -310,6 +320,8 @@ fn modelTileLight(uv: vec2f, layer: u32) -> vec4f {
 // models are made under, the light of the landmarks editor's own viewer,
 // whose palettes are tuned to it. A roof under the default sun comes out
 // at about 1, as the roof of the map's own building beside it does.
+// The lamps' light on a model, whose colours stay the day's at night, where the map's own buildings have the night's.
+const kModelLampLight: f32 = 0.35;
 const kModelLightAmbient: f32 = 0.74;
 const kModelLightSun: f32 = 0.26;
 const kModelLightUp: f32 = 0.05;
@@ -341,14 +353,17 @@ fn modelTileFragment(in: ModelTileFragmentIn) -> @location(0) vec4f {
     let normal = normalize(in.worldNormal);
     let shadowFactor = sampleShadowFactor(shadow, shadowMap, shadowSampler, in.worldPosition, normal);
     let faceLight = modelTileFaceLight(normal, shadow.lightDirection.xyz);
-    var color = base.rgb * faceLight * shadowColorMultiplier(shadow, shadowFactor) * modelTileLighting.wall.xyz * modelWallShade(normal, in.worldPosition.z, kWallUnknownMeters);
+    var color = base.rgb * faceLight * shadowColorMultiplier(shadow, shadowFactor) * modelTileLighting.wall.xyz * modelWallShade(normal, in.worldPosition.z, kWallUnknownMeters) + lampLightOn(base.rgb, in.worldPosition, normal) * kModelLampLight;
+    var glow = 0.0;
     if (modelTileLighting.wall.w > 0.0) {
-        let light = modelTileLight(in.lightUV, in.layer);
+        let code = modelTileLightCode(in.lightUV, in.layer);
+        let light = lightOfCode(code);
         if (light.w > 0.0) {
+            glow = glowOfCode(code);
             color = select(light.xyz, base.rgb * light.xyz, light.w > 1.5);
         }
     }
-    return vec4f(applyGroundFog(color, in.worldPosition, buildingFog), 1.0);
+    return vec4f(applyGroundFog(color, in.worldPosition, buildingFog), 1.0 - glow);
 }
 
 // The windows drawn on a wall. A window's byte: in its low four bits how
@@ -384,10 +399,16 @@ const kUplight: u32 = 16u;
 const kSharedSurface: u32 = 0x20u;
 const kModelledPane: u32 = 0x30u;
 
-fn wallUplight(base: vec3f, tint: vec3f, height: f32, dark: f32) -> vec3f {
+// The light of the wash at a height of the wall.
+fn uplightAt(tint: vec3f, height: f32, dark: f32) -> vec3f {
     let fade = saturate(1.0 - height * 4.0);
-    return base + (vec3f(1.0) - base) * tint * smoothstep(0.025, 0.7, dark) * fade * fade;
+    return tint * smoothstep(0.025, 0.7, dark) * fade * fade;
 }
+
+fn wallUplight(base: vec3f, light: vec3f) -> vec3f {
+    return base + (vec3f(1.0) - base) * light;
+}
+
 // By day one pane of a curtain wall is a little lighter or darker than the
 // next, by this much either way: a wall of glass is no flat paint. The window
 // of a house is one plain colour, the same as its neighbours.
@@ -725,11 +746,15 @@ fn compactModelTileFragment(in: CompactModelTileFragmentIn) -> @location(0) vec4
         }
         base = mix(in.color, daylightGlass(in, normal, glass, faceLight, shadowFactor), glassShare);
     }
-    var color = base * lit;
+    var color = base * lit + lampLightOn(base, in.worldPosition, normal) * kModelLampLight;
+    // What the selective glow takes of the pixel, in the alpha left over from one.
+    var glow = 0.0;
     if (modelTileLighting.wall.w > 0.0) {
         let dark = saturate(1.0 - max(modelTileLighting.wall.x, max(modelTileLighting.wall.y, modelTileLighting.wall.z)));
         if (shape == kUplight) {
-            color = wallUplight(color, drawnWindowGlass(in.window), in.cell.y, dark);
+            let wash = uplightAt(drawnWindowGlass(in.window), in.cell.y, dark);
+            color = wallUplight(color, wash);
+            glow = modelTileLighting.glow[kModelTileLightCount / 4u].x * max(wash.r, max(wash.g, wash.b));
         } else if (shape == kModelledPane) {
             // Match the cell and glass of the same room on the painted wall.
             let pane = ((in.window >> 8u) & 255u) | (pack4x8unorm(vec4f(0.0, in.color)) & 0xffffff00u);
@@ -737,27 +762,31 @@ fn compactModelTileFragment(in: CompactModelTileFragmentIn) -> @location(0) vec4
             let light = drawnWindowLight(in.light, in.cell, pane);
             if (light.w > 0.0) {
                 color = select(light.xyz, in.color * light.xyz, light.w > 1.5);
+                glow = glowOfCode(in.light);
             }
         } else if (drawsWindows) {
             // The wall does not burn: its windows do, each by its own light,
             // and the others keep a little of the night sky.
             color += (drawnWindowGlass(in.window) * kDrawnWindowNightGlass + kDrawnWindowNightSky) * glassShare * dark;
             if (in.light == kDrawnWindowHomeFirst || in.light == kDrawnWindowOfficeFirst) {
-                let glow = filteredWindowLight(in.light, in.cell, in.window, abs(cellDx) + abs(cellDy));
-                color += (glow.rgb - color * glow.a) * glassShare;
+                let windows = filteredWindowLight(in.light, in.cell, in.window, abs(cellDx) + abs(cellDy));
+                color += (windows.rgb - color * windows.a) * glassShare;
+                glow = glowOfCode(in.light) * windows.a * glassShare;
             } else {
                 let light = drawnWindowLight(in.light, in.cell, in.window);
                 if (light.w > 0.0) {
                     let burning = select(light.xyz, drawnWindowGlass(in.window) * light.xyz, light.w > 1.5);
                     color = mix(color, burning, glassShare);
+                    glow = glowOfCode(in.light) * glassShare;
                 }
             }
         } else {
             let light = lightOfCode(in.light);
             if (light.w > 0.0) {
                 color = select(light.xyz, in.color * light.xyz, light.w > 1.5);
+                glow = glowOfCode(in.light);
             }
         }
     }
-    return vec4f(applyGroundFog(color, in.worldPosition, buildingFog), 1.0);
+    return vec4f(applyGroundFog(color, in.worldPosition, buildingFog), 1.0 - glow);
 }

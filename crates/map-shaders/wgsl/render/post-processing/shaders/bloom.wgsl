@@ -71,6 +71,24 @@ fn bloomPrefilterFragment(in: BloomVertexOut) -> @location(0) vec4f {
     return vec4f(sum * 0.25, 1.0);
 }
 
+// The same of the lights alone (`bloomLights`): each pixel glows by the share
+// the lights of the building models left in the alpha, one without it. The
+// sixteen pixels are read one by one: between two of them the colour and the
+// share would blend apart, and a window a pixel wide would glow by a quarter.
+@fragment
+fn bloomLightsPrefilterFragment(in: BloomVertexOut) -> @location(0) vec4f {
+    let size = vec2i(textureDimensions(source));
+    let corner = vec2i(in.uv * vec2f(size)) - 2;
+    var sum = vec3f(0.0);
+    for (var y = 0; y < 4; y++) {
+        for (var x = 0; x < 4; x++) {
+            let pixel = textureLoad(source, clamp(corner + vec2i(x, y), vec2i(0), size - 1), 0);
+            sum += pixel.rgb * (1.0 - pixel.a);
+        }
+    }
+    return vec4f(sum * 0.0625, 1.0);
+}
+
 // A picture into half its size: the middle and the four corners around it
 // (the dual filter's way down).
 @fragment
@@ -104,12 +122,22 @@ fn bloomUpFragment(in: BloomVertexOut) -> @location(0) vec4f {
 
 // The glow over a frame FXAA has carried across, drawn with the blend that
 // adds a colour and keeps the alpha. `source` is the finished glow.
+fn finishedGlow(uv: vec2f) -> vec3f {
+    let reach = 0.5 / vec2f(textureDimensions(source));
+    let sum = textureSampleLevel(source, sourceSampler, uv + vec2f(-reach.x, -reach.y), 0.0).rgb +
+              textureSampleLevel(source, sourceSampler, uv + vec2f(reach.x, -reach.y), 0.0).rgb +
+              textureSampleLevel(source, sourceSampler, uv + vec2f(-reach.x, reach.y), 0.0).rgb +
+              textureSampleLevel(source, sourceSampler, uv + vec2f(reach.x, reach.y), 0.0).rgb;
+    return sum * (0.25 * bloom.intensity);
+}
+
 @fragment
 fn bloomAddFragment(in: BloomVertexOut) -> @location(0) vec4f {
-    let reach = 0.5 / vec2f(textureDimensions(source));
-    let sum = textureSampleLevel(source, sourceSampler, in.uv + vec2f(-reach.x, -reach.y), 0.0).rgb +
-              textureSampleLevel(source, sourceSampler, in.uv + vec2f(reach.x, -reach.y), 0.0).rgb +
-              textureSampleLevel(source, sourceSampler, in.uv + vec2f(-reach.x, reach.y), 0.0).rgb +
-              textureSampleLevel(source, sourceSampler, in.uv + vec2f(reach.x, reach.y), 0.0).rgb;
-    return vec4f(sum * (0.25 * bloom.intensity), 0.0);
+    return vec4f(finishedGlow(in.uv), 0.0);
+}
+
+// The same, and the alpha made one again for what is drawn after.
+@fragment
+fn bloomLightsAddFragment(in: BloomVertexOut) -> @location(0) vec4f {
+    return vec4f(finishedGlow(in.uv), 1.0);
 }

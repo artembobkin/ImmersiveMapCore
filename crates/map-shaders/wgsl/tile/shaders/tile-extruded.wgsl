@@ -158,7 +158,7 @@ fn tileExtrudedFragment(in: ExtrudedVertexOut) -> @location(0) vec4f {
     let buildingMeters = min(max(heightMeters, 0.0) / max(in.rise, 1.0e-4), 1.0e4);
     let depthCueShade = extrudedDepthCueShade(normal, min(heightMeters, 1.0e4), buildingMeters, shadow.lightDirection.xyz);
     let appliedCue = mix(1.0, depthCueShade, shadowFactor);
-    let color = in.color * appliedCue * shadowColorMultiplier(shadow, shadowFactor);
+    let color = in.color * appliedCue * shadowColorMultiplier(shadow, shadowFactor) + lampLightOn(in.color, in.worldPosition, normal);
     return vec4f(applyGroundFog(color, in.worldPosition, buildingFog), 1.0);
 }
 

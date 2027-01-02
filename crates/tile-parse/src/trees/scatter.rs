@@ -6,7 +6,8 @@
 //! turned and sized by a hash of the cell, so the same ground grows the same
 //! trees at every parse and in every tile zoom. The lattice is fixed in the
 //! world, in the tile units of `LATTICE_ZOOM`. A mapped tree stands where the
-//! data puts it, unless a building stands there. Every tree draws a priority from its hash, and a tile's trees
+//! data puts it, unless a building stands there, and a part of a park whose
+//! trees are mapped one by one grows no other (`MappedShare`). Every tree draws a priority from its hash, and a tile's trees
 //! are sorted by it, so the frame thins a tile by drawing a prefix.
 
 use std::borrow::Cow;
@@ -16,7 +17,7 @@ use mvt::geometry::Polygon;
 use super::TreeInstance;
 use crate::coordinate_space::{TILE_EXTENT, TILE_EXTENT_F64, render_point};
 use crate::geom::V2;
-use crate::tile::Tile;
+use crate::tile::{EARTH_CIRCUMFERENCE_METERS, Tile};
 
 /// The tile zoom whose tile units the lattice is laid in.
 pub const LATTICE_ZOOM: i32 = 16;
@@ -25,7 +26,6 @@ pub const LATTICE_ZOOM: i32 = 16;
 pub const LATITUDE_ZOOM: i32 = super::COARSEST_ZOOM;
 const JITTER_SPAN: f32 = 0.8;
 const MAPPED_SALT: u32 = 0x7EE5_0001;
-const EARTH_CIRCUMFERENCE_METERS: f64 = 40_075_016.686;
 
 /// What a fill that grows trees says about them (the Swift `TreeFillStyle`).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -123,6 +123,70 @@ pub fn polygon_contains(p: V2, exterior: &[V2], interiors: &[Vec<V2>]) -> bool {
     ring_contains(p, exterior) && !interiors.iter().any(|r| ring_contains(p, r))
 }
 
+/// How near a mapped tree a place of the lattice counts as planted by the data.
+const PLANTED_METRES: f32 = 18.0;
+/// The side of a block the places are counted over, and how many blocks to each side are counted with it.
+const SHARE_BLOCK_METRES: f32 = 50.0;
+const SHARE_REACH: usize = 2;
+/// The share of planted places from which the map's own trees are the whole of a park's.
+const MAPPED_SHARE: f32 = 0.5;
+
+/// Where a park's trees are mapped one by one: of the places its lattice
+/// would plant about a point, how many have a mapped tree beside them. It is
+/// counted by the places and not by the ground, so the streets and the ponds
+/// do not thin it, and by blocks and not by parks, since half a park may be
+/// mapped and the other not.
+struct MappedShare {
+    side: usize,
+    blocks_per_unit: f32,
+    /// The places planted and all of them, about each block.
+    blocks: Vec<(u32, u32)>,
+}
+
+impl MappedShare {
+    fn new(places: impl Iterator<Item = (V2, bool)>, units_per_metre: f32) -> MappedShare {
+        let side = ((TILE_EXTENT / (SHARE_BLOCK_METRES * units_per_metre)).ceil() as usize).clamp(1, 256);
+        let mut share = MappedShare { side, blocks_per_unit: side as f32 / TILE_EXTENT, blocks: Vec::new() };
+        let mut own = vec![(0u32, 0u32); side * side];
+        for (p, is_planted) in places {
+            let block = &mut own[share.block(p)];
+            block.0 += u32::from(is_planted);
+            block.1 += 1;
+        }
+        share.blocks = (0..side * side)
+            .map(|i| {
+                let (x, y) = (i % side, i / side);
+                let mut sum = (0, 0);
+                for by in y.saturating_sub(SHARE_REACH)..=(y + SHARE_REACH).min(side - 1) {
+                    for bx in x.saturating_sub(SHARE_REACH)..=(x + SHARE_REACH).min(side - 1) {
+                        let (planted, all) = own[by * side + bx];
+                        sum = (sum.0 + planted, sum.1 + all);
+                    }
+                }
+                sum
+            })
+            .collect();
+        share
+    }
+
+    fn block(&self, p: V2) -> usize {
+        let at = |v: f32| ((v * self.blocks_per_unit) as usize).min(self.side - 1);
+        at(p.y) * self.side + at(p.x)
+    }
+
+    fn is_mapped(&self, p: V2) -> bool {
+        let (planted, all) = self.blocks[self.block(p)];
+        planted as f32 >= all as f32 * MAPPED_SHARE
+    }
+}
+
+/// A park's place the lattice would plant.
+struct ParkPlace {
+    candidate: Candidate,
+    tile_point: V2,
+    is_planted: bool,
+}
+
 struct CrownIndex {
     buckets: Vec<Vec<(V2, f32, usize)>>,
 }
@@ -135,10 +199,11 @@ impl CrownIndex {
         (((p.x * scale) as i64).clamp(0, Self::GRID as i64 - 1) as usize, ((p.y * scale) as i64).clamp(0, Self::GRID as i64 - 1) as usize)
     }
 
-    fn new(mapped: &[MappedTree], units_per_metre: f32) -> CrownIndex {
+    /// The trees by the places within `radius_of` of them, in tile units.
+    fn new(mapped: &[MappedTree], radius_of: impl Fn(&MappedTree) -> f32) -> CrownIndex {
         let mut buckets = vec![Vec::new(); Self::GRID * Self::GRID];
         for (i, tree) in mapped.iter().enumerate() {
-            let radius = tree.style.crown_clearance_metres * units_per_metre;
+            let radius = radius_of(tree);
             if radius <= 0.0 {
                 continue;
             }
@@ -293,7 +358,8 @@ fn mapped_off_buildings<'a>(mapped: &'a [MappedTree], buildings: &[Footprint]) -
 
 /// The trees of `areas` and the `mapped` ones in `tile`, sorted by priority
 /// and cut at `maximum_count`, the scattered ones off `obstacles` and off the
-/// mapped trees' crowns, the mapped ones off the buildings.
+/// mapped trees' crowns, the mapped ones off the buildings. A park grows none
+/// of its own where its trees are mapped.
 pub fn scatter(areas: &[Area], mapped: &[MappedTree], tile: Tile, obstacles: &Obstacles, maximum_count: usize) -> Vec<TreeInstance> {
     if (areas.is_empty() && mapped.is_empty()) || maximum_count == 0 {
         return Vec::new();
@@ -308,7 +374,11 @@ pub fn scatter(areas: &[Area], mapped: &[MappedTree], tile: Tile, obstacles: &Ob
     let origin = (tile.x as f64 * TILE_EXTENT_F64 * lattice_per_tile_unit, tile.y as f64 * TILE_EXTENT_F64 * lattice_per_tile_unit);
     let clearances: Vec<f32> = areas.iter().map(|a| a.style.road_clearance_metres * units_per_metre).collect();
     let index = ObstacleIndex::new(obstacles, (1.0 / lattice_per_tile_unit) as f32, clearances.iter().copied().fold(0.0, f32::max));
-    let crowns = (!mapped.is_empty() && !areas.is_empty()).then(|| CrownIndex::new(mapped, units_per_metre));
+    let crowns = (!mapped.is_empty() && !areas.is_empty()).then(|| CrownIndex::new(mapped, |tree| tree.style.crown_clearance_metres * units_per_metre));
+    let planted = (!mapped.is_empty() && areas.iter().any(|a| a.is_park)).then(|| CrownIndex::new(mapped, |_| PLANTED_METRES * units_per_metre));
+    let mut park_places: Vec<ParkPlace> = Vec::new();
+    // The park places a mapped tree takes: planted, and not to plant again.
+    let mut replaced: Vec<V2> = Vec::new();
     let mut candidates = Vec::with_capacity(mapped.len());
     for tree in mapped {
         let lx = origin.0 + tree.tile_point.x as f64 * lattice_per_tile_unit;
@@ -371,6 +441,7 @@ pub fn scatter(areas: &[Area], mapped: &[MappedTree], tile: Tile, obstacles: &Ob
                     }
                     if let Some(i) = crowns.as_ref().and_then(|index| index.replacement(tile_point)) {
                         candidates[i].tree.packed &= !TreeInstance::INFILL;
+                        replaced.extend(area.is_park.then_some(tile_point));
                         continue;
                     }
                     let second = hash(h, 0x9E37_79B9, salt);
@@ -378,10 +449,19 @@ pub fn scatter(areas: &[Area], mapped: &[MappedTree], tile: Tile, obstacles: &Ob
                     let height = area.style.minimum_height_metres + (area.style.maximum_height_metres - area.style.minimum_height_metres) * size;
                     let tree = TreeInstance::new(rp, height * units_per_metre, (h >> 24) as f32 / 255.0, ((h >> 16) & 0xFF) as f32 / 255.0);
                     let priority = (second >> 16) as u16;
-                    candidates.push(Candidate { tree, priority, rank: priority as f32 * weight });
+                    let candidate = Candidate { tree, priority, rank: priority as f32 * weight };
+                    match planted.as_ref().filter(|_| area.is_park) {
+                        Some(planted) => park_places.push(ParkPlace { candidate, tile_point, is_planted: planted.replacement(tile_point).is_some() }),
+                        None => candidates.push(candidate),
+                    }
                 }
             }
         }
+    }
+    if !park_places.is_empty() {
+        let places = replaced.into_iter().map(|p| (p, true)).chain(park_places.iter().map(|p| (p.tile_point, p.is_planted)));
+        let share = MappedShare::new(places, units_per_metre);
+        candidates.extend(park_places.into_iter().filter(|p| !share.is_mapped(p.tile_point)).map(|p| p.candidate));
     }
     // Rank is only for distributing a full tile's slots. Keep the
     // survivors in hash order so the frame can thin the whole mix evenly.

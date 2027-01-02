@@ -3,8 +3,11 @@
 
 //! Tile identity and the four quarters of a tile.
 
-use crate::coordinate_space::{TILE_EXTENT, render_point};
+use crate::coordinate_space::{TILE_EXTENT, TILE_EXTENT_F64, render_point};
 use crate::geom::V2;
+
+/// The length of the equator, in metres.
+pub(crate) const EARTH_CIRCUMFERENCE_METERS: f64 = 40_075_016.686;
 
 /// Content identity of a vector tile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -37,6 +40,13 @@ impl Tile {
         let d = self.z - zoom;
         Some(Tile { x: self.x >> d, y: self.y >> d, z: zoom })
     }
+}
+
+/// The tile units of a metre of the ground at the tile's centre.
+pub fn units_per_metre(tile: Tile) -> f64 {
+    let count = 2f64.powi(tile.z);
+    let latitude = (std::f64::consts::PI * (1.0 - 2.0 * (tile.y as f64 + 0.5) / count)).sinh().atan();
+    TILE_EXTENT_F64 * count / (EARTH_CIRCUMFERENCE_METERS * latitude.cos())
 }
 
 /// The four quarters of a tile, the squares of its four children, by which a

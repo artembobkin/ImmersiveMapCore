@@ -33,6 +33,7 @@ use crate::prepared_labels;
 use crate::reading::{PreparedLayer, prepare_layers};
 use crate::roads::layer_precomputation::RoadLayerContext;
 use crate::roads::line_reader::LineFeatureReader;
+use crate::street_lamps;
 use crate::tile::Tile;
 use crate::trees::reader::TreeFeatureReader;
 use crate::unification::{BakedStyle, ReadingStageResult, TileArenaMeta, unify, write_arena};
@@ -97,9 +98,9 @@ impl TileMvtParser {
     pub fn parse(&self, tile: Tile, mvt_bytes: &[u8]) -> Result<PreparedTile, mvt::DecodeError> {
         let decoded = mvt::Tile::decode(mvt_bytes)?;
         let mut result = self.reading_stage(&decoded, tile);
-        if self.options.flattens_ground(tile.z) {
+        if self.options.flattens(tile) {
             let polygons = std::mem::take(&mut result.polygon_by_style);
-            result.polygon_by_style = ground_flattening::flatten(polygons, self.options.ground_flattening_grid_for(tile.z));
+            result.polygon_by_style = ground_flattening::flatten(polygons, self.options.flattening_grid(tile));
             result.ground_is_flattened = true;
         }
         if let Some(step) = self.options.relief_subdivision_step(tile.z) {
@@ -117,7 +118,8 @@ impl TileMvtParser {
             t.write(&mut trees);
         }
         let labels = prepared_labels::build(&self.text, &result, tile.z);
-        let (arena, meta) = write_arena(&unified, result.ground_is_flattened, &trees, &result.tree_quarter_starts, labels);
+        let (arena, mut meta) = write_arena(&unified, result.ground_is_flattened, &trees, &result.tree_quarter_starts, labels);
+        meta.street_lamps = street_lamps::read(&decoded, tile);
         Ok(PreparedTile { arena, meta, result })
     }
 
@@ -183,7 +185,7 @@ impl TileMvtParser {
                 r.trees.collect_fill(&polygons, fill, tile, result);
                 // A fill the flattening takes stays an outline. A fill drawn
                 // among the ground lines is tessellated like a ribbon.
-                let as_outline = self.options.flattens_ground(tile.z) && !fill.draws_among_ground_lines;
+                let as_outline = self.options.flattens(tile) && !fill.draws_among_ground_lines;
                 let splits = r.ground.splits_complex_ocean_holes(fill, &polygons);
                 for polygon in &polygons {
                     if splits && r.ground.append_complex_ocean_polygon(polygon, fill, as_outline, result, parse, tile) {
@@ -226,7 +228,7 @@ impl TileMvtParser {
     /// takes they stay outlines. The bridge overlay is never flattened.
     fn append_ground_polygons(&self, polygons: &[Polygon], pass: &LinePass, placement: LinePlacement, tile: Tile, parse: &mut ParsePolygon, result: &mut ReadingStageResult) {
         result.register_style(BakedStyle::from_pass(pass, &self.style.palette), pass.key, placement);
-        let as_outline = placement == LinePlacement::Ground && self.options.flattens_ground(tile.z);
+        let as_outline = placement == LinePlacement::Ground && self.options.flattens(tile);
         for polygon in polygons {
             if as_outline {
                 if let Some(outline) = parse.parse_outline(polygon, TILE_EXTENT) {

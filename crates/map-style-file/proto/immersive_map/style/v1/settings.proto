@@ -1701,6 +1701,8 @@ message SceneSettings {
   // The daylight on the plain buildings of the flat map
   // (`CityLightingSettings`).
   optional CityLightingSettings city_lighting = 14;
+  // The street lamps of the flat map (`StreetLampSettings`).
+  optional StreetLampSettings street_lamps = 15;
 }
 
 // The daylight of a city on the flat map without relief: the plain
@@ -2228,6 +2230,29 @@ message TreeSettings {
   optional double infill_growth_zooms = 7 [(range) = { min: 0, max: 4 }];
 }
 
+// The street lamps of the flat map, one where the map's data has one (the
+// `street_lamp` kind of the tiles' `pois`, from tile zoom 15). They stand on
+// the plane, so there are none on the ground relief. They burn by the
+// darkness of `ModelLightingSettings`: a burning lamp lays a spot of light
+// on the ground and lights the walls, the models and the trees beside it,
+// and glows by `BloomLightSettings.streetLamps`. By day each throws its
+// shadow on the ground, with the darkening of `ShadowSettings`.
+message StreetLampSettings {
+  optional bool is_enabled = 1;
+  // The camera zoom the lamps come in at: they grow out of the ground over
+  // half a zoom. 15 in the day's file.
+  optional double minimum_zoom = 2 [(range) = { min: 0, max: 24 }];
+  // How tall every lamp stands, in metres, which the data does not say. 6 in
+  // the day's file.
+  optional double height_meters = 3 [(range) = { min: 0, max: 50 }];
+  // The radius of the spot of light under a burning lamp, in metres. 0 for
+  // no light from the lamps on anything. 9 in the day's file.
+  optional double ground_light_radius_meters = 4 [(range) = { min: 0, max: 50 }];
+  // How bright the spot is at its middle. 0 for no light from the lamps on
+  // anything. 0.3 in the day's file.
+  optional double ground_light_strength = 5 [(range) = { min: 0, max: 1 }];
+}
+
 message PinSettings {
   // The side of a pin's picture in the atlas, in pixels.
   optional PinSize size = 1;
@@ -2487,11 +2512,12 @@ message PostProcessingSettings {
   // pipeline state depends on it, so changing it recreates the renderer.
   optional double multisample_count = 2 [(apply) = APPLY_RENDERER, (range) = { min: 0 }];
   // A glow around the bright parts of the world: lit windows, lamps,
-  // illuminated spires. Off in the day's file and the night's. The pixels
-  // brighter than `bloomThreshold` are blurred at a quarter, an eighth and a
-  // sixteenth of the frame and added back over the world, under the labels,
-  // which stay sharp. It costs five passes over those small pictures and one
-  // over the whole frame, which FXAA shares when both are on.
+  // illuminated spires. Off in the day's file, on in the night's. The pixels
+  // brighter than `bloomThreshold`, or the lights alone (`bloomLights`), are
+  // blurred at a quarter of the frame and at its halves and added back over
+  // the world, under the labels, which stay sharp. It costs five passes over
+  // those small pictures, nine for the lights alone, and one over the whole
+  // frame, which FXAA shares when both are on.
   optional bool bloom_enabled = 3;
   // How bright a pixel must be to glow, by its brightest channel: nothing
   // glows at the threshold, and a pixel of full brightness glows with its
@@ -2517,6 +2543,31 @@ message PostProcessingSettings {
   // nothing is drawn, 1 the densest cover the picture holds. 0.5 in the
   // day's file.
   optional double cloud_coverage = 8 [(range) = { min: 0, max: 1 }];
+  // Makes the glow the lights' alone, whatever else is bright: how much each
+  // light glows. `bloomThreshold` is then not read. Null, as in the day's
+  // file, glows whatever is brighter than the threshold. A map with
+  // transparent space (`SpaceSettings.isTransparent`) glows by the threshold
+  // whatever this says.
+  oneof bloom_lights {
+    option (nullable) = true;
+    google.protobuf.NullValue bloom_lights_null = 9;
+    BloomLightSettings bloom_lights_value = 10;
+  }
+}
+
+// How much of each light the glow takes, 0 for none and 1 for all of it.
+message BloomLightSettings {
+  // The lights of the building models, by their place in
+  // `ModelLightingSettings.lights`. One left out does not glow.
+  optional BloomLightList lights = 1;
+  // The wash of light on a floodlit wall: a tower's, a monument's.
+  optional double uplight = 2 [(range) = { min: 0, max: 1 }];
+  // The lanterns of the street lamps (`StreetLampSettings`).
+  optional double street_lamps = 3 [(range) = { min: 0, max: 1 }];
+}
+
+message BloomLightList {
+  repeated double items = 1;
 }
 
 // Reuse of dismantled map views. When a screen with a map goes away, its

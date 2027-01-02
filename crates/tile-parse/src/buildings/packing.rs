@@ -80,7 +80,9 @@ pub struct ExtrudedLayer {
 }
 
 /// 14.2 fixed point: a quarter-unit step, two tile squares of headroom.
-const EXTRUDED_POSITION_SCALE: f32 = 4.0;
+pub const EXTRUDED_POSITION_SCALE: f32 = 4.0;
+/// The bytes of a vertex of the arena.
+pub const EXTRUDED_VERTEX_STRIDE: usize = 12;
 
 fn quantize_position(v: f32) -> i16 {
     clamp_i16(round(v * EXTRUDED_POSITION_SCALE))

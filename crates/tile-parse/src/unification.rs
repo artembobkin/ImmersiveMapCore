@@ -25,6 +25,7 @@ use crate::geom::V2;
 use crate::parse_line::ParseLine;
 use crate::parsed_polygon::ParsedPolygon;
 use crate::prepared_labels::{PreparedLabels, TileLabelsMeta};
+use crate::street_lamps::StreetLampPoints;
 
 /// The prepared format version: bumped whenever what the parser bakes changes.
 /// 2: the label slots carry the laid-out labels, the metadata their records.
@@ -52,7 +53,10 @@ use crate::prepared_labels::{PreparedLabels, TileLabelsMeta};
 /// no tree of a tile stands on the tile's own buildings.
 /// 13: a label's icon reads its atlas cell left to right. A tile of version
 /// 12 has its icons mirrored.
-pub const PREPARED_FORMAT_VERSION: u32 = 13;
+/// 14: a park whose trees are mapped one by one grows none of its own there,
+/// the street lamps are in the metadata, and a tile with sunken water has its
+/// ground flattened.
+pub const PREPARED_FORMAT_VERSION: u32 = 14;
 
 pub const ARENA_SPAN_ALIGNMENT: usize = 256;
 
@@ -445,7 +449,7 @@ pub struct ArenaSpan {
     pub index_width: Option<u8>,
 }
 
-#[derive(Debug, Clone, Copy, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GroundStyleRun {
     pub index_start: u32,
@@ -460,6 +464,38 @@ pub const RUN_FLATTENED: u32 = 4;
 /// Strokes of a translucent colour: the sphere draws them in the two phases
 /// that blend a stroke once, so they never darken where two cross.
 pub const RUN_SPHERE_VEILED: u32 = 8;
+/// The water that lies below the streets (`sunken_water`): the flat ground
+/// leaves it out, for it is drawn from a mesh of its own. The sphere draws it
+/// with the rest.
+pub const RUN_SUNKEN: u32 = 16;
+
+/// The geometry layers of an arena: the ground, the road buckets, the bridge overlay.
+pub const GEOMETRY_LAYERS: usize = 1 + RoadStructureKind::DRAW_ORDER.len() * RoadPassRole::ALL.len() + 1;
+/// The spans of a layer: the vertices, the indices and the three style tables.
+pub const SPANS_PER_LAYER: usize = 5;
+/// The trees' span, after the layers'.
+pub const TREES_SPAN: usize = GEOMETRY_LAYERS * SPANS_PER_LAYER;
+/// The bytes of a vertex of a geometry layer.
+pub const GROUND_VERTEX_STRIDE: usize = 16;
+
+/// The indices of a span as 32-bit ones, none for a span outside the arena.
+pub fn read_indices(arena: &[u8], span: &ArenaSpan) -> Vec<u32> {
+    let bytes = arena.get(span.byte_offset..span.byte_offset + span.byte_count).unwrap_or_default();
+    if span.index_width == Some(2) {
+        bytes.as_chunks::<2>().0.iter().map(|index| u16::from_le_bytes(*index) as u32).collect()
+    } else {
+        bytes.as_chunks::<4>().0.iter().map(|index| u32::from_le_bytes(*index)).collect()
+    }
+}
+
+/// Writes a span's indices back in its own width.
+pub(crate) fn write_indices(arena: &mut [u8], span: &ArenaSpan, indices: &[u32]) {
+    let Some(bytes) = arena.get_mut(span.byte_offset..span.byte_offset + span.byte_count) else { return };
+    let width = if span.index_width == Some(2) { 2 } else { 4 };
+    for (out, index) in bytes.chunks_exact_mut(width).zip(indices) {
+        out.copy_from_slice(&index.to_le_bytes()[..width]);
+    }
+}
 
 #[derive(Debug, Clone, Copy, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -479,6 +515,9 @@ pub struct TileArenaMeta {
     pub text_run_counts: TextRunCounts,
     pub ground_style_runs: Vec<GroundStyleRun>,
     pub tree_quarter_starts: Vec<u32>,
+    /// The street lamps of the tile, `None` for one too coarse to have any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub street_lamps: Option<StreetLampPoints>,
     /// The labels' records and run styles, their vertices the label slots.
     pub labels: TileLabelsMeta,
 }
@@ -665,6 +704,7 @@ pub fn write_arena(unified: &UnifiedTile, ground_is_flattened: bool, trees: &[u8
         text_run_counts,
         ground_style_runs: scan_ground_runs(&unified.ground, ground_is_flattened),
         tree_quarter_starts: tree_quarter_starts.to_vec(),
+        street_lamps: None,
         labels,
     };
     (w.bytes, meta)

@@ -10,7 +10,8 @@
 use std::collections::BTreeMap;
 
 use crate::coordinate_space::TILE_EXTENT_F64;
-use crate::{buildings, trees};
+use crate::tile::Tile;
+use crate::{buildings, sunken_water, trees};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct TileParseOptions {
@@ -86,6 +87,18 @@ impl TileParseOptions {
     /// The grid a flattened tile of `tile_zoom` keeps to.
     pub fn ground_flattening_grid_for(&self, tile_zoom: i32) -> i32 {
         *self.ground_flattening_grid_by_tile_zoom.get(&tile_zoom).unwrap_or(&self.ground_flattening_grid)
+    }
+
+    /// Whether the tile's ground is flattened: from the settings' zoom on, and
+    /// where its water lies below the streets (`sunken_water`), which no
+    /// ground that rises by a heightmap has.
+    pub fn flattens(&self, tile: Tile) -> bool {
+        self.flattens_ground(tile.z) || (!self.ground_relief_enabled && sunken_water::reaches(tile))
+    }
+
+    /// The grid the tile keeps to once it is flattened (`flattens`).
+    pub fn flattening_grid(&self, tile: Tile) -> i32 {
+        if self.flattens_ground(tile.z) { self.ground_flattening_grid_for(tile.z) } else { sunken_water::FLATTENING_GRID }
     }
 
     /// The grids by zoom as one string for the prepared-tile identity, empty

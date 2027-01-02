@@ -2077,6 +2077,13 @@
         }
       ],
       "glassReflection": 1
+    },
+    "streetLamps": {
+      "isEnabled": true,
+      "minimumZoom": 15,
+      "heightMeters": 6,
+      "groundLightRadiusMeters": 9,
+      "groundLightStrength": 0.3
     }
   },
   "pins": {
@@ -2149,7 +2156,8 @@
     "bloomIntensity": 0.8,
     "bloomScatter": 0.6,
     "cloudsEnabled": false,
-    "cloudCoverage": 0.5
+    "cloudCoverage": 0.5,
+    "bloomLights": null
   },
   "viewReuse": {
     "isEnabled": true,

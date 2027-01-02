@@ -321,7 +321,7 @@ fn treeFragment(in: TreeVertexOut) -> @location(0) vec4f {
     let crown = mix(treeTile.crownShadeColor.rgb, treeTile.crownColor.rgb, height);
     let trunk = treeTile.trunkColor.rgb * (0.85 + 0.2 * height);
     let color = select(crown, trunk, in.part.y > 0.5) * (0.86 + 0.28 * in.tint);
-    return vec4f(applyGroundFog(color * shade, in.worldPosition, buildingFog), 1.0);
+    return vec4f(applyGroundFog(color * shade + lampLightOn(color, in.worldPosition, normal), in.worldPosition, buildingFog), 1.0);
 }
 
 // The pictures of a draw's kind of tree, in the model's metres
@@ -446,7 +446,7 @@ fn treeSpriteFragment(in: TreeSpriteVertexOut) -> @location(0) vec4f {
 
     let diffuse = max(dot(normal, treeFrame.lightDirection.xyz), 0.0);
     let shade = 0.68 + 0.26 * diffuse + 0.06 * saturate(normal.z);
-    return vec4f(applyGroundFog(base * shade, in.worldPosition, buildingFog), 1.0);
+    return vec4f(applyGroundFog(base * shade + lampLightOn(base, in.worldPosition, normal), in.worldPosition, buildingFog), 1.0);
 }
 
 // A tree's shadow on the ground: a quad along the direction the shadow

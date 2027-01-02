@@ -2337,6 +2337,13 @@
         }
       ],
       "glassReflection": 1
+    },
+    "streetLamps": {
+      "isEnabled": true,
+      "minimumZoom": 15,
+      "heightMeters": 6,
+      "groundLightRadiusMeters": 9,
+      "groundLightStrength": 0.3
     }
   },
   "pins": {
@@ -2404,12 +2411,36 @@
   "postProcessing": {
     "fxaaEnabled": false,
     "multisampleCount": 1,
-    "bloomEnabled": false,
+    "bloomEnabled": true,
     "bloomThreshold": 0.6,
-    "bloomIntensity": 0.8,
+    "bloomIntensity": 1.5,
     "bloomScatter": 0.6,
     "cloudsEnabled": false,
-    "cloudCoverage": 0.5
+    "cloudCoverage": 0.5,
+    "bloomLights": {
+      "lights": [
+        0.6,
+        0.6,
+        0.6,
+        0.6,
+        0.6,
+        0.6,
+        0.6,
+        0.6,
+        0.6,
+        0.6,
+        0.6,
+        0.6,
+        0.6,
+        0.6,
+        0.6,
+        0.6,
+        0.6,
+        0.6
+      ],
+      "uplight": 1,
+      "streetLamps": 0.7
+    }
   },
   "viewReuse": {
     "isEnabled": true,

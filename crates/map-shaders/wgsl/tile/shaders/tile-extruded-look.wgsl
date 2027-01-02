@@ -92,6 +92,6 @@ fn tileExtrudedLookFragment(in: ExtrudedLookVertexOut) -> @location(0) vec4f {
     let roof = upness * upness * strengths.y * wallBaseShade(normal, min(heightMeters, 1.0e4), buildingMeters);
     let tint = vec3f(1.0) + buildingLook.wallTintAxis.rgb * (strengths.z * sunSide * (1.0 - upness));
     let appliedCue = mix(vec3f(1.0), tint * (cue + roof), shadowFactor);
-    let color = fill * appliedCue * shadowColorMultiplier(shadow, shadowFactor);
+    let color = fill * appliedCue * shadowColorMultiplier(shadow, shadowFactor) + lampLightOn(fill, in.worldPosition, normal);
     return vec4f(applyGroundFog(color, in.worldPosition, buildingFog), 1.0);
 }
