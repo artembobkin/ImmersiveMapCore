@@ -31,6 +31,75 @@ pub const MODELS_FIELD: u32 = 16;
 /// use their compact pieces, which are also the shapes for the shadow pass.
 pub const INSTANCES_FIELD: u32 = 17;
 
+/// The models of field 16 that are shown larger than they are from afar, a
+/// field for each: a message of the model's id (1, a string), how many times
+/// its size this tile's piece of it is (2, a float), and the camera's zoom it
+/// has its own size from (3, a float). An engine that reads the field draws
+/// the model `EnlargedModel::times` its size at every zoom, and one that
+/// does not draws each tile's piece as it is.
+pub const ENLARGED_FIELD: u32 = 18;
+
+/// A model shown larger than it is from afar (`ENLARGED_FIELD`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct EnlargedModel {
+    pub id: String,
+    /// How many times its size the tile's piece of it is, 1 for its own.
+    pub baked: f32,
+    /// The camera's zoom the model has its own size from. At every zoom
+    /// under it the model is twice as large again, so it keeps its size on
+    /// the screen.
+    pub life_size_zoom: f32,
+}
+
+impl EnlargedModel {
+    fn read(message: &[u8]) -> Option<EnlargedModel> {
+        let (mut id, mut baked, mut life_size_zoom) = (None, None, None);
+        for field in (Fields { data: message }) {
+            let field = field.ok()?;
+            let float = || field.payload.try_into().ok().map(f32::from_le_bytes);
+            match (field.number, field.wire_type) {
+                (1, LENGTH_DELIMITED) => id = std::str::from_utf8(field.payload).ok().map(str::to_owned),
+                (2, FIXED32) => baked = float(),
+                (3, FIXED32) => life_size_zoom = float(),
+                _ => {}
+            }
+        }
+        let model = EnlargedModel { id: id?, baked: baked?, life_size_zoom: life_size_zoom? };
+        (model.baked.is_finite() && model.baked > 0.0 && model.life_size_zoom.is_finite()).then_some(model)
+    }
+
+    fn append_to(&self, out: &mut Vec<u8>) {
+        let mut message = Vec::with_capacity(self.id.len() + 16);
+        write_bytes(&mut message, 1, self.id.as_bytes());
+        for (number, value) in [(2, self.baked), (3, self.life_size_zoom)] {
+            write_varint(&mut message, number << 3 | u64::from(FIXED32));
+            message.extend_from_slice(&value.to_le_bytes());
+        }
+        write_bytes(out, ENLARGED_FIELD, &message);
+    }
+}
+
+/// The tile's models that are shown larger than they are from afar. One that
+/// cannot be read is passed over: its model draws as its piece is.
+pub fn enlarged_of(tile: &[u8]) -> Result<Vec<EnlargedModel>, ModelTileFormatError> {
+    let mut models = Vec::new();
+    for field in (Fields { data: tile }) {
+        let field = field?;
+        if field.number == ENLARGED_FIELD && field.wire_type == LENGTH_DELIMITED {
+            models.extend(EnlargedModel::read(field.payload));
+        }
+    }
+    Ok(models)
+}
+
+/// `tile` with `models` said to be larger than they are from afar.
+pub fn with_enlarged(mut tile: Vec<u8>, models: &[EnlargedModel]) -> Vec<u8> {
+    for model in models {
+        model.append_to(&mut tile);
+    }
+    tile
+}
+
 /// The optional instancing stream. An unknown version can be ignored
 /// independently of the compact tile.
 pub fn instances_of(tile: &[u8]) -> Result<Option<&[u8]>, ModelTileFormatError> {
@@ -54,7 +123,7 @@ pub fn building_part(tile: &[u8], layer: &str) -> Result<Vec<u8>, ModelTileForma
         let field = field?;
         let is_kept = field.wire_type == LENGTH_DELIMITED
             && match field.number {
-                MODELS_FIELD | INSTANCES_FIELD => !field.payload.is_empty(),
+                MODELS_FIELD | INSTANCES_FIELD | ENLARGED_FIELD => !field.payload.is_empty(),
                 LAYER_FIELD => layer_name(field.payload)? == Some(layer.as_bytes()),
                 _ => false,
             };
@@ -80,12 +149,16 @@ fn layer_name(layer: &[u8]) -> Result<Option<&[u8]>, ModelTileFormatError> {
 }
 
 /// Retain only the model fields in the worker cache, without copying the
-/// building layers. A tile without instances keeps the original IMMT cache
-/// representation.
+/// building layers. A tile without instances and without enlarged models
+/// keeps the original IMMT cache representation.
 pub fn model_fields(tile: &[u8]) -> Result<Option<Vec<u8>>, ModelTileFormatError> {
     let Some(models) = models_of(tile)? else { return Ok(None) };
-    let Some(instances) = instances_of(tile)? else { return Ok(Some(models.to_vec())) };
-    with_models_and_instances(&[], models, instances).map(Some)
+    let (instances, enlarged) = (instances_of(tile)?, enlarged_of(tile)?);
+    if instances.is_none() && enlarged.is_empty() {
+        return Ok(Some(models.to_vec()));
+    }
+    let fields = with_models_and_instances(&[], models, instances.unwrap_or_default())?;
+    Ok(Some(with_enlarged(fields, &enlarged)))
 }
 
 const VARINT: u8 = 0;
@@ -95,7 +168,8 @@ const FIXED32: u8 = 5;
 
 /// The building tile `buildings` with `models`, a model tile of version 7,
 /// in it. Empty `models` add nothing, and empty `buildings` give a tile of
-/// models alone. Replacing models also clears their old placements.
+/// models alone. Replacing models also clears their old placements and
+/// what was said of their sizes.
 pub fn with_models(buildings: &[u8], models: &[u8]) -> Result<Vec<u8>, ModelTileFormatError> {
     with_models_and_instances(buildings, models, &[])
 }
@@ -110,15 +184,13 @@ pub fn with_models_and_instances(buildings: &[u8], models: &[u8], instances: &[u
     for field in (Fields { data: buildings }) {
         let field = field?;
         let placements = field.number == INSTANCES_FIELD && field.wire_type == LENGTH_DELIMITED && field.payload.starts_with(b"IMSI");
-        if field.number != MODELS_FIELD && !placements {
+        if field.number != MODELS_FIELD && field.number != ENLARGED_FIELD && !placements {
             out.extend_from_slice(field.whole);
         }
     }
     for (number, payload) in [(MODELS_FIELD, models), (INSTANCES_FIELD, instances)] {
         if !payload.is_empty() {
-            write_varint(&mut out, u64::from(number) << 3 | u64::from(LENGTH_DELIMITED));
-            write_varint(&mut out, payload.len() as u64);
-            out.extend_from_slice(payload);
+            write_bytes(&mut out, number, payload);
         }
     }
     Ok(out)
@@ -213,4 +285,10 @@ fn write_varint(out: &mut Vec<u8>, mut value: u64) {
         value >>= 7;
     }
     out.push(value as u8);
+}
+
+fn write_bytes(out: &mut Vec<u8>, number: u32, payload: &[u8]) {
+    write_varint(out, u64::from(number) << 3 | u64::from(LENGTH_DELIMITED));
+    write_varint(out, payload.len() as u64);
+    out.extend_from_slice(payload);
 }

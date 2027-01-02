@@ -362,3 +362,27 @@ fn a_building_tile_carries_its_models() {
     assert!(models_of(&[0x83, 0x01]).is_err(), "a group is no field of a vector tile");
     assert!(models_of(&[0x80, 0x01, 0x05]).is_err(), "the models are bytes, not a number");
 }
+
+/// What the tile says of its models' sizes goes with them: into the part an
+/// engine keeps, out with the models, and past what cannot be read.
+#[test]
+fn a_building_tile_says_which_of_its_models_are_larger_from_afar() {
+    use model_tile::building_tile::{EnlargedModel, building_part, enlarged_of, model_fields, models_of, with_enlarged, with_models};
+    let models = tile(&[model("west", 0.0)]);
+    let plain = with_models(&[], &models).unwrap();
+    assert_eq!(enlarged_of(&plain).unwrap(), []);
+    assert_eq!(model_fields(&plain).unwrap(), Some(models.clone()), "a tile that says nothing is kept as it was");
+
+    let large = [EnlargedModel { id: "west".into(), baked: 5.0, life_size_zoom: 13.322 }];
+    let whole = with_enlarged(plain.clone(), &large);
+    assert_eq!(&whole[plain.len()..plain.len() + 2], &[0x92, 0x01], "the field 18 of bytes");
+    assert_eq!(models_of(&whole).unwrap(), Some(models.as_slice()));
+    for kept in [whole.clone(), building_part(&whole, "buildings").unwrap(), model_fields(&whole).unwrap().unwrap()] {
+        assert_eq!(enlarged_of(&kept).unwrap(), large);
+    }
+    assert!(with_models(&whole, &[]).unwrap().is_empty());
+
+    // An entry of no id, and one of a size that is none.
+    let none = with_enlarged(plain.clone(), &[EnlargedModel { baked: 0.0, ..large[0].clone() }]);
+    assert_eq!(enlarged_of(&[&none[..], &[0x92, 0x01, 0x00]].concat()).unwrap(), []);
+}

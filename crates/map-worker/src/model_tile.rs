@@ -10,7 +10,7 @@ use std::fmt::{self, Write};
 use std::ops::Range;
 
 use model_tile::astc::{decode_rgba8, rgba8_layer_byte_count};
-use model_tile::building_tile::{instances_of, models_of};
+use model_tile::building_tile::{enlarged_of, instances_of, models_of};
 use model_tile::instances::Instances;
 use model_tile::{CompactTile, ModelTileContents, ModelTileFormatError};
 use tile_parse::buildings::cells;
@@ -91,14 +91,17 @@ pub struct PreparedCompactTile {
 /// along the Z-order curve (`CompactTile::cells`). `buildingCell` is the cell
 /// of the tile's buildings the model stands in, 0 to 63
 /// (`tile_parse::buildings::cells`): a tile with finer ones in it draws the
-/// models whose bit its mask holds.
+/// models whose bit its mask holds. A model shown larger than it is from afar
+/// has `enlarged`: `baked`, how many times its size it is in this tile, and
+/// `lifeSizeZoom`, the camera's zoom it has its own size from
+/// (`model_tile::building_tile::EnlargedModel`).
 pub fn prepare_compact(bytes: &[u8], z: u32, x: u32, y: u32) -> Result<PreparedCompactTile, ModelTileFormatError> {
     // The worker cache holds either a plain v7 tile or the two model
     // fields together. A damaged optional stream leaves the fallback intact.
-    let (models, parts) = if bytes.starts_with(b"IMMT") {
-        (bytes, None)
+    let (models, parts, enlarged) = if bytes.starts_with(b"IMMT") {
+        (bytes, None, Vec::new())
     } else {
-        (models_of(bytes)?.ok_or(ModelTileFormatError::BadMagic)?, instances_of(bytes)?)
+        (models_of(bytes)?.ok_or(ModelTileFormatError::BadMagic)?, instances_of(bytes)?, enlarged_of(bytes)?)
     };
     let tile = CompactTile::decode(models)?;
     if (tile.zoom, tile.x, tile.y) != (z, x, y) {
@@ -109,8 +112,9 @@ pub fn prepare_compact(bytes: &[u8], z: u32, x: u32, y: u32) -> Result<PreparedC
         .models
         .iter()
         .map(|model| {
+            let size = enlarged.iter().find(|e| e.id == model.id).map_or_else(String::new, |e| format!(r#","enlarged":{{"baked":{},"lifeSizeZoom":{}}}"#, number(e.baked), number(e.life_size_zoom)));
             format!(
-                r#"{{"id":{},"firstVertex":{},"firstIndex":{},"indexCount":{},"firstShadowIndex":{},"shadowIndexCount":{},"boundsMinimum":{},"boundsMaximum":{},"latitude":{},"longitude":{},"altitudeMeters":{},"buildingCell":{}}}"#,
+                r#"{{"id":{},"firstVertex":{},"firstIndex":{},"indexCount":{},"firstShadowIndex":{},"shadowIndexCount":{},"boundsMinimum":{},"boundsMaximum":{},"latitude":{},"longitude":{},"altitudeMeters":{},"buildingCell":{}{size}}}"#,
                 string(&model.id),
                 model.first_vertex,
                 model.first_index,
@@ -261,6 +265,7 @@ fn meta(contents: &ModelTileContents, mode: TextureMode) -> String {
 
 #[cfg(test)]
 mod tests {
+    use model_tile::building_tile::{EnlargedModel, with_enlarged, with_models};
     use model_tile::compact::assemble;
     use model_tile::writer::{Model, Texture};
     use model_tile::{CompactModel, CompactVertex, ModelTile, ModelTileElement, ModelTileVertex, ReplacedBuilding};
@@ -371,6 +376,11 @@ mod tests {
         assert!(meta.contains(r#"{"firstIndex":0,"indexCount":6,"boundsMinimum":[10,20,5],"boundsMaximum":[110,220,5]},{"firstIndex":6,"indexCount":0,"#), "{meta}");
         assert!(meta.contains(r#""models":[{"id":"a","firstVertex":0,"firstIndex":0,"indexCount":3,"firstShadowIndex":0,"shadowIndexCount":0,"#), "{meta}");
         assert!(meta.contains(r#"{"id":"b","firstVertex":3,"firstIndex":3,"indexCount":3,"firstShadowIndex":0,"shadowIndexCount":3,"boundsMinimum":[10,20,5],"boundsMaximum":[110,220,5],"latitude":55.7602,"longitude":37.6186,"altitudeMeters":1.5,"buildingCell":8}"#), "{meta}");
+        // One of them is larger from afar, which its building tile says beside the models.
+        let large = EnlargedModel { id: "b".to_owned(), baked: 2.5, life_size_zoom: 13.25 };
+        let prepared = prepare_compact(&with_enlarged(with_models(&[], &bytes).unwrap(), &[large]), 14, 9904, 5121).unwrap();
+        assert!(prepared.meta.contains(r#""buildingCell":8,"enlarged":{"baked":2.5,"lifeSizeZoom":13.25}}"#), "{}", prepared.meta);
+        assert_eq!(prepared.meta.matches("enlarged").count(), 1);
         assert_eq!(prepare_compact(&bytes, 14, 9904, 5122).err().unwrap().to_string(), "the tile says it is 14/9904/5121");
     }
 
